@@ -1,3 +1,4 @@
+import { CopiarLinkApp } from '../../components/CopiarLinkApp';
 import { Cabecalho } from '../../components/Controles';
 import { LINK_BAIXAR, TAREFAS, linhasPara, plataformaAtual, teclaPaleta } from '../../lib/ajuda';
 import type { PaginaId } from '../../lib/buscaConfig';
@@ -25,6 +26,7 @@ export function PaginaAjuda({ visiveis, destaque, onAbrir }: { visiveis: readonl
               <h2 id={`${id}-titulo`} className="barra m-0">{t.titulo}</h2>
               <div className="flex flex-1 flex-col gap-3 p-4">
                 {linhasPara(t, plataforma).map((l) => <p key={l.texto} className="m-0 text-[15px]">{l.texto}</p>)}
+                {t.id === 'baixar' && <CopiarLinkApp />}
                 {(destino || baixar) && (
                   <div className="mt-auto flex flex-wrap gap-2 pt-1">
                     {destino && <button type="button" className="btn" onClick={() => onAbrir(destino.pagina)}>{destino.rotulo}</button>}

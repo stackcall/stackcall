@@ -96,6 +96,7 @@ export const AJUSTES: Ajuste[] = [
   { id: 'servidores-lista', pagina: 'servidores', titulo: 'Seus servidores', descricao: 'Trocar de servidor ou entrar em outro com convite.', apelidos: ['turma', 'grupo'] },
   { id: 'aparelho', pagina: 'servidores', titulo: 'Este aparelho', descricao: 'Entrar em outro PC ou sair deste.', apelidos: ['sair', 'logout', 'outro pc', 'sessão'] },
   { id: 'atualizacoes', pagina: 'sobre', titulo: 'Atualizações', descricao: 'Versão instalada, procurar atualização e histórico.', apelidos: ['versão', 'update', 'novidades', 'changelog'] },
+  { id: 'baixar-app', pagina: 'sobre', titulo: 'Baixar e versões', descricao: 'Copie o link para um amigo baixar o app; veja todas as versões e notas no GitHub.', apelidos: ['baixar', 'download', 'link do app', 'mandar para amigo', 'changelog', 'notas', 'github', 'versões'] },
   { id: 'teste-placa', pagina: 'sobre', titulo: 'Teste da placa de vídeo', descricao: 'Refaz o teste que libera as qualidades de transmissão.', apelidos: ['gpu', 'codificador', 'encoder'] },
   // "Como usar": one entry per task, so the search and the palette answer "how do I…" too.
   ...TAREFAS.map((t): Ajuste => ({ id: `ajuda-${t.id}`, pagina: 'ajuda', titulo: t.titulo, descricao: t.linhas[0].texto, apelidos: ['como', 'ajuda', ...t.apelidos] })),

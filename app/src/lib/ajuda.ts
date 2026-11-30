@@ -22,6 +22,9 @@ export type Tarefa = {
 
 /** The installer's name changes every version, so the link goes to the releases page. */
 export const LINK_BAIXAR = 'https://github.com/stackcall/releases/releases/latest';
+/** Every release with its notes (the full changelog), and the notes of one version (tag vX.Y.Z, .github/workflows/release.yml). */
+export const LINK_VERSOES = 'https://github.com/stackcall/releases/releases';
+export const linkNotas = (versao: string) => `${LINK_VERSOES}/tag/v${versao.replace(/^v/, '')}`;
 
 /** The palette shortcut as this keyboard writes it (the code accepts Ctrl and Cmd alike). */
 export const teclaPaleta = () => (/Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' : 'Ctrl+K');
