@@ -6,7 +6,8 @@ import { ApiError, ehConvidado, type Previa, type Servidor, type Usuario } from 
 import { LOGIN_PATTERN, normalizarLogin, sugerirLogin } from '../lib/conta';
 import { SERVIDOR_OFICIAL, lerServidores, servidorAtual } from '../lib/servidores';
 import { modoFalso } from '../lib/falso';
-import { naWeb } from '../lib/ambiente';
+import { ehCelular, naWeb } from '../lib/ambiente';
+import { LINK_BAIXAR } from '../lib/ajuda';
 import { EntrarWeb } from './entrada/Entrar';
 import { EntrarDesktop } from './entrada/EntrarDesktop';
 import { PassoConta } from './entrada/PassoConta';
@@ -227,8 +228,30 @@ function ComLink({ link, servidor, onTrocar, onEntrou }: {
             {ocupado ? 'Entrando…' : conhecido ? 'Entrar' : `Entrar em ${host}`}
           </button>
         </div>
+        {!link.aparelho && previa && naWeb() && <PeloNavegador link={`${link.servidor}/c/${link.codigo}`} />}
         {!link.aparelho && previa && <BlocoBeta />}
       </div>
     </form>
+  );
+}
+
+/**
+ * Web invite preview: what this device does, and the way into the Windows app for whoever has it
+ * (`/c/` now lands here, so the old "Abrir no app" link lives here too).
+ */
+function PeloNavegador({ link }: { link: string }) {
+  const [copiado, setCopiado] = useState(false);
+  if (ehCelular()) return <p className="m-0 text-[14px] text-texto-fraco">Pelo celular você fala e assiste às telas da galera.</p>;
+  return (
+    <div className="flex flex-col gap-2 border-t border-borda pt-3 text-[14px]">
+      <p className="m-0">Pelo navegador você fala, assiste e transmite a tela (sem o som do jogo).</p>
+      <p className="m-0 text-texto-fraco">Já usa o app no Windows? Abra o app e cole este link.</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn" onClick={() => void navigator.clipboard?.writeText(link).then(() => setCopiado(true), () => undefined)}>
+          {copiado ? 'Link copiado' : 'Copiar o link'}
+        </button>
+        <a className="btn btn-fant" href={LINK_BAIXAR} target="_blank" rel="noopener noreferrer">Baixar o app para Windows</a>
+      </div>
+    </div>
   );
 }
