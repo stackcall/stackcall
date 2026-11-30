@@ -88,3 +88,15 @@ test('an older preview without tipo or sala is a member invite', async () => {
   const { s } = await servidorCom(() => ({ status: 200, corpo: { servidor: 'G', convidado_por: 'F' } }));
   expect(await s.previa('abcdefgh')).toMatchObject({ tipo: 'membro', sala: null });
 });
+
+test('my devices follow the porteiro contract: GET /api/eu/aparelhos and DELETE by id', async () => {
+  const { s, calls } = await servidorCom((c) => c.metodo === 'GET'
+    ? { status: 200, corpo: [{ id: 'a/1', nome_aparelho: 'iPhone', criado_em: 100, ultimo_uso: 200, atual: false }, { id: 'a2', nome_aparelho: '', criado_em: 1, ultimo_uso: 300, atual: true }] }
+    : { status: 204, corpo: null });
+  expect(await s.aparelhos()).toEqual([
+    { id: 'a/1', nomeAparelho: 'iPhone', criadoEm: 100, ultimoUso: 200, atual: false },
+    { id: 'a2', nomeAparelho: 'Aparelho sem nome', criadoEm: 1, ultimoUso: 300, atual: true },
+  ]);
+  await s.removerAparelho('a/1');
+  expect(calls.map((c) => `${c.metodo} ${c.rota}`)).toEqual(['GET /api/eu/aparelhos', 'DELETE /api/eu/aparelhos/a%2F1']);
+});

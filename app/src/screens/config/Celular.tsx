@@ -8,13 +8,13 @@ import type { Servidor } from '../../lib/servidor';
  * "Celular": on the PC, a QR code that logs the phone in (one use, 10 minutes); on the phone,
  * the notices for Bora? and pokes (Web Push).
  */
-export function PaginaCelular({ servidor }: { servidor: Servidor | null }) {
+export function PaginaCelular({ servidor, onAparelhos }: { servidor: Servidor | null; onAparelhos?(): void }) {
   return (
     <>
       <Cabecalho rotulo="Você · celular" titulo="Celular">
         O mesmo Stackcall no celular: entre na call, fale, assista às telas e responda o Bora?. Abre no navegador, sem instalar nada da loja.
       </Cabecalho>
-      {servidor && (naWeb() ? <AvisosNoCelular servidor={servidor} /> : <EntrarNoCelular servidor={servidor} />)}
+      {servidor && (naWeb() ? <AvisosNoCelular servidor={servidor} /> : <EntrarNoCelular servidor={servidor} onAparelhos={onAparelhos} />)}
     </>
   );
 }
@@ -28,7 +28,7 @@ export function enderecoCelular(deepLink: string) {
   return `${servidor.replace(/\/+$/, '')}/app/#entrar=${encodeURIComponent(codigo)}`;
 }
 
-function EntrarNoCelular({ servidor }: { servidor: Servidor }) {
+function EntrarNoCelular({ servidor, onAparelhos }: { servidor: Servidor; onAparelhos?(): void }) {
   const [link, setLink] = useState<string | null>(null);
   const [erro, setErro] = useState<string>();
   const [expira, setExpira] = useState(0);
@@ -61,6 +61,9 @@ function EntrarNoCelular({ servidor }: { servidor: Servidor }) {
             <div className="flex max-w-[44ch] flex-col gap-2 text-[14px]">
               <p className="m-0"><b>Aponte a câmera do celular para o código.</b> O Stackcall abre no navegador já com a sua conta.</p>
               <p role="note" className="m-0 border border-perigo px-3 py-2 font-bold text-perigo">Isto entra na SUA conta. Não envie para ninguém.</p>
+              {onAparelhos && (
+                <p className="m-0 text-[14px]">Enviou para alguém? <button type="button" className="border-0 bg-transparent p-0 font-bold underline" onClick={onAparelhos}>Remova o aparelho em Aparelhos</button>.</p>
+              )}
               <p className="m-0 text-texto-fraco">Vale uma vez, por mais {Math.floor(restante / 60)}:{String(restante % 60).padStart(2, '0')} min. Para chamar alguém, use Convidar na sala.</p>
               <p className="m-0 text-texto-fraco">No celular, abra Configurações › Celular para ligar os avisos do Bora? e das cutucadas.</p>
               <button type="button" className="btn self-start" onClick={() => setLink(null)}>Esconder o código</button>
