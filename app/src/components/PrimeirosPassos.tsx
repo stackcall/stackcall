@@ -8,7 +8,10 @@ export function PrimeirosPassos({ onAbrir }: { onAbrir(pagina: PaginaId): void }
   const [oculto, setOculto] = useState(passosOcultos);
   const passos = lerPassos(naWeb());
   const feitos = passos.filter((p) => p.feito).length;
-  if (oculto || feitos === passos.length) return null;
+  // Done or hidden: only the way to "Como usar" stays in the lobby.
+  if (oculto || feitos === passos.length) {
+    return <button type="button" className="btn btn-fant self-start" onClick={() => onAbrir('ajuda')}>Como usar o Stackcall</button>;
+  }
   return (
     <section className="janela" aria-labelledby="passos-titulo">
       <div className="barra"><span id="passos-titulo">Primeiros passos</span><span className="ml-auto font-medium">{feitos} de {passos.length}</span></div>
@@ -26,7 +29,8 @@ export function PrimeirosPassos({ onAbrir }: { onAbrir(pagina: PaginaId): void }
           </li>
         ))}
       </ol>
-      <div className="flex justify-end border-t border-borda px-2 py-1">
+      <div className="flex justify-between border-t border-borda px-2 py-1">
+        <button type="button" className="btn btn-fant btn-sm max-md:min-h-11" onClick={() => onAbrir('ajuda')}>Como usar o Stackcall</button>
         <button type="button" className="btn btn-fant btn-sm max-md:min-h-11" onClick={() => { esconderPassos(); setOculto(true); }}>Esconder</button>
       </div>
     </section>

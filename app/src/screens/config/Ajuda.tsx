@@ -1,5 +1,5 @@
 import { Cabecalho } from '../../components/Controles';
-import { LINK_BAIXAR, TAREFAS, linhasPara, plataformaAtual } from '../../lib/ajuda';
+import { LINK_BAIXAR, TAREFAS, linhasPara, plataformaAtual, teclaPaleta } from '../../lib/ajuda';
 import type { PaginaId } from '../../lib/buscaConfig';
 
 /**
@@ -12,7 +12,7 @@ export function PaginaAjuda({ visiveis, destaque, onAbrir }: { visiveis: readonl
   return (
     <>
       <Cabecalho rotulo={`App · ${onde}`} titulo="Como usar">
-        O que dá para fazer e onde fica, {onde}. Procure também pela busca acima ou com Ctrl+K (⌘K no Mac).
+        O que dá para fazer e onde fica, {onde}. {plataforma === 'celular' ? 'Procure também pela busca de Configurações.' : `Procure também pela busca acima ou com ${teclaPaleta()}.`}
       </Cabecalho>
       <div className="grid grid-cols-2 gap-3 max-[900px]:grid-cols-1">
         {TAREFAS.map((t) => {

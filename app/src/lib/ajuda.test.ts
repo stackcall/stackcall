@@ -23,3 +23,13 @@ test('the phone is told it does not stream; the browser, that it streams without
   expect(linhasPara(t, 'celular').map((l) => l.texto).join(' ')).toContain('O celular não transmite');
   expect(linhasPara(t, 'navegador').map((l) => l.texto).join(' ')).toContain('sem o som do jogo');
 });
+
+test('the palette hint follows the keyboard: ⌘K on a Mac, Ctrl+K elsewhere', async () => {
+  const { teclaPaleta } = await import('./ajuda');
+  const ua = vi.spyOn(navigator, 'userAgent', 'get');
+  ua.mockReturnValue('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Safari/605');
+  expect(teclaPaleta()).toBe('⌘K');
+  ua.mockReturnValue('Mozilla/5.0 (Windows NT 10.0) Chrome/130');
+  expect(teclaPaleta()).toBe('Ctrl+K');
+  ua.mockRestore();
+});

@@ -22,6 +22,9 @@ export type Tarefa = {
 /** The installer's name changes every version, so the link goes to the releases page. */
 export const LINK_BAIXAR = 'https://github.com/stackcall/releases/releases/latest';
 
+/** The palette shortcut as this keyboard writes it (the code accepts Ctrl and Cmd alike). */
+export const teclaPaleta = () => (/Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' : 'Ctrl+K');
+
 export function plataformaAtual(): Plataforma {
   if (isTauri() || ambiente() === 'demo') return 'app';
   return ehCelular() ? 'celular' : 'navegador';

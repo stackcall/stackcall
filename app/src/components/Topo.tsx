@@ -1,6 +1,7 @@
 import { Avatar } from './Avatar';
 import { Icone } from './Icone';
 import type { Pessoa, Sala, Usuario } from '../lib/servidor';
+import { teclaPaleta } from '../lib/ajuda';
 
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 
@@ -50,7 +51,7 @@ export function Topo({ nomeServidor, salas, sala, pessoas, eu, onSala, onConfig,
       {onBusca ? (
         <button type="button" onClick={onBusca} aria-keyshortcuts="Control+K" className="janela flex h-[52px] min-w-0 flex-1 items-center gap-2.5 px-3 text-left text-texto-fraco hover:border-destaque max-md:hidden">
           <Icone nome="busca" /><span className="truncate">Buscar sala, pessoa, ação ou ajuste</span>
-          <kbd className="ml-auto hidden border border-borda px-1.5 font-mono text-[12px] min-[1280px]:inline">Ctrl+K</kbd>
+          <kbd className="ml-auto hidden border border-borda px-1.5 font-mono text-[12px] min-[1280px]:inline">{teclaPaleta()}</kbd>
         </button>
       ) : <span className="flex-1 max-md:hidden" />}
 
