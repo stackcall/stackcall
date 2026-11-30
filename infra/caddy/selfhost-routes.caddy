@@ -5,7 +5,8 @@ header {
 }
 
 @livekit path /rtc /rtc/*
-log_skip @livekit
+@credenciais path /rtc /rtc/* /c/* /api/convites/*
+log_skip @credenciais
 handle @livekit {
 	@sdk path /rtc/rtc /rtc/rtc/*
 	route {

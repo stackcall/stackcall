@@ -23,6 +23,7 @@ const SESSION_FRESH: &str =
 const ACCOUNT_ACTIVE: &str =
     "u.removido_em IS NULL AND (u.convidado_ate IS NULL OR u.convidado_ate > unixepoch())";
 
+#[derive(Clone)]
 pub struct User {
     pub id: String,
     pub role: String,
@@ -46,6 +47,25 @@ impl User {
             Err(StatusCode::FORBIDDEN)
         } else {
             Ok(())
+        }
+    }
+
+    pub fn current_role(&self, conn: &Connection) -> Result<String, StatusCode> {
+        conn.query_row(
+            &format!("SELECT u.papel FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id
+                      WHERE s.id = :id AND {SESSION_FRESH} AND {ACCOUNT_ACTIVE}"),
+            named_params! {":id": self.session_id, ":max_age": SESSION_MAX_AGE, ":idle_age": SESSION_IDLE_AGE},
+            |row| row.get(0),
+        ).optional().map_err(db::internal)?.ok_or(StatusCode::UNAUTHORIZED)
+    }
+
+    pub fn ensure_manager(&self, conn: &Connection) -> Result<String, StatusCode> {
+        let role = self.current_role(conn)?;
+        self.not_guest()?;
+        if matches!(role.as_str(), "dono" | "admin") {
+            Ok(role)
+        } else {
+            Err(StatusCode::FORBIDDEN)
         }
     }
 
@@ -75,6 +95,9 @@ impl FromRequestParts<Arc<Config>> for User {
         parts: &mut Parts,
         config: &Arc<Config>,
     ) -> Result<Self, StatusCode> {
+        if let Some(user) = parts.extensions.get::<Result<Self, StatusCode>>() {
+            return user.clone();
+        }
         let bearer = parts
             .headers
             .get(header::AUTHORIZATION)

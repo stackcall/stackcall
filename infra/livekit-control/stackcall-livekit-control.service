@@ -1,0 +1,15 @@
+[Unit]
+Description=Executa somente start e stop no LiveKit Stackcall
+Requires=stackcall-livekit-control.socket
+After=docker.service
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/libexec/stackcall-livekit-control.py
+EnvironmentFile=-/etc/stackcall/livekit-control
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+UMask=0077

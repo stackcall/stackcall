@@ -1,0 +1,13 @@
+[Unit]
+Description=Socket restrito de suspensão do LiveKit Stackcall
+
+[Socket]
+ListenStream=/run/stackcall-livekit/control.sock
+SocketMode=0660
+SocketGroup=65532
+DirectoryMode=0755
+Backlog=8
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

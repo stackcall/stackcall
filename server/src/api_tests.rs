@@ -2,6 +2,7 @@ use super::*;
 use axum::{
     body::{Body, to_bytes},
     http::Request,
+    routing::post,
 };
 use livekit_api::access_token::TokenVerifier;
 use serde_json::Value;
@@ -17,6 +18,8 @@ struct Fixture {
     commands: Arc<Mutex<Vec<&'static str>>>,
     kicked: Arc<Mutex<Vec<String>>>,
     kick_status: Arc<AtomicU16>,
+    deleted_rooms: Arc<Mutex<Vec<String>>>,
+    delete_status: Arc<AtomicU16>,
     livekit: tokio::task::JoinHandle<()>,
 }
 
@@ -31,6 +34,15 @@ async fn fixture(members_can_invite: bool) -> Fixture {
 }
 
 async fn fixture_with_sleep(members_can_invite: bool, idle: Option<Duration>) -> Fixture {
+    fixture_with_flags(members_can_invite, idle, false, false).await
+}
+
+async fn fixture_with_flags(
+    members_can_invite: bool,
+    idle: Option<Duration>,
+    require_upload: bool,
+    require_media: bool,
+) -> Fixture {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let internal_url: Url = format!("http://{}", listener.local_addr().unwrap())
         .parse()
@@ -40,12 +52,16 @@ async fn fixture_with_sleep(members_can_invite: bool, idle: Option<Duration>) ->
     let commands = Arc::new(Mutex::new(Vec::new()));
     let kicked = Arc::new(Mutex::new(Vec::<String>::new()));
     let kick_status = Arc::new(AtomicU16::new(200));
+    let deleted_rooms = Arc::new(Mutex::new(Vec::new()));
+    let delete_status = Arc::new(AtomicU16::new(200));
     let livekit = tokio::spawn({
         let online = online.clone();
         let subrooms = subrooms.clone();
         let commands = commands.clone();
         let kicked = kicked.clone();
         let kick_status = kick_status.clone();
+        let deleted_rooms = deleted_rooms.clone();
+        let delete_status = delete_status.clone();
         async move {
             let api = Router::new()
                 .route(
@@ -79,6 +95,38 @@ async fn fixture_with_sleep(members_can_invite: bool, idle: Option<Duration>) ->
                                     .map(|name| json!({"name":name})),
                             );
                             Json(json!({"rooms":rooms}))
+                        }
+                    }),
+                )
+                .route(
+                    "/twirp/livekit.RoomService/DeleteRoom",
+                    post({
+                        let subrooms = subrooms.clone();
+                        move |headers: axum::http::HeaderMap, Json(body): Json<Value>| async move {
+                            let token = headers[header::AUTHORIZATION]
+                                .to_str()
+                                .unwrap()
+                                .strip_prefix("Bearer ")
+                                .unwrap();
+                            assert!(
+                                TokenVerifier::with_api_key("test_key", "test_secret")
+                                    .verify(token)
+                                    .unwrap()
+                                    .video
+                                    .room_create
+                            );
+                            let room = body["room"].as_str().unwrap();
+                            deleted_rooms.lock().unwrap().push(room.to_owned());
+                            let status =
+                                StatusCode::from_u16(delete_status.load(Ordering::Relaxed))
+                                    .unwrap();
+                            if status.is_success()
+                                && subrooms.lock().unwrap().remove(room).is_none()
+                            {
+                                StatusCode::NOT_FOUND
+                            } else {
+                                status
+                            }
                         }
                     }),
                 )
@@ -153,8 +201,8 @@ async fn fixture_with_sleep(members_can_invite: bool, idle: Option<Duration>) ->
         }
     });
     let mut db = db::open(":memory:").unwrap();
-    let owner_code = invites::bootstrap(&mut db).unwrap().unwrap();
-    assert!(invites::bootstrap(&mut db).unwrap().is_none());
+    let owner_code = invites::bootstrap(&mut db, false).unwrap().unwrap();
+    assert!(invites::bootstrap(&mut db, false).unwrap().is_none());
     let config = Arc::new(Config {
         sleep: idle.map(|idle| sleep::Sleep::new(idle, internal_url.clone()).unwrap()),
         server_name: "Galera teste".into(),
@@ -172,7 +220,11 @@ async fn fixture_with_sleep(members_can_invite: bool, idle: Option<Duration>) ->
         trusted_proxy: Some("127.0.0.1".parse().unwrap()),
         invite_attempts: Mutex::default(),
         api_attempts: Mutex::default(),
-        uploads: Mutex::default(),
+        account_attempts: Mutex::default(),
+        token_requests: Mutex::default(),
+        token_attempts: Mutex::default(),
+        uploads: upload::Uploads::new(require_upload),
+        require_media_session: require_media,
     });
     Fixture {
         app: app(config.clone()),
@@ -183,6 +235,8 @@ async fn fixture_with_sleep(members_can_invite: bool, idle: Option<Duration>) ->
         commands,
         kicked,
         kick_status,
+        deleted_rooms,
+        delete_status,
         livekit,
     }
 }
@@ -245,6 +299,99 @@ async fn join(app: &Router, code: &str, name: &str) -> Value {
 
 fn session(account: &Value) -> &str {
     account["sessao"].as_str().unwrap()
+}
+
+#[tokio::test]
+async fn api_and_token_limits_are_independent_for_four_accounts_on_one_ip() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let accounts = [
+        member(app, session(&owner)).await,
+        member(app, session(&owner)).await,
+        member(app, session(&owner)).await,
+        owner,
+    ];
+    let room: String = fixture
+        .config
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT id FROM salas", [], |row| row.get(0))
+        .unwrap();
+    let token = format!("/api/salas/{room}/token");
+    let team = format!("/api/salas/{room}/cs2/token");
+    for account in &accounts {
+        for _ in 0..5 {
+            for route in ["/api/pessoas", "/api/boras"] {
+                assert_eq!(
+                    send(app, Method::GET, route, Some(session(account)), Value::Null)
+                        .await
+                        .0,
+                    StatusCode::OK
+                );
+            }
+        }
+        assert_eq!(
+            send(
+                app,
+                Method::POST,
+                &token,
+                Some(session(account)),
+                Value::Null
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+    }
+    let first = session(&accounts[0]);
+    for _ in 0..50 {
+        assert_eq!(
+            send(app, Method::GET, "/api/eu", Some(first), Value::Null)
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+    let mut cookie = request(
+        Method::GET,
+        "/api/eu",
+        None,
+        Body::empty(),
+        "192.0.2.201:1234".parse().unwrap(),
+    );
+    cookie.headers_mut().insert(
+        header::COOKIE,
+        format!("{}={first}", auth::COOKIE).parse().unwrap(),
+    );
+    assert_eq!(result(app, cookie).await.0, StatusCode::TOO_MANY_REQUESTS);
+    for _ in 0..11 {
+        assert_eq!(
+            send(app, Method::POST, &team, Some(first), json!({"time":"ct"}))
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(
+        send(app, Method::POST, &token, Some(first), Value::Null)
+            .await
+            .0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::POST,
+            &token,
+            Some(session(&accounts[1])),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
 }
 
 fn id(account: &Value) -> &str {
@@ -1934,11 +2081,17 @@ async fn livekit_signaling_rechecks_the_account_for_voice_screen_and_renewed_tok
     let owner = join(app, &fixture.owner_code, "Dono").await;
     let member = member(app, session(&owner)).await;
     let guest = guest(app, &owner).await;
-    let room = "room-in-use";
+    let room: String = fixture
+        .config
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT id FROM salas", [], |row| row.get(0))
+        .unwrap();
     let tokens = fixture
         .config
         .livekit
-        .tokens(id(&member), "Membro", room.into(), None)
+        .tokens(id(&member), "Membro", room.clone(), None)
         .unwrap();
     let tokens = serde_json::to_value(tokens).unwrap();
     let voice = tokens["token"].as_str().unwrap();
@@ -1953,7 +2106,7 @@ async fn livekit_signaling_rechecks_the_account_for_voice_screen_and_renewed_tok
     };
     let join_grants = || VideoGrants {
         room_join: true,
-        room: room.into(),
+        room: room.clone(),
         ..Default::default()
     };
     let status_for = |bearer: Option<&str>, query: &str| {
@@ -2158,19 +2311,20 @@ async fn removal_succeeds_and_revokes_the_session_during_livekit_outage() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
+struct TestDatabase(std::path::PathBuf);
+impl Drop for TestDatabase {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 #[tokio::test]
 async fn pending_livekit_disconnect_retries_after_database_reopen_and_confirms_again() {
-    struct TestDatabase(std::path::PathBuf);
-    impl Drop for TestDatabase {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
     let database =
         TestDatabase(std::env::temp_dir().join(format!("sc-retry-{}.sqlite3", auth::id())));
     let fixture = fixture(false).await;
     let mut conn = db::open(&database.0).unwrap();
-    let owner_code = invites::bootstrap(&mut conn).unwrap().unwrap();
+    let owner_code = invites::bootstrap(&mut conn, false).unwrap().unwrap();
     *fixture.config.db.lock().unwrap() = conn;
     let app = &fixture.app;
     let owner = join(app, &owner_code, "Dono").await;
@@ -2222,6 +2376,108 @@ async fn pending_livekit_disconnect_retries_after_database_reopen_and_confirms_a
     let mut disconnected = fixture.kicked.lock().unwrap().clone();
     disconnected.sort();
     assert_eq!(disconnected, [id.to_owned(), format!("{id}:tela")]);
+}
+
+#[tokio::test]
+async fn deleting_a_room_blocks_existing_tokens_and_persistently_closes_its_cs2_rooms() {
+    let database =
+        TestDatabase(std::env::temp_dir().join(format!("sc-room-{}.sqlite3", auth::id())));
+    let fixture = fixture(false).await;
+    let mut conn = db::open(&database.0).unwrap();
+    let owner_code = invites::bootstrap(&mut conn, false).unwrap().unwrap();
+    let parent: String = conn
+        .query_row("SELECT id FROM salas", [], |row| row.get(0))
+        .unwrap();
+    *fixture.config.db.lock().unwrap() = conn;
+    let app = &fixture.app;
+    let owner = join(app, &owner_code, "Dono").await;
+    let rooms = [
+        parent.clone(),
+        format!("{parent}:cs:ct"),
+        format!("{parent}:cs:tr"),
+    ];
+    let mut tokens = Vec::new();
+    for room in &rooms {
+        fixture
+            .subrooms
+            .lock()
+            .unwrap()
+            .insert(room.clone(), vec![id(&owner).into()]);
+        let tokens_for_room = fixture
+            .config
+            .livekit
+            .tokens(id(&owner), "Dono", room.clone(), None)
+            .unwrap();
+        tokens.push(serde_json::to_value(tokens_for_room).unwrap());
+    }
+    let check_token = |token: &Value| {
+        let mut req = request(
+            Method::GET,
+            "/internal/livekit-join",
+            token.as_str(),
+            Body::empty(),
+            "127.0.0.1:10000".parse().unwrap(),
+        );
+        req.headers_mut()
+            .insert("x-forwarded-uri", HeaderValue::from_static("/rtc"));
+        async move { result(app, req).await.0 }
+    };
+    assert_eq!(
+        check_token(&tokens[0]["token"]).await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::DELETE,
+            &format!("/api/salas/{parent}"),
+            Some(session(&owner)),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    for token in &tokens {
+        assert_eq!(check_token(&token["token"]).await, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            check_token(&token["screen_token"]).await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    *fixture.config.db.lock().unwrap() = db::open(&database.0).unwrap();
+    let due = || {
+        fixture
+            .config
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE livekit_salas_exclusoes SET proxima_tentativa = unixepoch()",
+                [],
+            )
+            .unwrap()
+    };
+    fixture.delete_status.store(502, Ordering::Relaxed);
+    sleep::retry_livekit_disconnects(fixture.config.clone())
+        .await
+        .unwrap();
+    assert_eq!(fixture.subrooms.lock().unwrap().len(), 3);
+    assert_eq!(due(), 3);
+    fixture.delete_status.store(200, Ordering::Relaxed);
+    sleep::retry_livekit_disconnects(fixture.config.clone())
+        .await
+        .unwrap();
+    assert!(fixture.subrooms.lock().unwrap().is_empty());
+    assert_eq!(due(), 3);
+    fixture.deleted_rooms.lock().unwrap().clear();
+    sleep::retry_livekit_disconnects(fixture.config.clone())
+        .await
+        .unwrap();
+    assert_eq!(due(), 0);
+    let mut confirmation = fixture.deleted_rooms.lock().unwrap().clone();
+    confirmation.sort();
+    assert_eq!(confirmation, rooms);
 }
 
 #[tokio::test]
@@ -2567,7 +2823,7 @@ async fn keeps_the_upload_probe_bounded_and_times_out_incomplete_bodies() {
         Method::POST,
         "/api/upload-test",
         None,
-        Body::from(vec![0; UPLOAD_MAX_BYTES + 1]),
+        Body::from(vec![0; 16 * 1024 * 1024 + 1]),
         peer,
     );
     assert_eq!(
@@ -2582,6 +2838,312 @@ async fn keeps_the_upload_probe_bounded_and_times_out_incomplete_bodies() {
         result(&fixture.app, req).await.0,
         StatusCode::REQUEST_TIMEOUT
     );
+}
+
+#[tokio::test]
+async fn strict_upload_requires_a_live_ticket_and_caps_parallel_bodies_and_total_bytes() {
+    let fixture = fixture_with_flags(false, None, true, false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let member = member(app, session(&owner)).await;
+    let issue = |account: &Value| {
+        let session = session(account).to_owned();
+        async move {
+            let (status, grant) = send(
+                app,
+                Method::POST,
+                "/api/upload-test/autorizacao",
+                Some(&session),
+                Value::Null,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(grant["expira_em"].as_i64().unwrap() > auth::unix_now());
+            grant["token"].as_str().unwrap().to_owned()
+        }
+    };
+    let token = issue(&owner).await;
+    let other_token = issue(&member).await;
+    let upload =
+        |token: Option<&str>, body, ip| request(Method::POST, "/api/upload-test", token, body, ip);
+    let peer = "192.0.2.7:1234".parse().unwrap();
+    let other_peer = "192.0.2.8:1234".parse().unwrap();
+    assert_eq!(
+        result(app, upload(None, Body::empty(), peer)).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let mut uploads = Vec::new();
+    for _ in 0..4 {
+        let (started, first_poll) = tokio::sync::oneshot::channel();
+        let mut started = Some(started);
+        let body = Body::from_stream(futures_util::stream::poll_fn(move |_| {
+            if let Some(started) = started.take() {
+                let _ = started.send(());
+            }
+            std::task::Poll::<Option<Result<axum::body::Bytes, std::io::Error>>>::Pending
+        }));
+        uploads.push(tokio::spawn(app.clone().oneshot(upload(
+            Some(&token),
+            body,
+            peer,
+        ))));
+        first_poll.await.unwrap();
+    }
+    assert_eq!(
+        result(app, upload(Some(&other_token), Body::empty(), other_peer))
+            .await
+            .0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    for task in uploads {
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+    }
+    let block = axum::body::Bytes::from(vec![0; 16 * 1024 * 1024]);
+    for _ in 0..4 {
+        assert_eq!(
+            result(app, upload(Some(&token), Body::from(block.clone()), peer))
+                .await
+                .0,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(
+        result(app, upload(Some(&other_token), Body::from("x"), other_peer))
+            .await
+            .0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        send(app, Method::GET, "/api/rtt", None, Value::Null)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::POST,
+            "/api/sair",
+            Some(session(&owner)),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        result(app, upload(Some(&token), Body::empty(), peer))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(21)).await;
+    assert_eq!(
+        result(app, upload(Some(&other_token), Body::empty(), other_peer))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn session_media_requires_active_viewer_and_a_visible_profile_reference() {
+    let fixture = fixture_with_flags(false, None, false, true).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let hash = "a".repeat(64);
+    let path = format!("/media/{hash}.webp");
+    let peer = "192.0.2.200:1234".parse().unwrap();
+    let get = |bearer| request(Method::GET, &path, bearer, Body::empty(), peer);
+    {
+        let db = fixture.config.db.lock().unwrap();
+        db.execute(
+            "INSERT INTO midias (hash, webp) VALUES (?1, x'00')",
+            [&hash],
+        )
+        .unwrap();
+    }
+    let bearer = session(&owner);
+    assert_eq!(
+        result(app, get(Some(bearer))).await.0,
+        StatusCode::NOT_FOUND
+    );
+    fixture
+        .config
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE usuarios SET avatar = ?1 WHERE id = ?2",
+            rusqlite::params![hash, id(&owner)],
+        )
+        .unwrap();
+    assert_eq!(result(app, get(None)).await.0, StatusCode::UNAUTHORIZED);
+    let response = app.clone().oneshot(get(Some(bearer))).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    let mut cookie = get(None);
+    cookie.headers_mut().insert(
+        header::COOKIE,
+        format!("{}={bearer}", auth::COOKIE).parse().unwrap(),
+    );
+    assert_eq!(result(app, cookie).await.0, StatusCode::OK);
+    assert_eq!(
+        send(app, Method::POST, "/api/sair", Some(bearer), Value::Null)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        result(app, get(Some(bearer))).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn stale_admin_context_cannot_mutate_or_enqueue_moderation() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let member = member(app, session(&owner)).await;
+    let room: String = fixture
+        .config
+        .db
+        .lock()
+        .unwrap()
+        .query_row("SELECT id FROM salas", [], |row| row.get(0))
+        .unwrap();
+    let role_path = format!("/api/pessoas/{}/cargo", id(&member));
+    let owner_token = Some(session(&owner));
+    assert_eq!(
+        send(
+            app,
+            Method::PUT,
+            &role_path,
+            owner_token,
+            json!({"cargo":"admin"})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let peer = "192.0.2.200:1234".parse().unwrap();
+    let (mut parts, _) = request(
+        Method::GET,
+        "/api/eu",
+        Some(session(&member)),
+        Body::empty(),
+        peer,
+    )
+    .into_parts();
+    let stale = auth::User::from_request_parts(&mut parts, &fixture.config)
+        .await
+        .unwrap();
+    assert_eq!(
+        send(
+            app,
+            Method::PUT,
+            &role_path,
+            owner_token,
+            json!({"cargo":"membro"})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    for (method, path, body) in [
+        (Method::DELETE, format!("/api/salas/{room}"), ""),
+        (
+            Method::POST,
+            format!("/api/salas/{room}/moderacao/silenciar"),
+            "{}",
+        ),
+        (Method::POST, "/api/convites".into(), "{}"),
+    ] {
+        let mut req = request(method, &path, None, Body::from(body), peer);
+        req.extensions_mut()
+            .insert(Ok::<_, StatusCode>(stale.clone()));
+        assert_eq!(result(app, req).await.0, StatusCode::FORBIDDEN, "{path}");
+    }
+    let db = fixture.config.db.lock().unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM moderacao_log WHERE acao = 'silenciar'",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM salas", [], |row| row.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn replacing_initial_invite_invalidates_previous_code_and_stops_after_first_account() {
+    let fixture = fixture(false).await;
+    let replacement = invites::bootstrap(&mut fixture.config.db.lock().unwrap(), true)
+        .unwrap()
+        .unwrap();
+    let old = format!("/api/convites/{}/aceitar", fixture.owner_code);
+    assert_eq!(
+        send(
+            &fixture.app,
+            Method::POST,
+            &old,
+            None,
+            json!({"nome":"Antigo"})
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    join(&fixture.app, &replacement, "Dono").await;
+    assert!(
+        invites::bootstrap(&mut fixture.config.db.lock().unwrap(), true)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn strict_public_origins_require_tls_outside_loopback() {
+    for url in [
+        "http://192.168.0.10:8100",
+        "http://0.0.0.0:8100",
+        "http://localhost.example",
+    ] {
+        let url = origin(url).unwrap();
+        assert!(secure_public_url(&url, "https", "http", false));
+        assert!(!secure_public_url(&url, "https", "http", true));
+    }
+    for url in [
+        "http://localhost",
+        "http://127.0.0.1",
+        "http://[::1]",
+        "https://192.168.0.10",
+    ] {
+        assert!(secure_public_url(
+            &origin(url).unwrap(),
+            "https",
+            "http",
+            true
+        ));
+    }
+    assert!(!secure_public_url(
+        &"ws://192.168.0.10/rtc".parse().unwrap(),
+        "wss",
+        "ws",
+        true
+    ));
 }
 
 #[tokio::test]

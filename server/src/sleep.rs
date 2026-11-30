@@ -162,7 +162,7 @@ pub fn monitor(config: Arc<Config>) {
                 eprintln!("Aviso: falha ao limpar contas de convidados vencidas ({status})");
             }
             if let Err(status) = retry_livekit_disconnects(config.clone()).await {
-                eprintln!("Aviso: falha ao processar desconexões pendentes do LiveKit ({status})");
+                eprintln!("Aviso: falha ao processar limpezas pendentes do LiveKit ({status})");
             }
             if let Some(sleep) = &config.sleep {
                 sleep.check_idle(&config.livekit).await;
@@ -211,13 +211,21 @@ pub(crate) async fn retry_livekit_disconnects(config: Arc<Config>) -> Result<(),
     let pending = db::run(config.clone(), |conn| {
         let mut query = conn
             .prepare(
-                "SELECT usuario_id, confirmar FROM livekit_desconexoes
-             WHERE proxima_tentativa <= unixepoch() ORDER BY proxima_tentativa, usuario_id LIMIT 8",
+                "SELECT usuario_id AS id, confirmar, 0 AS excluir_sala, proxima_tentativa
+                 FROM livekit_desconexoes WHERE proxima_tentativa <= unixepoch()
+                 UNION ALL
+                 SELECT sala_id, confirmar, 1, proxima_tentativa
+                 FROM livekit_salas_exclusoes WHERE proxima_tentativa <= unixepoch()
+                 ORDER BY proxima_tentativa, id LIMIT 8",
             )
             .map_err(db::internal)?;
         query
             .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
             })
             .map_err(db::internal)?
             .collect::<rusqlite::Result<Vec<_>>>()
@@ -229,31 +237,44 @@ pub(crate) async fn retry_livekit_disconnects(config: Arc<Config>) -> Result<(),
     }
     let livekit = &config.livekit;
     let outcomes: Vec<_> = stream::iter(pending)
-        .map(|(id, confirm)| async move {
-            let success = livekit.kick(&id).await.is_ok();
-            (id, confirm, success)
+        .map(|(id, confirm, delete_room)| async move {
+            let result = if delete_room {
+                livekit.delete_room(&id).await
+            } else {
+                livekit.kick(&id).await
+            };
+            (id, confirm, delete_room, result.is_ok())
         })
         .buffer_unordered(2)
         .collect()
         .await;
     db::run(config, move |conn| {
         let tx = conn.transaction().map_err(db::internal)?;
-        for (id, confirm, success) in outcomes {
+        for (id, confirm, delete_room, success) in outcomes {
+            let (table, key) = if delete_room {
+                ("livekit_salas_exclusoes", "sala_id")
+            } else {
+                ("livekit_desconexoes", "usuario_id")
+            };
             if confirm && success {
-                tx.execute("DELETE FROM livekit_desconexoes WHERE usuario_id = ?1", [id])
+                tx.execute(&format!("DELETE FROM {table} WHERE {key} = ?1"), [id])
                     .map_err(db::internal)?;
             } else {
                 // Check again after any previously authorized signaling handshake can finish.
                 let delay = if success { 10 } else { 5 };
                 tx.execute(
-                    "UPDATE livekit_desconexoes
-                     SET proxima_tentativa = unixepoch() + ?2, confirmar = ?3 WHERE usuario_id = ?1",
+                    &format!(
+                        "UPDATE {table}
+                     SET proxima_tentativa = unixepoch() + ?2, confirmar = ?3 WHERE {key} = ?1"
+                    ),
                     params![id, delay, confirm || success],
-                ).map_err(db::internal)?;
+                )
+                .map_err(db::internal)?;
             }
         }
         tx.commit().map_err(db::internal)
-    }).await
+    })
+    .await
 }
 
 pub async fn token_ready(config: &Arc<Config>) -> bool {

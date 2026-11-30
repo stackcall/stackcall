@@ -26,12 +26,12 @@ pub fn routes() -> Router<Arc<Config>> {
         .route("/c/{codigo}", get(page))
 }
 
-pub fn bootstrap(conn: &mut Connection) -> rusqlite::Result<Option<String>> {
+pub fn bootstrap(conn: &mut Connection, replace: bool) -> rusqlite::Result<Option<String>> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let exists: bool = tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM usuarios)
-             OR EXISTS (SELECT 1 FROM convites WHERE inicial AND NOT revogado AND expira_em > unixepoch())",
-        [], |row| row.get(0),
+             OR (NOT ?1 AND EXISTS (SELECT 1 FROM convites WHERE inicial AND NOT revogado AND expira_em > unixepoch()))",
+        [replace], |row| row.get(0),
     )?;
     if exists {
         return Ok(None);
@@ -103,7 +103,7 @@ async fn list(
 ) -> Result<Json<Vec<Invite>>, StatusCode> {
     user.manager()?;
     db::run(config, move |conn| {
-        user.ensure_active(conn)?;
+        user.ensure_manager(conn)?;
         let mut query = conn
             .prepare(
                 "SELECT id, criado_por, expira_em, usos_max, usos, revogado
@@ -150,8 +150,13 @@ async fn create(
     }
     let code = auth::id();
     let url = invite_url(&config.public_url, &code);
+    let manager_required = !config.members_can_invite || limit > 1;
     db::run(config, move |conn| {
-        user.ensure_active(conn)?;
+        if manager_required {
+            user.ensure_manager(conn)?;
+        } else {
+            user.ensure_active(conn)?;
+        }
         if let Some(room) = &input.sala_id {
             crate::rooms::ensure_exists(conn, room)?;
         }
@@ -172,7 +177,7 @@ async fn revoke(
 ) -> Result<StatusCode, StatusCode> {
     user.manager()?;
     db::run(config, move |conn| {
-        user.ensure_active(conn)?;
+        user.ensure_manager(conn)?;
         let changed = conn
             .execute(
                 "UPDATE convites SET revogado = 1 WHERE id = ?1 AND NOT inicial",

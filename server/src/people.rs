@@ -201,7 +201,9 @@ async fn change_role(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db::internal)?;
-        user.ensure_active(&tx)?;
+        if user.current_role(&tx)? != "dono" {
+            return Err(StatusCode::FORBIDDEN);
+        }
         let (current, guest): (String, bool) = tx
             .query_row(
                 "SELECT papel, convidado_ate IS NOT NULL FROM usuarios WHERE id = ?1 AND removido_em IS NULL",
@@ -263,14 +265,14 @@ async fn revoke(
     user.manager()?;
     db::run(config, move |conn| {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db::internal)?;
-        user.ensure_active(&tx)?;
+        let actor_role = user.ensure_manager(&tx)?;
         let (role, removed): (String, bool) = tx.query_row(
             "SELECT papel, removido_em IS NOT NULL FROM usuarios WHERE id = ?1",
             [&id], |row| Ok((row.get(0)?, row.get(1)?)),
         ).optional().map_err(db::internal)?.ok_or(StatusCode::NOT_FOUND)?;
         let own = id == user.id;
         if (remove_person && (own || role == "dono"))
-            || (!own && user.role != "dono" && role != "membro")
+            || (!own && actor_role != "dono" && role != "membro")
         {
             return Err(StatusCode::FORBIDDEN);
         }

@@ -64,7 +64,7 @@ async fn authorize_signal(
     let token = bearer
         .or(query_token.as_deref())
         .ok_or(StatusCode::UNAUTHORIZED)?;
-    let identity = config.livekit.verify_join_token(token)?;
+    let (identity, room) = config.livekit.verify_join_token(token)?;
     let user_id = identity.strip_suffix(":tela").unwrap_or(&identity);
     if !auth::is_hex(user_id, 32) {
         return Err(StatusCode::UNAUTHORIZED);
@@ -81,11 +81,17 @@ async fn authorize_signal(
                 |row| row.get::<_, bool>(0),
             )
             .map_err(db::internal)?;
-        if active {
-            Ok(StatusCode::NO_CONTENT)
-        } else {
-            Err(StatusCode::UNAUTHORIZED)
+        if !active {
+            return Err(StatusCode::UNAUTHORIZED);
         }
+        ensure_exists(conn, &room).map_err(|status| {
+            if status == StatusCode::NOT_FOUND {
+                StatusCode::UNAUTHORIZED
+            } else {
+                status
+            }
+        })?;
+        Ok(StatusCode::NO_CONTENT)
     })
     .await
 }
@@ -226,7 +232,7 @@ async fn create(
     user.manager()?;
     let name = room_name(input.nome.ok_or(StatusCode::BAD_REQUEST)?)?;
     db::run(config, move |conn| {
-        user.ensure_active(conn)?;
+        user.ensure_manager(conn)?;
         let room = conn.query_row(
             "INSERT INTO salas VALUES (?1, ?2, COALESCE(?3, (SELECT MAX(ordem) FROM salas) + 1, 0))
              RETURNING id, nome, ordem",
@@ -249,7 +255,7 @@ async fn update(
         return Err(StatusCode::BAD_REQUEST);
     }
     db::run(config, move |conn| {
-        user.ensure_active(conn)?;
+        user.ensure_manager(conn)?;
         conn.query_row(
             "UPDATE salas SET nome = COALESCE(?1, nome), ordem = COALESCE(?2, ordem) WHERE id = ?3
              RETURNING id, nome, ordem",
@@ -271,14 +277,23 @@ async fn delete(
 ) -> Result<StatusCode, StatusCode> {
     user.manager()?;
     db::run(config, move |conn| {
-        user.ensure_active(conn)?;
-        if conn
-            .execute("DELETE FROM salas WHERE id = ?1", [id])
+        let tx = conn.transaction().map_err(db::internal)?;
+        user.ensure_manager(&tx)?;
+        if tx
+            .execute("DELETE FROM salas WHERE id = ?1", [&id])
             .map_err(db::internal)?
             == 0
         {
             return Err(StatusCode::NOT_FOUND);
         }
+        for room in [Team::Ct.room_id(&id), Team::Tr.room_id(&id), id] {
+            tx.execute(
+                "INSERT INTO livekit_salas_exclusoes (sala_id) VALUES (?1)",
+                [room],
+            )
+            .map_err(db::internal)?;
+        }
+        tx.commit().map_err(db::internal)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -336,6 +351,12 @@ async fn issue_token(config: Arc<Config>, user: User, id: String) -> Result<Resp
     let tokens = db::run(config.clone(), move |conn| {
         user.ensure_active(conn)?;
         ensure_exists(conn, &room)?;
+        // Waiting for LiveKit to wake does not spend the issuance quota.
+        crate::allow(
+            &config.token_attempts,
+            crate::RateKey::Account(user.id.clone()),
+            12,
+        )?;
         config
             .livekit
             .tokens(&user.id, &name, room, user.convidado_ate)
