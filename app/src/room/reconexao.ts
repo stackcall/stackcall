@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { DisconnectReason } from 'livekit-client';
 import type { RoomModel } from './model';
 
 /** Waits between automatic reconnect attempts; after the last one the person decides. */
@@ -43,3 +44,14 @@ export function useReconexao(state: RoomModel['state'], autoRetry: boolean, tent
     },
   };
 }
+
+/**
+ * Watched screen gone without a final leave (sender's network, my own full reconnect): keep
+ * watching this long, so it plays again by itself when it comes back.
+ */
+export const VOLTA_TELA_MS = 30_000;
+/** Leaves that waiting would not undo: the sender stopped, was removed, or the room ended. */
+const SAIDA_DE_VEZ = new Set([DisconnectReason.CLIENT_INITIATED, DisconnectReason.PARTICIPANT_REMOVED,
+  DisconnectReason.ROOM_DELETED, DisconnectReason.ROOM_CLOSED]);
+/** A sender that reconnects first replaces its old session (DUPLICATE_IDENTITY): that one comes back too. */
+export const telaPodeVoltar = (reason?: DisconnectReason) => reason === undefined || !SAIDA_DE_VEZ.has(reason);

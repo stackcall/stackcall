@@ -13,8 +13,8 @@ const model = (p: Partial<RoomModel> = {}) => ({
   ping: 30, stageStats: null, toggleMic: vi.fn(), toggleDeafen: vi.fn(), toggleCamera: vi.fn(), setVolume: vi.fn(), watch: vi.fn(),
   unwatch: vi.fn(), sendChat: vi.fn(), goLive: vi.fn(), stopLive: vi.fn(), setQualidade: vi.fn(), ...p,
 }) as RoomModel & RoomActions;
-const montar = (m = model()) =>
-  render(<Palco model={m} stage={stage} reconexao={{ falhas: 0, esgotou: false }} onPick={vi.fn()} onRetry={vi.fn()} />);
+const montar = (m = model(), palco: Stream | null = stage) =>
+  render(<Palco model={m} stage={palco ?? undefined} reconexao={{ falhas: 0, esgotou: false }} onPick={vi.fn()} onRetry={vi.fn()} />);
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -42,4 +42,21 @@ test('two quick clicks on a zoom button do not toggle full screen', () => {
   expect(cheia).not.toHaveBeenCalled();
   fireEvent.doubleClick(screen.getByLabelText('Tela de Rafa'));
   expect(cheia).toHaveBeenCalledTimes(1);
+});
+
+test('a dropped watched screen waits on the stage and can be left', async () => {
+  const m = model({ streams: [], telaCaiu: { id: 'rafa', nome: 'Rafa' } });
+  montar(m, null);
+  expect(screen.getByText('A tela de Rafa caiu')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Parar de assistir' }));
+  expect(m.unwatch).toHaveBeenCalledWith('rafa');
+});
+
+test('my own reconnect shows on the stage, over the video or in place of it', () => {
+  const { unmount } = montar(model({ state: 'reconnecting' }));
+  expect(screen.getByText('Reconectando…')).toBeInTheDocument();
+  unmount();
+  montar(model({ state: 'reconnecting', streams: [], telaCaiu: { id: 'rafa', nome: 'Rafa' } }), null);
+  expect(screen.getByText('Reconectando…')).toBeInTheDocument();
+  expect(screen.getByText(/volta sozinha quando a sala reconectar/)).toBeInTheDocument();
 });
