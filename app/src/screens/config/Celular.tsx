@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { encode } from 'uqr';
 import { Cabecalho } from '../../components/Controles';
+import { Qr } from '../../components/Qr';
 import { naWeb } from '../../lib/ambiente';
 import type { Servidor } from '../../lib/servidor';
 
@@ -26,16 +26,6 @@ export function enderecoCelular(deepLink: string) {
   const codigo = url.searchParams.get('codigo');
   if (!servidor || !codigo) return null;
   return `${servidor.replace(/\/+$/, '')}/app/#entrar=${encodeURIComponent(codigo)}`;
-}
-
-function Qr({ texto }: { texto: string }) {
-  const { data, size } = encode(texto, { ecc: 'M', border: 2 });
-  const caminho = data.flatMap((linha, y) => linha.map((preto, x) => (preto ? `M${x} ${y}h1v1h-1z` : ''))).join('');
-  return (
-    <svg viewBox={`0 0 ${size} ${size}`} role="img" aria-label="QR code para entrar no celular" className="size-[220px] bg-white p-1" shapeRendering="crispEdges">
-      <path d={caminho} fill="#111" />
-    </svg>
-  );
 }
 
 function EntrarNoCelular({ servidor }: { servidor: Servidor }) {
@@ -67,10 +57,11 @@ function EntrarNoCelular({ servidor }: { servidor: Servidor }) {
       <div className="flex flex-wrap items-start gap-5 p-4">
         {link && restante > 0 ? (
           <>
-            <Qr texto={link} />
+            <Qr texto={link} rotulo="QR code para entrar no celular" />
             <div className="flex max-w-[44ch] flex-col gap-2 text-[14px]">
               <p className="m-0"><b>Aponte a câmera do celular para o código.</b> O Stackcall abre no navegador já com a sua conta.</p>
-              <p className="m-0 text-texto-fraco">Vale uma vez, por mais {Math.floor(restante / 60)}:{String(restante % 60).padStart(2, '0')} min. Não mande este código para ninguém: ele entra como você.</p>
+              <p role="note" className="m-0 border border-perigo px-3 py-2 font-bold text-perigo">Isto entra na SUA conta. Não envie para ninguém.</p>
+              <p className="m-0 text-texto-fraco">Vale uma vez, por mais {Math.floor(restante / 60)}:{String(restante % 60).padStart(2, '0')} min. Para chamar alguém, use Convidar na sala.</p>
               <p className="m-0 text-texto-fraco">No celular, abra Configurações › Celular para ligar os avisos do Bora? e das cutucadas.</p>
               <button type="button" className="btn self-start" onClick={() => setLink(null)}>Esconder o código</button>
             </div>

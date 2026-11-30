@@ -3,7 +3,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { demoScreen, store } from './lib/config';
 import { modoFalso, servidorFalso } from './lib/falso';
-import { ApiError, aoPerderSessao, servidorReal, type Pessoa, type Sala, type Servidor, type Usuario } from './lib/servidor';
+import { ApiError, aoPerderSessao, ehConvidado, servidorReal, type Pessoa, type Sala, type Servidor, type Usuario } from './lib/servidor';
 import { escolherServidor, esquecerServidor, ouvirDeepLinks, salvarServidor, servidorAtual } from './lib/servidores';
 import type { LinkConvite } from './lib/convite';
 import { useUpdater } from './lib/updater';
@@ -18,6 +18,8 @@ import { CartaoPerfil } from './components/CartaoPerfil';
 import { UpdateBanner } from './components/UpdateBanner';
 import { Faixa, type Acao } from './components/Faixa';
 import { Camada05 } from './components/Camada05';
+import type { CriarConvite } from './components/Convidar';
+import { FaixaConvidado } from './components/Convidado';
 import { Saguao } from './screens/Saguao';
 import { aoReceberCutucada, type Cutucada } from './lib/cutucar';
 import { iniciarDeteccaoJogo } from './lib/jogo';
@@ -45,6 +47,7 @@ export function App() {
   const [estado, setEstado] = useState<Estado>({ fase: 'carregando' });
   const [srv, setSrv] = useState<Servidor | null>(null);
   const [nomeServidor, setNomeServidor] = useState('');
+  const [membrosConvidam, setMembrosConvidam] = useState(false);
   const [eu, setEu] = useState<Usuario | null>(null);
   const [salas, setSalas] = useState<Sala[]>([]);
   const [pessoas, setPessoas] = useState<Pessoa[]>([]);
@@ -79,7 +82,8 @@ export function App() {
   const bora = useBoras(estado.fase === 'pronto' ? srv : null, eu?.id ?? null, pessoas, (id) => salas.find((s) => s.id === id)?.nome ?? null, visivel);
   const visiveis = salasVisiveis(salas, salaAtual);
 
-  const carregar = useCallback(async (s: Servidor) => {
+  /** `entrarEm`: the invite's room right after accepting it; 'primeira' for a guest invite without one. */
+  const carregar = useCallback(async (s: Servidor, entrarEm?: string | 'primeira') => {
     try {
       // Presence comes from LiveKit; if it is down the rest of the app still opens.
       const [u, ss, ps, info] = await Promise.all([s.eu(), s.salas(), s.pessoas().catch(() => []), s.info().catch(() => null)]);
@@ -89,13 +93,17 @@ export function App() {
       setPessoas(ps);
       const nome = info?.nome ?? new URL(s.url).host;
       setNomeServidor(nome);
+      setMembrosConvidam(!!info?.membrosConvidam);
+      const primeira = [...ss].sort((a, b) => a.ordem - b.ordem)[0]?.id;
+      const destino = entrarEm === 'primeira' ? primeira : entrarEm && ss.some((x) => x.id === entrarEm) ? entrarEm : undefined;
+      if (destino) escolherSala(destino);
       if (!fake) salvarServidor({ url: s.url, nome });
       setEstado({ fase: 'pronto' });
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) setEstado({ fase: 'entrada' });
       else setEstado({ fase: 'erro', mensagem: e instanceof Error ? e.message : String(e) });
     }
-  }, [fake]);
+  }, [fake, escolherSala]);
 
   const iniciar = useCallback(async () => {
     setEstado({ fase: 'carregando' });
@@ -220,12 +228,10 @@ export function App() {
     void iniciar();
   }
 
-  async function convidar() {
-    if (!srv) return;
-    const c = await srv.criarConvite();
-    if (!c.link) throw new Error('O servidor não devolveu o link do convite.');
-    await navigator.clipboard.writeText(c.link);
-  }
+  const criarConvite: CriarConvite = async ({ tipo, salaId }) => {
+    if (!srv) throw new Error('Sem servidor.');
+    return srv.criarConvite({ tipo, salaId });
+  };
 
   async function remover(p: Pessoa | Usuario) {
     if (!srv) return;
@@ -249,6 +255,9 @@ export function App() {
   }
 
   const podeAdministrar = eu?.papel === 'dono' || eu?.papel === 'admin';
+  // Same rule as the porteiro: owner and admins, members when membros_convidam is on; never a guest.
+  const convidado = ehConvidado(eu);
+  const convidar = !convidado && (podeAdministrar || membrosConvidam) ? criarConvite : undefined;
   const cartao = overlay && typeof overlay === 'object' && 'cartao' in overlay
     ? (overlay.cartao === eu?.id ? eu : pessoas.find((p) => p.id === overlay.cartao)) ?? null
     : null;
@@ -292,12 +301,12 @@ export function App() {
         onLink={setLink}
         onConfig={() => setOverlay('settings')}
         onVoltar={estado.fase === 'entrada' && estado.voltar && srv ? () => { setLink(null); setEstado({ fase: 'pronto' }); } : undefined}
-        onEntrou={(s) => {
+        onEntrou={(s, _nome, novo) => {
           setLink(null);
           setSala(null);
           setAviso(null);
           if (!falso) escolherServidor(s.url);
-          void carregar(s);
+          void carregar(s, novo.salaId ?? (ehConvidado(novo) ? 'primeira' : undefined));
         }}
       />
     );
@@ -330,6 +339,7 @@ export function App() {
           {aviso.texto}
         </Faixa>
       )}
+      {comSala && eu?.convidadoAte != null && <FaixaConvidado ate={eu.convidadoAte} className="mx-5 mt-3 shrink-0 max-md:mx-2.5 max-md:mt-2" />}
       {comSala && eu && (
         <div className="mx-5 mt-3 empty:hidden max-md:mx-2.5 max-md:mt-2">
           <FaixaBora boras={bora.boras} euId={eu.id} pessoas={pessoas} salas={visiveis} salaAtual={sala}
@@ -350,9 +360,9 @@ export function App() {
               onConfig={() => setOverlay('settings')}
               onPerfil={() => setOverlay('perfil')}
               onCartao={(id) => setOverlay({ cartao: id })}
-              onConvidar={convidar}
+              convidar={convidar} podeConvidado={podeAdministrar}
               onFecharCutucada={() => setCutucada(null)}
-              onBora={() => setBoraAberto(true)}
+              onBora={convidado ? undefined : () => setBoraAberto(true)}
             />
           </div>
         )}
@@ -365,10 +375,10 @@ export function App() {
               onConfig={() => setOverlay('settings')}
               onPerfil={() => setOverlay('perfil')}
               onCartao={(id) => setOverlay({ cartao: id })}
-              onConvidar={convidar}
+              convidar={convidar} podeConvidado={podeAdministrar}
               onAmigo={(id, sim) => void amigo(id, sim)}
               cutucada={cutucada} onFecharCutucada={() => setCutucada(null)}
-              onBora={() => setBoraAberto(true)}
+              onBora={convidado ? undefined : () => setBoraAberto(true)}
             />
           </div>
         )}
@@ -397,7 +407,7 @@ export function App() {
         {cartao && eu && (
           <CartaoPerfil
             pessoa={cartao} souEu={cartao.id === eu.id} podeRemover={podeAdministrar && cartao.papel !== 'dono'}
-            onAmigo={(sim) => void amigo(cartao.id, sim)}
+            onAmigo={convidado ? undefined : (sim) => void amigo(cartao.id, sim)}
             onEditar={() => setOverlay('perfil')}
             onRemover={() => {
               setOverlay(null);
