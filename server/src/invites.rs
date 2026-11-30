@@ -7,7 +7,7 @@ use axum::{
     Json, Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode, header},
-    response::{Html, IntoResponse, Response},
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
@@ -311,41 +311,24 @@ async fn accept(
     .map_err(InviteError)
 }
 
-async fn page(
-    State(config): State<Arc<Config>>,
-    Path(code): Path<String>,
-) -> Result<Response, InviteError> {
-    let server = config.public_url.origin().ascii_serialization();
-    let mut link = Url::parse("stackcall://entrar").expect("valid deep link");
-    link.query_pairs_mut()
-        .append_pair("servidor", &server)
-        .append_pair("codigo", &code);
-    let name = config.server_name.clone();
-    let code_for_page = code.clone();
-    db::run(config, move |conn| preview_data(conn, &code, &name))
-        .await
-        .map_err(InviteError)?;
-    let link = link.as_str().replace('&', "&amp;");
-    let html = format!(
-        r#"<!doctype html>
-<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Convite do Stackcall</title>
-<h1>Convite do Stackcall</h1>
-<p><strong><a id="web" href="/app/#convite={code_for_page}">Assistir no navegador</a></strong></p>
-<p><a id="abrir" href="{link}">Abrir no app</a></p>
-<p><a href="https://github.com/stackcall/releases/releases/latest">Baixar o Stackcall para Windows</a></p>
-</html>"#
-    );
-    Ok((
+async fn page(Path(code): Path<String>) -> Response {
+    // The web app only opens fragments accepted by linkDoEndereco.
+    let code = if (6..=128).contains(&code.len())
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        code.as_str()
+    } else {
+        "invalido"
+    };
+    (
+        StatusCode::FOUND,
         [
-            (
-                header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
-            ),
-            (header::REFERRER_POLICY, "no-referrer"),
-            (header::CACHE_CONTROL, "no-store"),
+            (header::LOCATION, format!("/app/#convite={code}")),
+            (header::REFERRER_POLICY, "no-referrer".into()),
+            (header::CACHE_CONTROL, "no-store".into()),
         ],
-        Html(html),
     )
-        .into_response())
+        .into_response()
 }
