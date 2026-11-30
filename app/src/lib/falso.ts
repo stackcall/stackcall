@@ -1,4 +1,4 @@
-import { ApiError, type Bora, type Convite, type Pessoa, type ReceberCutucadas, type Sala, type Servidor, type Usuario } from './servidor';
+import { ApiError, type Aparelho, type Bora, type Convite, type Pessoa, type ReceberCutucadas, type Sala, type Servidor, type Usuario } from './servidor';
 
 /**
  * Fake server for development and tests (`?demo=1` or VITE_SERVIDOR_FALSO=1 in dev).
@@ -64,6 +64,12 @@ export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
     respostas: [{ usuario: 'rafa', resposta: 'dentro', em: 0 }, { usuario: 'duda', resposta: '10min', em: 1 }],
   }] : [];
   let convites: Convite[] = [{ id: 'c1', link: null, expiraEm: '2026-12-01T21:00:00Z', usos: 0, usosMax: 1 }];
+  const agora = () => Math.floor(Date.now() / 1000);
+  let aparelhos: Aparelho[] = [
+    { id: 'a1', nomeAparelho: 'PC do quarto', criadoEm: agora() - 20 * 86400, ultimoUso: agora(), atual: true },
+    { id: 'a2', nomeAparelho: 'iPhone (Safari)', criadoEm: agora() - 86400, ultimoUso: agora() - 3 * 3600, atual: false },
+    { id: 'a3', nomeAparelho: 'Notebook da sala', criadoEm: agora() - 40 * 86400, ultimoUso: agora() - 9 * 86400, atual: false },
+  ];
   const exigeSessao = () => {
     if (!sessao) throw new ApiError(401, 'Sua sessão neste aparelho acabou. Peça um convite novo.');
   };
@@ -94,6 +100,13 @@ export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
     // Same shape as the porteiro (POST /api/aparelhos/link): a stackcall:// link with server and code.
     linkAparelho: async () => (exigeSessao(), `stackcall://aparelho?servidor=${encodeURIComponent(url)}&codigo=aparelho${Math.random().toString(36).slice(2, 10)}`),
     entrarAparelho: async () => (await espera(), entrar(eu.nome)),
+    aparelhos: async () => (await espera(), exigeSessao(), aparelhos.map((a) => ({ ...a }))),
+    removerAparelho: async (id) => {
+      await espera();
+      exigeSessao();
+      if (aparelhos.find((a) => a.id === id)?.atual) throw new ApiError(409, 'Este é o aparelho que você está usando.');
+      aparelhos = aparelhos.filter((a) => a.id !== id);
+    },
     sair: async () => void (sessao = false),
     eu: async () => (await espera(), exigeSessao(), eu),
     perfil: async (dados) => (await espera(), (eu = { ...eu, ...dados })),

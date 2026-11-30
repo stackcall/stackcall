@@ -109,6 +109,16 @@ export const lerBora = (o: Record<string, unknown>): Bora => ({
     .filter((r) => RESPOSTAS.includes(r.resposta)),
 });
 
+/** One of my logged-in devices (GET /api/eu/aparelhos). Times in Unix seconds. */
+export type Aparelho = { id: string; nomeAparelho: string; criadoEm: number; ultimoUso: number; atual: boolean };
+export const lerAparelho = (o: Record<string, unknown>): Aparelho => ({
+  id: String(o.id ?? ''),
+  nomeAparelho: typeof o.nome_aparelho === 'string' && o.nome_aparelho ? o.nome_aparelho : 'Aparelho sem nome',
+  criadoEm: Number(o.criado_em) || 0,
+  ultimoUso: Number(o.ultimo_uso) || 0,
+  atual: o.atual === true,
+});
+
 export interface Servidor {
   readonly url: string;
   temSessao(): Promise<boolean>;
@@ -118,6 +128,9 @@ export interface Servidor {
   aceitar(codigo: string, nome: string): Promise<Usuario & { salaId?: string | null }>;
   linkAparelho(): Promise<string>;
   entrarAparelho(codigo: string): Promise<Usuario>;
+  /** My devices, most recently used first; the porteiro answers 409 for the current one on DELETE. */
+  aparelhos(): Promise<Aparelho[]>;
+  removerAparelho(id: string): Promise<void>;
   sair(): Promise<void>;
   eu(): Promise<Usuario>;
   perfil(dados: Perfil): Promise<Usuario>;
@@ -312,6 +325,11 @@ export function servidorReal(url: string): Servidor {
       return str(o.url ?? o.link);
     },
     entrarAparelho: async (codigo) => usuarioDe(await chamar('POST', '/api/aparelhos/entrar', { codigo, aparelho: nomeAparelho(), web: naWeb() })),
+    aparelhos: async () => {
+      const o = await chamar('GET', '/api/eu/aparelhos');
+      return (Array.isArray(o) ? o : []).map(lerAparelho);
+    },
+    removerAparelho: async (id) => void (await chamar('DELETE', `/api/eu/aparelhos/${c(id)}`)),
     sair: async () => void (await chamar('POST', '/api/sair').catch(() => undefined)),
     eu: async () => usuarioDe(await chamar('GET', '/api/eu')),
     perfil: async ({ tema, ...resto }) => usuarioDe(await chamar('PATCH', '/api/eu/perfil', tema ? { ...resto, tema_perfil: tema } : resto)),
