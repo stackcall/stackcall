@@ -866,7 +866,7 @@ function BarrasRede({ rede, naBarra = true }: { rede?: Rede; naBarra?: boolean }
   const n = barrasDe(rede.qualidade);
   const dica = [rede.ms !== undefined && `ping ${rede.ms} ms`, rede.perda !== undefined && `perda ${fmt(rede.perda * 100)}%`].filter(Boolean).join(' · ') || 'rede';
   return (
-    <span className={`inline-flex h-[11px] shrink-0 items-end gap-0.5 ${rede.qualidade === 'ruim' ? (naBarra ? 'text-[#ff7a6b]' : 'text-perigo') : ''}`} title={dica} aria-label={`Rede ${rede.qualidade}, ${dica}`} role="img">
+    <span className={`inline-flex h-[11px] shrink-0 items-end gap-0.5 ${rede.qualidade === 'ruim' ? (naBarra ? 'text-perigo-barra' : 'text-perigo') : ''}`} title={dica} aria-label={`Rede ${rede.qualidade}, ${dica}`} role="img">
       {[4, 7, 11].map((h, i) => <i key={h} className="w-[3px] bg-current" style={{ height: h, opacity: i < n ? 1 : 0.3 }} />)}
     </span>
   );
@@ -891,7 +891,7 @@ function Voce({ model, nome, sala, imLive, replay, podeTransmitir, temClipe, onG
         <BarrasRede rede={me?.rede ?? (ping !== null ? { qualidade: ping > 250 ? 'ruim' : ping > 150 ? 'media' : 'boa', ms: ping } : undefined)} />
         {ping !== null && (
           <span role="status" aria-label={`Ping ${ping} milissegundos, ${qualidadePing(ping)}`} title="Ida e volta até o servidor de voz"
-            className={`font-medium tabular-nums normal-case ${ping > 250 ? 'text-[#ff7a6b]' : ''}`}>{ping} ms</span>
+            className={`font-medium tabular-nums normal-case ${ping > 250 ? 'text-perigo-barra' : ''}`}>{ping} ms</span>
         )}
       </div>
       <div className="flex items-center gap-1.5 px-2.5 pt-3 pb-2.5">
