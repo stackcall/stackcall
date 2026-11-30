@@ -1,0 +1,34 @@
+import { useState } from 'react';
+import { naWeb } from '../lib/ambiente';
+import type { PaginaId } from '../lib/buscaConfig';
+import { esconderPassos, lerPassos, passosOcultos } from '../lib/passos';
+
+/** Lobby checklist before the first night (lib/passos.ts). Leaves when everything is done or on "Esconder". */
+export function PrimeirosPassos({ onAbrir }: { onAbrir(pagina: PaginaId): void }) {
+  const [oculto, setOculto] = useState(passosOcultos);
+  const passos = lerPassos(naWeb());
+  const feitos = passos.filter((p) => p.feito).length;
+  if (oculto || feitos === passos.length) return null;
+  return (
+    <section className="janela" aria-labelledby="passos-titulo">
+      <div className="barra"><span id="passos-titulo">Primeiros passos</span><span className="ml-auto font-medium">{feitos} de {passos.length}</span></div>
+      <ol className="m-0 list-none p-0">
+        {passos.map((p, i) => (
+          <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-borda px-4 py-3 first:border-t-0">
+            <span aria-hidden="true" className={`grid size-7 shrink-0 place-items-center border border-texto font-mono text-[13px] font-bold ${p.feito ? 'bg-texto text-superficie' : ''}`}>
+              {p.feito ? '✓' : i + 1}
+            </span>
+            <div className="flex min-w-0 flex-1 basis-[220px] flex-col gap-0.5">
+              <b className={p.feito ? 'text-texto-fraco' : ''}>{p.titulo}{p.feito && <span className="sr-only"> (feito)</span>}</b>
+              <span className="text-[13px] text-texto-fraco">{p.texto}</span>
+            </div>
+            {!p.feito && <button type="button" className="btn" onClick={() => onAbrir(p.pagina)}>{p.acao}</button>}
+          </li>
+        ))}
+      </ol>
+      <div className="flex justify-end border-t border-borda px-2 py-1">
+        <button type="button" className="btn btn-fant btn-sm max-md:min-h-11" onClick={() => { esconderPassos(); setOculto(true); }}>Esconder</button>
+      </div>
+    </section>
+  );
+}

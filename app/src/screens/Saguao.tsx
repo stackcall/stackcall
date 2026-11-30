@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { FaixaCutucada } from '../components/FaixaCutucada';
 import { Icone } from '../components/Icone';
+import { PrimeirosPassos } from '../components/PrimeirosPassos';
 import { Topo } from '../components/Topo';
+import type { PaginaId } from '../lib/buscaConfig';
 import type { Cutucada } from '../lib/cutucar';
 import { desdeQuando, duracaoJogo } from '../lib/jogo';
 import type { Pessoa, Sala, Usuario } from '../lib/servidor';
@@ -22,6 +24,8 @@ type Props = {
   onConfig(): void;
   /** Owner and admins: opens Configurações › Salas from the empty lobby. */
   onCriarSala?(): void;
+  /** "Primeiros passos": opens the settings page of a step. */
+  onPasso?(pagina: PaginaId): void;
   onPerfil(): void;
   onCartao(id: string): void;
   /** Absent when I cannot invite (guest, or a member while membros_convidam is off). */
@@ -83,6 +87,8 @@ export function Saguao(props: Props) {
           </div>
           {props.convidar && <Convidar criar={props.convidar} podeConvidado={!!props.podeConvidado} />}
         </header>
+
+        {props.onPasso && <PrimeirosPassos onAbrir={props.onPasso} />}
 
         {salas.length === 0 ? (
           <div className="janela flex flex-col items-start gap-3 p-5">

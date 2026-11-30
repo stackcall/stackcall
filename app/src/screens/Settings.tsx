@@ -10,7 +10,7 @@ import { Avatar } from '../components/Avatar';
 import { Icone } from '../components/Icone';
 import { Faixa } from '../components/Faixa';
 import { Cabecalho, Segmento } from '../components/Controles';
-import { testMachine } from '../lib/sidecar';
+import { probeMachine } from '../lib/sidecar';
 import type { Convite, Dorme, Pessoa, Sala, Servidor, Usuario } from '../lib/servidor';
 import { escolherServidor, lerServidores, servidorAtual } from '../lib/servidores';
 import { buscarAjustes, caminhoDe, GRUPOS, paginasVisiveis, type Ajuste, type PaginaId } from '../lib/buscaConfig';
@@ -584,7 +584,8 @@ function SecaoSobre({ updater, inCall, onNotes }: { updater: Updater; inCall: bo
             setTesting(true);
             setTestResult('');
             try {
-              const { trials } = await testMachine(true);
+              // probeMachine saves the result: Entrar no ar and "Primeiros passos" read it.
+              const { trials } = await probeMachine(true);
               setTestResult(trials.some((trial) => trial.ok) ? 'Teste da placa de vídeo concluído.' : 'Nenhum codificador de hardware disponível.');
             } catch (error) {
               setTestResult(String(error));
