@@ -252,7 +252,7 @@ function PaginaSalas({ servidor, salas, onSalas }: { servidor: Servidor; salas: 
 }
 
 /** Servidor > Membros e cargos. */
-function PaginaMembros(p: { servidor: Servidor; eu: Usuario; pessoas: Pessoa[]; onPessoas(p: Pessoa[]): void }) {
+export function PaginaMembros(p: { servidor: Servidor; eu: Usuario; pessoas: Pessoa[]; onPessoas(p: Pessoa[]): void }) {
   return (
     <>
       <Cabecalho rotulo={`Servidor · ${p.pessoas.length} membros`} titulo="Membros e cargos">
@@ -424,6 +424,18 @@ function Membros({ servidor, eu, pessoas, onPessoas }: { servidor: Servidor; eu:
   const [confirmar, setConfirmar] = useState<{ id: string; acao: 'remover' | 'admin' | 'membro' } | null>(null);
   const [erro, setErro] = useState<string>();
   const dono = eu.papel === 'dono';
+  const [gerando, setGerando] = useState<string | null>(null);
+  const [recuperacao, setRecuperacao] = useState<{ id: string; url: string; copiado: boolean } | null>(null);
+  async function gerarRecuperacao(p: Pessoa) {
+    setErro(undefined);
+    setGerando(p.id);
+    await servidor.gerarRecuperacao(p.id).then((r) => setRecuperacao({ id: p.id, url: r.url, copiado: false }), (e: Error) => setErro(e.message));
+    setGerando(null);
+  }
+  async function copiarRecuperacao() {
+    if (!recuperacao) return;
+    await navigator.clipboard?.writeText(recuperacao.url).then(() => setRecuperacao({ ...recuperacao, copiado: true }), () => undefined);
+  }
   async function trocarCargo(p: Pessoa, cargo: 'admin' | 'membro') {
     setErro(undefined);
     await servidor.cargo(p.id, cargo).then(() => onPessoas(pessoas.map((x) => (x.id === p.id ? { ...x, papel: cargo } : x))), (e: Error) => setErro(e.message));
@@ -466,9 +478,27 @@ function Membros({ servidor, eu, pessoas, onPessoas }: { servidor: Servidor; eu:
                       {p.papel === 'admin' ? 'Tornar membro' : 'Tornar admin'}
                     </button>
                   )}
+                  {/* Owner for anyone, admin only for members; never a guest (docs/specs/conta.md). */}
+                  {p.convidadoAte == null && (dono || p.papel === 'membro') && (
+                    <button type="button" className="btn" aria-label={`Gerar link de recuperação de ${p.nome}`} disabled={gerando === p.id}
+                      onClick={() => void gerarRecuperacao(p)}>{gerando === p.id ? 'Gerando…' : 'Link de recuperação'}</button>
+                  )}
                   <button type="button" className="btn" onClick={() => setConfirmar({ id: p.id, acao: 'remover' })}>Remover</button>
                 </span>
               )
+            )}
+            {recuperacao?.id === p.id && (
+              <div className="flex basis-full flex-col gap-2 border-t border-borda pt-3 pb-2" role="group" aria-label={`Link de recuperação de ${p.nome}`}>
+                <div className="flex flex-wrap gap-2">
+                  <input readOnly value={recuperacao.url} aria-label="Link de recuperação" onFocus={(e) => e.target.select()}
+                    className="campo min-w-0 flex-1 basis-[260px] font-mono text-[13px]" />
+                  <button type="button" className="btn btn-prim" onClick={() => void copiarRecuperacao()}>{recuperacao.copiado ? 'Copiado' : 'Copiar'}</button>
+                  <button type="button" className="btn btn-fant" onClick={() => setRecuperacao(null)}>Fechar</button>
+                </div>
+                <p className="m-0 text-[13px] text-texto-fraco">
+                  Vale 24 h e uma vez só. Mande só para {p.nome}, por um canal em que você confia. Ao usar, {p.nome} cria uma passkey ou senha nova, e as formas antigas de entrar e os outros aparelhos saem da conta.
+                </p>
+              </div>
             )}
           </li>
         ))}
