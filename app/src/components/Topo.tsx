@@ -22,7 +22,7 @@ export function Topo({ nomeServidor, salas, sala, pessoas, eu, onSala, onConfig,
         <button type="button" onClick={onConfig} className="flex h-11 min-w-0 flex-col items-start justify-center border-0 bg-transparent px-2 text-left leading-[1.15] hover:bg-superficie-alta max-md:px-0"
           aria-label={`Servidor ${nomeServidor}, ${plural(pessoas.length, 'membro', 'membros')}. Abrir configurações do servidor`}>
           <b className="max-w-[180px] truncate text-[14px] max-md:max-w-full">{nomeServidor}</b>
-          <span className="rotulo truncate text-[11px] max-md:max-w-full">{plural(pessoas.length, 'membro', 'membros')} · {online} online</span>
+          <span className="rotulo truncate text-[12px] max-md:max-w-full">{plural(pessoas.length, 'membro', 'membros')} · {online} online</span>
         </button>
       </div>
 
@@ -50,7 +50,7 @@ export function Topo({ nomeServidor, salas, sala, pessoas, eu, onSala, onConfig,
       {onBusca ? (
         <button type="button" onClick={onBusca} aria-keyshortcuts="Control+K" className="janela flex h-[52px] min-w-0 flex-1 items-center gap-2.5 px-3 text-left text-texto-fraco hover:border-destaque max-md:hidden">
           <Icone nome="busca" /><span className="truncate">Buscar sala, pessoa, ação ou ajuste</span>
-          <kbd className="ml-auto hidden border border-borda px-1.5 font-mono text-[11px] min-[1280px]:inline">Ctrl+K</kbd>
+          <kbd className="ml-auto hidden border border-borda px-1.5 font-mono text-[12px] min-[1280px]:inline">Ctrl+K</kbd>
         </button>
       ) : <span className="flex-1 max-md:hidden" />}
 

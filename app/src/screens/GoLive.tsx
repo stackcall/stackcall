@@ -339,7 +339,7 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
               Presets
               {gpu?.gpu && <span className="min-w-0 truncate font-medium normal-case opacity-75">· {gpu.gpu.name}{testedAt ? `, teste de ${testedAt}` : ''}</span>}
               <button type="button" disabled={upload === 'testing' || testing || busy || loadingSources || demo} onClick={redo}
-                className="ml-auto shrink-0 border-0 bg-transparent font-mono text-[11px] font-bold text-superficie uppercase underline disabled:opacity-50">
+                className="ml-auto shrink-0 border-0 bg-transparent font-mono text-[12px] font-bold text-superficie uppercase underline disabled:opacity-50">
                 {testing ? 'Testando…' : 'Refazer teste'}
               </button>
             </div>
@@ -355,7 +355,7 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
                     <b className={`font-display text-[22px] tabular-nums ${p.locked ? 'line-through' : ''}`}>{fmtRes(p)}</b>
                     <span className={`rotulo ${selected ? 'text-superficie opacity-75' : ''}`}>{p.fps} fps</span>
                     <span className="truncate text-[13px]">{p.locked ? p.short ?? p.reason : `${nomeCodec(p.codec)} · ${fmt(p.mbps[p.codec])} Mb/s · ${fmt(gbPerHour(p.mbps[p.codec]))} GB/h por pessoa${p.trial ? ` · placa ${fmt(p.trial.encoder_load_percent ?? 0, 0)}%` : ''}`}</span>
-                    <span className={`rotulo text-[10px] ${selected ? 'text-superficie opacity-75' : ''}`}>{tag}</span>
+                    <span className={`rotulo text-[12px] ${selected ? 'text-superficie opacity-75' : ''}`}>{tag}</span>
                   </button>
                 );
               })}
@@ -410,8 +410,8 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
 function Stat({ label, value, unit }: { label: string; value: string; unit?: string }) {
   return (
     <span className="flex min-w-0 flex-col px-3 py-1.5 [&+&]:border-l [&+&]:border-texto">
-      <span className="rotulo truncate text-[10px]">{label}</span>
-      <b className="font-display text-[26px] leading-none tabular-nums">{value}{unit && <Unit className="ml-1 text-[11px] text-texto-fraco">{unit}</Unit>}</b>
+      <span className="rotulo truncate text-[12px]">{label}</span>
+      <b className="font-display text-[26px] leading-none tabular-nums">{value}{unit && <Unit className="ml-1 text-[12px] text-texto-fraco">{unit}</Unit>}</b>
     </span>
   );
 }

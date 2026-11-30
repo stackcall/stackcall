@@ -70,7 +70,7 @@ export function Paleta({ itens, onFechar, onConfiguracoes, inicial = '' }: {
           <input ref={campo} role="combobox" aria-expanded="true" aria-controls="paleta-lista" aria-activedescendant={lista.length ? `paleta-${foco}` : undefined}
             className="min-w-0 flex-1 border-0 bg-transparent text-[18px] font-medium text-texto outline-none" value={consulta}
             placeholder="Buscar sala, pessoa, ação ou ajuste" onChange={(e) => setConsulta(e.target.value)} autoComplete="off" spellCheck={false} />
-          <kbd className="border border-texto px-1.5 py-0.5 font-mono text-[11px] font-bold">Esc</kbd>
+          <kbd className="border border-texto px-1.5 py-0.5 font-mono text-[12px] font-bold">Esc</kbd>
         </label>
         <div id="paleta-lista" role="listbox" aria-label="Resultados" className="min-h-0 flex-1 overflow-y-auto py-1.5">
           {lista.length === 0 && (
@@ -84,15 +84,15 @@ export function Paleta({ itens, onFechar, onConfiguracoes, inicial = '' }: {
             grupoAnterior = i.grupo;
             return (
               <div key={i.id} role="presentation">
-                {titulo && <div role="presentation" className="px-4 pt-2.5 pb-1 font-mono text-[11px] font-bold tracking-[0.06em] text-texto-fraco uppercase">{titulo}</div>}
+                {titulo && <div role="presentation" className="px-4 pt-2.5 pb-1 font-mono text-[12px] font-bold tracking-[0.06em] text-texto-fraco uppercase">{titulo}</div>}
                 <div id={`paleta-${n}`} role="option" aria-selected={n === foco} onMouseMove={() => setFoco(n)} onClick={() => fazer(i)}
                   className={`flex h-[38px] cursor-pointer items-center gap-3 px-4 text-[14px] ${n === foco ? 'bg-texto text-superficie' : ''}`}>
                   <Icone nome={i.icone} tamanho={16} />
                   <span className="min-w-0 flex-1 truncate">
                     {marcar(i.rotulo)}{i.detalhe && <em className="not-italic opacity-75"> · {marcar(i.detalhe)}</em>}
                   </span>
-                  {i.teclas && <kbd className="border border-current px-1.5 py-0.5 font-mono text-[11px] opacity-80">{i.teclas}</kbd>}
-                  <span className={`font-mono text-[11px] tracking-[0.04em] uppercase ${n === foco ? '' : 'text-texto-fraco'}`}>{i.onde}</span>
+                  {i.teclas && <kbd className="border border-current px-1.5 py-0.5 font-mono text-[12px] opacity-80">{i.teclas}</kbd>}
+                  <span className={`font-mono text-[12px] tracking-[0.04em] uppercase ${n === foco ? '' : 'text-texto-fraco'}`}>{i.onde}</span>
                 </div>
               </div>
             );

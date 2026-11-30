@@ -121,7 +121,7 @@ export function Settings(props: Props) {
           if (!itens.length) return null;
           return (
             <div key={g.id} className="flex flex-col gap-px" role="group" aria-label={g.rotulo}>
-              <span className="mt-2.5 flex items-center gap-1.5 px-2.5 py-1 font-mono text-[10.5px] font-bold tracking-[0.06em] text-texto-fraco uppercase">
+              <span className="mt-2.5 flex items-center gap-1.5 px-2.5 py-1 font-mono text-[12px] font-bold tracking-[0.06em] text-texto-fraco uppercase">
                 {g.id === 'servidor' && props.eu ? <>Servidor <span className="max-w-[120px] truncate normal-case">{nomeServidor}</span><span className="border border-current px-1 py-px text-[9.5px]">{props.eu.papel}</span></> : g.rotulo}
               </span>
               {itens.map((p) => (
@@ -193,7 +193,7 @@ function Resultados({ busca, lista, onAbrir }: { busca: string; lista: Ajuste[];
       ) : (
         <div className="janela p-4 text-texto-fraco">Nenhum ajuste com “{busca.trim()}”. Tente outra palavra, como “microfone” ou “tela”.</div>
       )}
-      <p className="m-0 font-mono text-[11.5px] text-texto-fraco">Busca no nome do ajuste, na descrição e em apelidos (“ptt”, “mute”, “gravação”).</p>
+      <p className="m-0 font-mono text-[12px] text-texto-fraco">Busca no nome do ajuste, na descrição e em apelidos (“ptt”, “mute”, “gravação”).</p>
     </>
   );
 }

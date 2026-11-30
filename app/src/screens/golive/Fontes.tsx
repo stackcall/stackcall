@@ -86,7 +86,7 @@ export function Fontes({ sources, loading, selected, disabled, refreshDisabled, 
       <div className="barra">
         Fonte{sources ? ` · ${kept.length}` : ''}
         <button type="button" disabled={refreshDisabled || loading} onClick={onRefresh}
-          className="ml-auto border-0 bg-transparent font-mono text-[11px] font-bold text-superficie uppercase underline disabled:opacity-50">
+          className="ml-auto border-0 bg-transparent font-mono text-[12px] font-bold text-superficie uppercase underline disabled:opacity-50">
           {loading && sources ? 'Atualizando…' : 'Atualizar'}
         </button>
       </div>
@@ -117,7 +117,7 @@ export function Fontes({ sources, loading, selected, disabled, refreshDisabled, 
         )}
         {groups.map((g) => (
           <div key={g.kind}>
-            <h3 className="rotulo sticky top-0 z-[2] m-0 -mx-3 border-b border-borda bg-superficie px-3 py-1.5 text-[11px]">{g.label} · {g.items.length}</h3>
+            <h3 className="rotulo sticky top-0 z-[2] m-0 -mx-3 border-b border-borda bg-superficie px-3 py-1.5 text-[12px]">{g.label} · {g.items.length}</h3>
             <div className="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-2 pt-2">
               {g.items.map((s) => (
                 <Tile key={s.id} source={s} on={s.id === selected} tabStop={s.id === tabStop} disabled={disabled}
@@ -153,11 +153,11 @@ function Tile({ source: s, on, tabStop, disabled, register, onSelect }: {
         {s.thumbnail && !s.minimized
           ? <img alt="" className={`absolute inset-0 size-full ${fit}`} src={`data:image/png;base64,${s.thumbnail}`} />
           : <span className="absolute inset-0 flex items-center justify-center px-2 text-center text-[12px] text-[#b3b3ab]">{s.minimized ? 'Minimizada' : 'Sem prévia'}</span>}
-        {on && <span className="absolute top-0 left-0 bg-destaque px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase text-sobre-destaque">Escolhida</span>}
+        {on && <span className="absolute top-0 left-0 bg-destaque px-1.5 py-0.5 font-mono text-[12px] font-bold uppercase text-sobre-destaque">Escolhida</span>}
       </span>
       <span className="flex h-9 min-w-0 items-center gap-2 px-2.5">
         <b className="truncate text-[13px]">{s.title}</b>
-        <span className="rotulo ml-auto shrink-0 text-[10px]">{dims}</span>
+        <span className="rotulo ml-auto shrink-0 text-[12px]">{dims}</span>
       </span>
       {s.minimized && <span className="px-2.5 pb-2 text-[12px] leading-tight text-texto-fraco">Minimizada: volte ao jogo antes de entrar no ar</span>}
       {/* The selection frame sits inside, so the focus ring (outside) never covers it. */}
