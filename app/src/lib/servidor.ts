@@ -538,7 +538,8 @@ export async function medirUpload(url: string, segundos = 5, ticket?: string | n
   const conexao = async () => {
     const amostras: { bytes: number; ms: number }[] = [];
     let size = 256 * 1024;
-    while (performance.now() < fim) {
+    // At least one sample per connection: a busy machine can spend the whole window before the first request.
+    do {
       const sent = performance.now();
       const response = await fetch(alvo, {
         method: 'POST', body: new Uint8Array(size), cache: 'no-store', headers: ticket ? { authorization: `Bearer ${ticket}` } : undefined,
@@ -548,7 +549,7 @@ export async function medirUpload(url: string, segundos = 5, ticket?: string | n
       amostras.push({ bytes: size, ms });
       // Grow until one request takes ~1 s, capped below the server limit (16 MB).
       if (ms < 1000 && size < 8 * MB) size *= 2;
-    }
+    } while (performance.now() < fim);
     return taxaUpload(amostras);
   };
   try {
