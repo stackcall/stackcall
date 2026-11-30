@@ -35,6 +35,8 @@
   /* Texto principal e borda dos controles sobre o palco. */
   --color-sobre-palco-forte: #f4f4f1;
   --color-borda-palco: #4a4a50;
+  /* "Ruim" sobre a barra de janela: a barra é tinta (escura no claro, clara no escuro). */
+  --color-perigo-barra: #ff7a6b;
 
   --radius-pequeno: 2px;
 }
@@ -54,6 +56,7 @@
     --color-destaque-fraco: #3b1517;
     --color-sobre-destaque: #111111;
     --color-perigo: #ff7a6b;
+    --color-perigo-barra: #b42318;
     --color-vitoria: #4fca72;
     --color-aviso: #e9b949;
     --grade-papel: #1c1c20;
@@ -202,10 +205,13 @@ html[data-janela='quemfala'] body {
 @utility barra-lima {
   background: var(--color-lima);
   color: var(--color-sobre-lima);
+  /* Red on lime or on red would vanish: "ruim" follows the bar's text there (the bar count still says it). */
+  --color-perigo-barra: currentColor;
 }
 @utility barra-ar {
   background: var(--color-destaque);
   color: var(--color-sobre-destaque);
+  --color-perigo-barra: currentColor;
 }
 
 /* Botão: secundário (branco que inverte), .btn-prim (vermelho), .btn-fant (sem borda). 44 px de alvo. */
