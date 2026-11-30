@@ -7,12 +7,13 @@ import { naWeb } from './ambiente';
  */
 export type Grupo = 'voce' | 'servidor' | 'app';
 export type PaginaId =
-  | 'perfil' | 'voz' | 'celular' | 'aparelhos' | 'atalhos' | 'clipes' | 'cutucadas' | 'sons' | 'quemfala' | 'cs2' | 'aparencia'
+  | 'perfil' | 'voz' | 'celular' | 'aparelhos' | 'seguranca' | 'atalhos' | 'clipes' | 'cutucadas' | 'sons' | 'quemfala' | 'cs2' | 'aparencia'
   | 'geral' | 'salas' | 'membros'
   | 'servidores' | 'sobre';
 
 /** `soApp`: needs the Windows app (core, hotkeys, CS2 files); hidden in the web app. */
-export type Pagina = { id: PaginaId; grupo: Grupo; rotulo: string; precisaServidor?: boolean; soApp?: boolean };
+/** `semConvidado`: hidden for a guest (no login, password or passkey, docs/specs/conta.md). */
+export type Pagina = { id: PaginaId; grupo: Grupo; rotulo: string; precisaServidor?: boolean; soApp?: boolean; semConvidado?: boolean };
 
 export const GRUPOS: { id: Grupo; rotulo: string }[] = [
   { id: 'voce', rotulo: 'Você' },
@@ -24,6 +25,7 @@ export const PAGINAS: Pagina[] = [
   { id: 'perfil', grupo: 'voce', rotulo: 'Perfil', precisaServidor: true },
   { id: 'voz', grupo: 'voce', rotulo: 'Voz e rede' },
   { id: 'celular', grupo: 'voce', rotulo: 'Celular', precisaServidor: true },
+  { id: 'seguranca', grupo: 'voce', rotulo: 'Segurança', precisaServidor: true, semConvidado: true },
   { id: 'aparelhos', grupo: 'voce', rotulo: 'Aparelhos', precisaServidor: true },
   { id: 'atalhos', grupo: 'voce', rotulo: 'Atalhos', soApp: true },
   { id: 'clipes', grupo: 'voce', rotulo: 'Clipes e replay', soApp: true },
@@ -40,8 +42,8 @@ export const PAGINAS: Pagina[] = [
 ];
 
 /** Pages this person sees: the server group needs a server and an owner or admin. */
-export function paginasVisiveis(comServidor: boolean, admin: boolean) {
-  return PAGINAS.filter((p) => (!p.precisaServidor || comServidor) && (p.grupo !== 'servidor' || admin) && !(p.soApp && naWeb()));
+export function paginasVisiveis(comServidor: boolean, admin: boolean, convidado = false) {
+  return PAGINAS.filter((p) => (!p.precisaServidor || comServidor) && (p.grupo !== 'servidor' || admin) && !(p.soApp && naWeb()) && !(p.semConvidado && convidado));
 }
 
 /** `id` matches the `data-ajuste` of the row in the page, so a result can scroll to it. */
@@ -56,6 +58,9 @@ export const AJUSTES: Ajuste[] = [
   { id: 'voz-eco', pagina: 'voz', titulo: 'Cancelamento de eco', descricao: 'Precisa quando o som sai da caixa.', apelidos: ['eco', 'retorno'] },
   { id: 'voz-ganho', pagina: 'voz', titulo: 'Controle automático de ganho', descricao: 'Iguala o volume da sua voz.', apelidos: ['volume do microfone', 'agc'] },
   { id: 'voz-rede', pagina: 'voz', titulo: 'Teste de rede', descricao: 'Mede ping e perda até o servidor.', apelidos: ['ping', 'perda', 'latência', 'lag', 'internet', 'conexão'] },
+  { id: 'seguranca-usuario', pagina: 'seguranca', titulo: 'Usuário', descricao: 'O usuário que você digita para entrar com senha.', apelidos: ['login', 'nome de usuário', 'conta', 'entrar'] },
+  { id: 'seguranca-passkeys', pagina: 'seguranca', titulo: 'Passkeys', descricao: 'Entre com a digital, o rosto ou o PIN do aparelho.', apelidos: ['passkey', 'chave de acesso', 'windows hello', 'touch id', 'face id', 'biometria', 'digital'] },
+  { id: 'seguranca-senha', pagina: 'seguranca', titulo: 'Senha', descricao: 'Crie, troque ou remova a senha da conta.', apelidos: ['password', 'trocar senha', 'esqueci', 'proteger conta'] },
   { id: 'aparelhos-lista', pagina: 'aparelhos', titulo: 'Aparelhos na sua conta', descricao: 'Veja onde sua conta está aberta e remova um aparelho.', apelidos: ['sessões', 'sair dos outros aparelhos', 'qr enviado por engano', 'celular perdido', 'dispositivos', 'segurança'] },
   { id: 'aparelhos-conectar', pagina: 'aparelhos', titulo: 'Conectar um aparelho', descricao: 'Digite o código que o app do PC mostra em "Entrar pelo navegador".', apelidos: ['código', 'codigo curto', 'entrar pelo navegador', 'conectar pc', 'tv', 'autorizar aparelho'] },
   { id: 'atalhos-lista', pagina: 'atalhos', titulo: 'Atalhos', descricao: 'Teclas que funcionam com o jogo na frente. Nenhum vem pronto.', apelidos: ['tecla', 'mute', 'hotkey', 'ptt', 'janela quem fala'] },
