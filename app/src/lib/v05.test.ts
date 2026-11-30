@@ -10,7 +10,7 @@ describe('busca em Configurações', () => {
   test('acha por nome, apelido e descrição, sem acento nem caixa', () => {
     expect(buscarAjustes('ptt').map((a) => a.id)).toContain('voz-modo');
     expect(buscarAjustes('GRAVACAO')[0].id).toBe('replay-ligado');
-    expect(buscarAjustes('notificacao').map((a) => a.id)).toEqual(['cutucar-aviso']);
+    expect(buscarAjustes('notificacao').map((a) => a.id)).toEqual(['cutucar-aviso', 'ajuda-cutucar']);
     expect(normalizar('  Opacidade ÇÃ ')).toBe('opacidade ca');
   });
   test('o nome pesa mais que o apelido e toda palavra precisa casar', () => {

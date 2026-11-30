@@ -1,3 +1,4 @@
+import { TAREFAS } from './ajuda';
 import { naWeb } from './ambiente';
 
 /**
@@ -9,7 +10,7 @@ export type Grupo = 'voce' | 'servidor' | 'app';
 export type PaginaId =
   | 'perfil' | 'voz' | 'celular' | 'aparelhos' | 'seguranca' | 'atalhos' | 'clipes' | 'cutucadas' | 'sons' | 'quemfala' | 'cs2' | 'aparencia'
   | 'geral' | 'salas' | 'membros'
-  | 'servidores' | 'sobre';
+  | 'servidores' | 'sobre' | 'ajuda';
 
 /** `soApp`: needs the Windows app (core, hotkeys, CS2 files); hidden in the web app. */
 /** `semConvidado`: hidden for a guest (no login, password or passkey, docs/specs/conta.md). */
@@ -39,6 +40,7 @@ export const PAGINAS: Pagina[] = [
   { id: 'membros', grupo: 'servidor', rotulo: 'Membros e cargos', precisaServidor: true },
   { id: 'servidores', grupo: 'app', rotulo: 'Servidores', soApp: true },
   { id: 'sobre', grupo: 'app', rotulo: 'Sobre e atualizações' },
+  { id: 'ajuda', grupo: 'app', rotulo: 'Como usar' },
 ];
 
 /** Pages this person sees: the server group needs a server and an owner or admin. */
@@ -94,6 +96,8 @@ export const AJUSTES: Ajuste[] = [
   { id: 'aparelho', pagina: 'servidores', titulo: 'Este aparelho', descricao: 'Entrar em outro PC ou sair deste.', apelidos: ['sair', 'logout', 'outro pc', 'sessão'] },
   { id: 'atualizacoes', pagina: 'sobre', titulo: 'Atualizações', descricao: 'Versão instalada, procurar atualização e histórico.', apelidos: ['versão', 'update', 'novidades', 'changelog'] },
   { id: 'teste-placa', pagina: 'sobre', titulo: 'Teste da placa de vídeo', descricao: 'Refaz o teste que libera as qualidades de transmissão.', apelidos: ['gpu', 'codificador', 'encoder'] },
+  // "Como usar": one entry per task, so the search and the palette answer "how do I…" too.
+  ...TAREFAS.map((t): Ajuste => ({ id: `ajuda-${t.id}`, pagina: 'ajuda', titulo: t.titulo, descricao: t.linhas[0].texto, apelidos: ['como', 'ajuda', ...t.apelidos] })),
 ];
 
 export const normalizar = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
