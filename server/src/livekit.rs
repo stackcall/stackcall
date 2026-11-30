@@ -1,6 +1,6 @@
 use axum::http::StatusCode;
 use futures_util::{StreamExt, TryStreamExt, stream};
-use livekit_api::access_token::{AccessToken, VideoGrants};
+use livekit_api::access_token::{AccessToken, TokenVerifier, VideoGrants};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -10,8 +10,7 @@ use std::{
 };
 use url::Url;
 
-const TOKEN_TTL: Duration = Duration::from_secs(3600);
-const GUEST_TOKEN_TTL: Duration = Duration::from_secs(600);
+const TOKEN_TTL: Duration = Duration::from_secs(600);
 
 pub struct LiveKit {
     key: String,
@@ -116,6 +115,24 @@ impl LiveKit {
         })
     }
 
+    pub fn verify_join_token(&self, token: &str) -> Result<String, StatusCode> {
+        if token.len() > 16 * 1024 {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        let claims = TokenVerifier::with_api_key(&self.key, &self.secret)
+            .verify(token)
+            .map_err(|_| StatusCode::UNAUTHORIZED)?;
+        let now = crate::auth::unix_now() as usize;
+        if claims.exp <= now
+            || claims.nbf > now
+            || !claims.video.room_join
+            || claims.video.room.is_empty()
+        {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+        Ok(claims.sub)
+    }
+
     pub fn tokens(
         &self,
         user_id: &str,
@@ -139,7 +156,7 @@ impl LiveKit {
             }
             voice.can_publish = Some(true);
             voice.can_publish_sources = vec!["microphone".into(), "camera".into()];
-            GUEST_TOKEN_TTL.min(Duration::from_secs(remaining as u64))
+            TOKEN_TTL.min(Duration::from_secs(remaining as u64))
         } else {
             TOKEN_TTL
         };

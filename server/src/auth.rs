@@ -1,14 +1,14 @@
 use crate::{Config, db};
 use axum::{
     Json, Router,
-    extract::{FromRequestParts, State},
+    extract::{FromRequestParts, Path, State},
     http::{Method, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
-use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, named_params, params};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
     fmt::Write,
@@ -16,10 +16,18 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+const SESSION_MAX_AGE: i64 = 90 * 86_400;
+const SESSION_IDLE_AGE: i64 = 30 * 86_400;
+const SESSION_FRESH: &str =
+    "s.criado_em > unixepoch() - :max_age AND s.ultimo_uso > unixepoch() - :idle_age";
+const ACCOUNT_ACTIVE: &str =
+    "u.removido_em IS NULL AND (u.convidado_ate IS NULL OR u.convidado_ate > unixepoch())";
+
 pub struct User {
     pub id: String,
     pub role: String,
     pub convidado_ate: Option<i64>,
+    session_id: String,
     pub(crate) token_hash: [u8; 32],
 }
 
@@ -44,12 +52,11 @@ impl User {
     pub fn ensure_active(&self, conn: &Connection) -> Result<(), StatusCode> {
         let active: bool = conn
             .query_row(
-                "SELECT EXISTS (
+                &format!("SELECT EXISTS (
                 SELECT 1 FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id
-                WHERE s.token_hash = ?1 AND u.removido_em IS NULL
-                  AND (u.convidado_ate IS NULL OR u.convidado_ate > unixepoch())
-             )",
-                [self.token_hash],
+                WHERE s.id = :id AND {SESSION_FRESH} AND {ACCOUNT_ACTIVE}
+             )"),
+                named_params! {":id": self.session_id, ":max_age": SESSION_MAX_AGE, ":idle_age": SESSION_IDLE_AGE},
                 |row| row.get(0),
             )
             .map_err(db::internal)?;
@@ -90,16 +97,15 @@ impl FromRequestParts<Arc<Config>> for User {
         };
         let token_hash = hash(&token);
         db::run(config.clone(), move |conn| {
-            let user_id: String = conn
+            let (session_id, user_id): (String, String) = conn
                 .query_row(
-                    "UPDATE sessoes SET ultimo_uso = unixepoch()
-                 WHERE token_hash = ?1 AND EXISTS (
-                     SELECT 1 FROM usuarios WHERE id = usuario_id AND removido_em IS NULL
-                         AND (convidado_ate IS NULL OR convidado_ate > unixepoch())
+                    &format!("UPDATE sessoes AS s SET ultimo_uso = unixepoch()
+                 WHERE s.token_hash = :hash AND {SESSION_FRESH} AND EXISTS (
+                     SELECT 1 FROM usuarios u WHERE u.id = s.usuario_id AND {ACCOUNT_ACTIVE}
                  )
-                 RETURNING usuario_id",
-                    [token_hash],
-                    |row| row.get(0),
+                 RETURNING id, usuario_id"),
+                    named_params! {":hash": token_hash, ":max_age": SESSION_MAX_AGE, ":idle_age": SESSION_IDLE_AGE},
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()
                 .map_err(db::internal)?
@@ -113,6 +119,7 @@ impl FromRequestParts<Arc<Config>> for User {
                 .map_err(db::internal)?;
             Ok(Self {
                 id: user_id,
+                session_id,
                 role,
                 convidado_ate,
                 token_hash,
@@ -125,6 +132,8 @@ impl FromRequestParts<Arc<Config>> for User {
 pub fn routes() -> Router<Arc<Config>> {
     Router::new()
         .route("/api/eu", get(me))
+        .route("/api/eu/aparelhos", get(list_devices))
+        .route("/api/eu/aparelhos/{id}", delete(remove_device))
         .route("/api/sair", post(logout))
         .route("/api/aparelhos/link", post(link))
         .route("/api/aparelhos/entrar", post(exchange))
@@ -248,7 +257,9 @@ pub fn deliver(
     let max_age = session
         .usuario
         .convidado_ate
-        .map_or(31_536_000, |deadline| (deadline - unix_now()).max(0));
+        .map_or(SESSION_MAX_AGE, |deadline| {
+            (deadline - unix_now()).clamp(0, SESSION_MAX_AGE)
+        });
     let mut body = json!({"usuario": session.usuario});
     if let Some(room) = invite_room {
         body["sala_id"] = json!(room);
@@ -268,6 +279,10 @@ pub fn issue_session(conn: &Connection, user: &str, device: &str) -> rusqlite::R
     let sessao = token();
     let usuario = profile(conn, user)?;
     conn.execute(
+        &format!("DELETE FROM sessoes AS s WHERE NOT ({SESSION_FRESH})"),
+        named_params! {":max_age": SESSION_MAX_AGE, ":idle_age": SESSION_IDLE_AGE},
+    )?;
+    conn.execute(
         "INSERT INTO sessoes (id, usuario_id, token_hash, nome_aparelho, criado_em, ultimo_uso)
          VALUES (?1, ?2, ?3, ?4, unixepoch(), unixepoch())",
         params![id(), user, hash(&sessao), device],
@@ -279,6 +294,71 @@ async fn me(State(config): State<Arc<Config>>, user: User) -> Result<Json<Profil
     db::run(config, move |conn| {
         user.ensure_active(conn)?;
         profile(conn, &user.id).map(Json).map_err(db::internal)
+    })
+    .await
+}
+
+#[derive(Serialize)]
+struct Device {
+    id: String,
+    nome_aparelho: String,
+    criado_em: i64,
+    ultimo_uso: i64,
+    atual: bool,
+}
+
+async fn list_devices(
+    State(config): State<Arc<Config>>,
+    user: User,
+) -> Result<Json<Vec<Device>>, StatusCode> {
+    db::run(config, move |conn| {
+        user.ensure_active(conn)?;
+        let mut query = conn.prepare(&format!(
+            "SELECT s.id, s.nome_aparelho, s.criado_em, s.ultimo_uso, s.id = :current
+             FROM sessoes s WHERE s.usuario_id = :user AND {SESSION_FRESH}
+             ORDER BY s.ultimo_uso DESC, s.id",
+        )).map_err(db::internal)?;
+        let devices = query.query_map(
+            named_params! {":current": user.session_id, ":user": user.id, ":max_age": SESSION_MAX_AGE, ":idle_age": SESSION_IDLE_AGE},
+            |row| Ok(Device {
+                id: row.get(0)?,
+                nome_aparelho: row.get(1)?,
+                criado_em: row.get(2)?,
+                ultimo_uso: row.get(3)?,
+                atual: row.get(4)?,
+            }),
+        ).map_err(db::internal)?.collect::<rusqlite::Result<Vec<_>>>().map_err(db::internal)?;
+        Ok(Json(devices))
+    }).await
+}
+
+async fn remove_device(
+    State(config): State<Arc<Config>>,
+    user: User,
+    Path(id): Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    if !is_hex(&id, 32) {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    db::run(config, move |conn| {
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db::internal)?;
+        user.ensure_active(&tx)?;
+        if id == user.session_id {
+            return Err(StatusCode::CONFLICT);
+        }
+        let changed = tx
+            .execute(
+                "DELETE FROM sessoes WHERE id = ?1 AND usuario_id = ?2",
+                params![id, user.id],
+            )
+            .map_err(db::internal)?;
+        if changed == 0 {
+            return Err(StatusCode::NOT_FOUND);
+        }
+        tx.commit().map_err(db::internal)?;
+        Ok(StatusCode::NO_CONTENT)
     })
     .await
 }
@@ -296,39 +376,88 @@ async fn logout(State(config): State<Arc<Config>>, user: User) -> Result<Respons
     .await
 }
 
+#[derive(Serialize)]
+struct DeviceLink {
+    codigo: String,
+    url: String,
+    expira_em: i64,
+}
+
+fn create_device_link(
+    conn: &Connection,
+    public_url: &url::Url,
+    user_id: &str,
+    source_session: Option<&str>,
+) -> rusqlite::Result<DeviceLink> {
+    conn.execute(
+        "DELETE FROM logins_aparelho WHERE expira_em <= unixepoch()",
+        [],
+    )?;
+    let codigo = token();
+    let expira_em = conn.query_row(
+        "INSERT INTO logins_aparelho (id, usuario_id, codigo_hash, expira_em, sessao_origem_id)
+         VALUES (?1, ?2, ?3, min(
+            unixepoch() + 600,
+            COALESCE((SELECT criado_em + ?5 FROM sessoes WHERE id = ?4), unixepoch() + 600),
+            COALESCE((SELECT convidado_ate FROM usuarios WHERE id = ?2), unixepoch() + 600)
+         ), ?4) RETURNING expira_em",
+        params![
+            id(),
+            user_id,
+            hash(&codigo),
+            source_session,
+            SESSION_MAX_AGE
+        ],
+        |row| row.get(0),
+    )?;
+    let mut url = url::Url::parse("stackcall://aparelho").expect("valid deep link");
+    url.query_pairs_mut()
+        .append_pair("servidor", &public_url.origin().ascii_serialization())
+        .append_pair("codigo", &codigo);
+    Ok(DeviceLink {
+        codigo,
+        url: url.into(),
+        expira_em,
+    })
+}
+
 async fn link(
     State(config): State<Arc<Config>>,
     user: User,
-) -> Result<(StatusCode, Json<Value>), StatusCode> {
-    let mut url = url::Url::parse("stackcall://aparelho").expect("valid deep link");
-    let code = token();
-    url.query_pairs_mut()
-        .append_pair(
-            "servidor",
-            &config.public_url.origin().ascii_serialization(),
-        )
-        .append_pair("codigo", &code);
+) -> Result<(StatusCode, Json<DeviceLink>), StatusCode> {
+    let public_url = config.public_url.clone();
     db::run(config, move |conn| {
-        user.ensure_active(conn)?;
-        conn.execute(
-            "DELETE FROM logins_aparelho WHERE expira_em <= unixepoch()",
-            [],
-        )
-        .map_err(db::internal)?;
-        let expires: i64 = conn
-            .query_row(
-                "INSERT INTO logins_aparelho (id, usuario_id, codigo_hash, expira_em)
-             VALUES (?1, ?2, ?3, unixepoch() + 600) RETURNING expira_em",
-                params![id(), user.id, hash(&code)],
-                |row| row.get(0),
-            )
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db::internal)?;
-        Ok((
-            StatusCode::CREATED,
-            Json(json!({"codigo": code, "url": url.as_str(), "expira_em": expires})),
-        ))
+        user.ensure_active(&tx)?;
+        let link = create_device_link(&tx, &public_url, &user.id, Some(&user.session_id))
+            .map_err(db::internal)?;
+        tx.commit().map_err(db::internal)?;
+        Ok((StatusCode::CREATED, Json(link)))
     })
     .await
+}
+
+pub fn recover_device(
+    conn: &mut Connection,
+    public_url: &url::Url,
+    user_id: &str,
+) -> rusqlite::Result<Option<String>> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let eligible = tx.query_row(
+        "SELECT EXISTS (
+            SELECT 1 FROM usuarios WHERE id = ?1 AND removido_em IS NULL AND convidado_ate IS NULL
+        )",
+        [user_id],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if !eligible {
+        return Ok(None);
+    }
+    let link = create_device_link(&tx, public_url, user_id, None)?;
+    tx.commit()?;
+    Ok(Some(link.url))
 }
 
 #[derive(Deserialize)]
@@ -354,14 +483,18 @@ async fn exchange(
             .map_err(db::internal)?;
         let user: String = tx
             .query_row(
-                "UPDATE logins_aparelho SET usado = 1
-             WHERE codigo_hash = ?1 AND NOT usado AND expira_em > unixepoch()
+                &format!("UPDATE logins_aparelho AS l SET usado = 1
+             WHERE l.codigo_hash = :hash AND NOT l.usado AND l.expira_em > unixepoch()
                  AND EXISTS (
-                     SELECT 1 FROM usuarios WHERE id = usuario_id AND removido_em IS NULL
-                         AND (convidado_ate IS NULL OR convidado_ate > unixepoch())
+                     SELECT 1 FROM usuarios u WHERE u.id = l.usuario_id AND {ACCOUNT_ACTIVE}
+                       AND ((l.sessao_origem_id IS NULL AND u.convidado_ate IS NULL)
+                            OR EXISTS (
+                                SELECT 1 FROM sessoes s
+                                WHERE s.id = l.sessao_origem_id AND s.usuario_id = u.id AND {SESSION_FRESH}
+                            ))
                  )
-             RETURNING usuario_id",
-                [hash(&input.codigo)],
+             RETURNING usuario_id"),
+                named_params! {":hash": hash(&input.codigo), ":max_age": SESSION_MAX_AGE, ":idle_age": SESSION_IDLE_AGE},
                 |row| row.get(0),
             )
             .optional()

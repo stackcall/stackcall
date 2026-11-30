@@ -283,6 +283,7 @@ async fn revoke(
         if remove_person {
             tx.execute("UPDATE usuarios SET removido_em = COALESCE(removido_em, unixepoch()) WHERE id = ?1", [&id])
                 .map_err(db::internal)?;
+            db::queue_livekit_disconnect(&tx, &id).map_err(db::internal)?;
             tx.execute("UPDATE convites SET revogado = 1 WHERE criado_por = ?1", [&id]).map_err(db::internal)?;
             tx.execute("DELETE FROM amizades WHERE usuario_id = ?1 OR amigo_id = ?1", [&id]).map_err(db::internal)?;
         }

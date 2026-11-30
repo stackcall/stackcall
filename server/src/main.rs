@@ -28,6 +28,7 @@ use serde_json::json;
 use std::{
     collections::{HashMap, VecDeque},
     env,
+    io::IsTerminal,
     net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -284,6 +285,30 @@ async fn main() -> std::io::Result<()> {
     let address = env::var("PORTEIRO_ADDR").unwrap_or_else(|_| "127.0.0.1:8100".into());
     let public_url =
         origin(&env::var("SERVIDOR_URL").unwrap_or_else(|_| "http://localhost:8100".into()))?;
+    let database = env::var("PORTEIRO_DB").unwrap_or_else(|_| "stackcall.sqlite3".into());
+    let mut args = env::args_os().skip(1);
+    if let Some(command) = args.next() {
+        let usage = || std::io::Error::other("Uso: porteiro recuperar-aparelho <usuario_id>");
+        let user_id = args
+            .next()
+            .and_then(|value| value.into_string().ok())
+            .filter(|id| auth::is_hex(id, 32))
+            .ok_or_else(usage)?;
+        if command != "recuperar-aparelho" || args.next().is_some() {
+            return Err(usage());
+        }
+        if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+            return Err(std::io::Error::other(
+                "A recuperação exige um terminal interativo.",
+            ));
+        }
+        let mut conn = db::open(&database).map_err(std::io::Error::other)?;
+        let link = auth::recover_device(&mut conn, &public_url, &user_id)
+            .map_err(std::io::Error::other)?
+            .ok_or_else(|| std::io::Error::other("Conta fixa ativa não encontrada."))?;
+        println!("{link}");
+        return Ok(());
+    }
     let livekit = livekit::LiveKit::new(
         required("LIVEKIT_API_KEY")?,
         required("LIVEKIT_API_SECRET")?,
@@ -294,8 +319,7 @@ async fn main() -> std::io::Result<()> {
     )
     .map_err(std::io::Error::other)?;
     let sleep = sleep::Sleep::from_env()?;
-    let mut conn = db::open(env::var("PORTEIRO_DB").unwrap_or_else(|_| "stackcall.sqlite3".into()))
-        .map_err(std::io::Error::other)?;
+    let mut conn = db::open(database).map_err(std::io::Error::other)?;
     let configured_name = env::var("SERVIDOR_NOME").ok();
     let configured_members = env::var("MEMBROS_CONVIDAM").ok();
     if configured_name

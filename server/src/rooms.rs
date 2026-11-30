@@ -6,7 +6,7 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, Uri, header},
     response::{IntoResponse, Response},
     routing::{get, patch, post},
 };
@@ -20,6 +20,74 @@ pub fn routes() -> Router<Arc<Config>> {
         .route("/api/salas/{id}", patch(update).delete(delete))
         .route("/api/salas/{id}/token", post(token))
         .route("/api/salas/{id}/cs2/token", post(team_token))
+        .route("/internal/livekit-join", get(authorize_signal))
+}
+
+async fn authorize_signal(
+    State(config): State<Arc<Config>>,
+    headers: HeaderMap,
+) -> Result<StatusCode, StatusCode> {
+    // Match the SFU's credential sources. Caddy supplies the original URI, including its query.
+    let original: Uri = headers
+        .get("x-forwarded-uri")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse().ok())
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let query = original.query().unwrap_or_default();
+    if original.authority().is_some()
+        || !original.path().starts_with('/')
+        || query.contains(';')
+        || headers.get_all(header::AUTHORIZATION).iter().count() > 1
+    {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let bearer = headers
+        .get(header::AUTHORIZATION)
+        .map(|value| {
+            value
+                .to_str()
+                .ok()
+                .and_then(|value| value.strip_prefix("Bearer "))
+                .ok_or(StatusCode::UNAUTHORIZED)
+        })
+        .transpose()?;
+    let mut query_tokens =
+        url::form_urlencoded::parse(query.as_bytes()).filter(|(name, _)| name == "access_token");
+    let query_token = query_tokens.next().map(|(_, token)| token);
+    if query_tokens.next().is_some()
+        || bearer
+            .zip(query_token.as_deref())
+            .is_some_and(|(header, query)| header != query)
+    {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let token = bearer
+        .or(query_token.as_deref())
+        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let identity = config.livekit.verify_join_token(token)?;
+    let user_id = identity.strip_suffix(":tela").unwrap_or(&identity);
+    if !auth::is_hex(user_id, 32) {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    let user_id = user_id.to_owned();
+    db::run(config, move |conn| {
+        let active = conn
+            .query_row(
+                "SELECT EXISTS (
+                SELECT 1 FROM usuarios WHERE id = ?1 AND removido_em IS NULL
+                    AND (convidado_ate IS NULL OR convidado_ate > unixepoch())
+            )",
+                [user_id],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(db::internal)?;
+        if active {
+            Ok(StatusCode::NO_CONTENT)
+        } else {
+            Err(StatusCode::UNAUTHORIZED)
+        }
+    })
+    .await
 }
 
 pub fn ensure_exists(conn: &rusqlite::Connection, id: &str) -> Result<(), StatusCode> {
@@ -242,7 +310,7 @@ async fn team_token(
 }
 
 async fn issue_token(config: Arc<Config>, user: User, id: String) -> Result<Response, StatusCode> {
-    let (user, name, room, guest_deadline) = db::run(config.clone(), move |conn| {
+    let (user, name, room) = db::run(config.clone(), move |conn| {
         user.ensure_active(conn)?;
         let name: String = conn
             .query_row(
@@ -254,7 +322,7 @@ async fn issue_token(config: Arc<Config>, user: User, id: String) -> Result<Resp
             .optional()
             .map_err(db::internal)?
             .ok_or(StatusCode::NOT_FOUND)?;
-        Ok((user.id, name, id, user.convidado_ate))
+        Ok((user, name, id))
     })
     .await?;
     if !sleep::token_ready(&config).await {
@@ -265,6 +333,13 @@ async fn issue_token(config: Arc<Config>, user: User, id: String) -> Result<Resp
         )
             .into_response());
     }
-    let tokens = config.livekit.tokens(&user, &name, room, guest_deadline)?;
+    let tokens = db::run(config.clone(), move |conn| {
+        user.ensure_active(conn)?;
+        ensure_exists(conn, &room)?;
+        config
+            .livekit
+            .tokens(&user.id, &name, room, user.convidado_ate)
+    })
+    .await?;
     Ok(Json(tokens).into_response())
 }

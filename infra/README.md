@@ -68,4 +68,20 @@ O padrão é `LIVEKIT_IDLE_MINUTES=0`. Para ativar, defina um número de 1 a 100
 
 O controlador usa uma rede interna sem porta publicada. Só aceita `POST /start` e `POST /stop`. O proxy reescreve ambos para operações fixas sobre o único contêiner do LiveKit. O porteiro não recebe o socket Docker. O controlador recebe o socket e deve ser tratado como privilegiado, pois um comprometimento do processo daria acesso ao Docker do host. O modo requer o socket Unix padrão do Docker, `/var/run/docker.sock`.
 
+## Sinalização e remoção de participantes
+
+Nos Caddyfiles fornecidos, as entradas `/rtc` passam pela guarda do porteiro antes do proxy WebSocket. Use Caddy 2.8 ou mais novo para omitir dos logs de acesso as URIs de sinalização, que podem conter JWTs. Mantenha `7880/tcp` restrita à rede interna ou ao loopback. Proxies próprios devem aplicar a mesma guarda na URL pública e manter essa porta privada.
+
+Para atualizar uma instalação, primeiro suba o porteiro com a rota interna e valide a configuração do Caddy antes de aplicar a guarda à sinalização. A API comum e os arquivos do app ficam em rotas próprias.
+
+Com Node.js e Caddy instalados, rode `node --test infra/tests/livekit-proxy.test.mjs` da raiz. Se o Caddy estiver fora do PATH, configure `CADDY_BIN` com o caminho do executável. O teste sobe um proxy local para cada Caddyfile, confirma o upgrade WebSocket e verifica a disponibilidade da API com a guarda em falha.
+
+## Sessões e recuperação de aparelhos
+
+Uma sessão dura até 90 dias desde a criação e vence após 30 dias sem uso. Os prazos também valem para sessões já gravadas. Ao atualizar, gere novos códigos de pareamento que ainda estiverem em aberto. Os códigos novos também vencem quando a sessão de origem expira ou é removida.
+
+Se uma conta fixa ativa perder todos os aparelhos, confirme a identidade da pessoa por um canal conhecido. Em um terminal interativo no host, use o mesmo projeto e arquivos Compose da instalação e execute `docker compose exec porteiro porteiro recuperar-aparelho <usuario_id>`. O comando usa o banco e o endereço público já configurados para o porteiro. Entregue o link exibido diretamente à pessoa. Ele vale por até 10 minutos, permite um único uso e abre o pareamento na conta existente.
+
+Execute a recuperação diretamente no terminal, com entrada e saída interativas. Evite captura ou gravação do terminal durante a entrega do link.
+
 O porteiro consulta a ocupação do SFU a cada 5 s e só para após observar o período configurado sem participantes, incluindo as telas. A primeira entrada por token inicia o contêiner. Uma conexão com token já emitido pode concorrer com a parada e precisar voltar ao fluxo de entrada do app. O tempo de subida depende do host e aparece como espera de até 20 s no app.
