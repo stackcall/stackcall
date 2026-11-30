@@ -20,12 +20,15 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/012.sql"),
     include_str!("../migrations/013.sql"),
     include_str!("../migrations/014.sql"),
+    include_str!("../migrations/015.sql"),
 ];
 
 pub fn open(path: impl AsRef<Path>) -> rusqlite::Result<Connection> {
     let mut db = Connection::open(path)?;
     db.busy_timeout(Duration::from_secs(5))?;
-    db.execute_batch("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;")?;
+    db.execute_batch(
+        "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON;",
+    )?;
     migrate(&mut db)?;
     Ok(db)
 }

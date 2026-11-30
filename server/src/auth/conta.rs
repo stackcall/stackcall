@@ -22,6 +22,7 @@ pub(crate) struct Accounts {
     pub(super) device_poll_ips: Mutex<Attempts>,
     pub(super) device_poll_codes: Mutex<Attempts>,
     pub(super) recoveries: Mutex<Attempts>,
+    pub(super) deletions: Mutex<Attempts>,
     pub(super) ceremonies: Ceremonies,
 }
 
@@ -37,6 +38,7 @@ impl Accounts {
             device_poll_ips: Mutex::default(),
             device_poll_codes: Mutex::default(),
             recoveries: Mutex::default(),
+            deletions: Mutex::default(),
             ceremonies: Ceremonies::default(),
         }
     }
@@ -46,6 +48,7 @@ pub(super) struct Error {
     status: StatusCode,
     message: &'static str,
     retry_after: Option<u64>,
+    code: Option<&'static str>,
 }
 
 impl Error {
@@ -54,6 +57,7 @@ impl Error {
             status,
             message,
             retry_after: None,
+            code: None,
         }
     }
 
@@ -62,7 +66,13 @@ impl Error {
             status: StatusCode::TOO_MANY_REQUESTS,
             message: "Aguarde antes de tentar novamente",
             retry_after: Some(seconds),
+            code: None,
         }
+    }
+
+    pub(super) fn with_code(mut self, code: &'static str) -> Self {
+        self.code = Some(code);
+        self
     }
 }
 
@@ -85,7 +95,11 @@ impl From<StatusCode> for Error {
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
-        let mut response = (self.status, Json(json!({"erro": self.message}))).into_response();
+        let mut body = json!({"erro": self.message});
+        if let Some(code) = self.code {
+            body["codigo"] = json!(code);
+        }
+        let mut response = (self.status, Json(body)).into_response();
         if let Some(seconds) = self.retry_after {
             response
                 .headers_mut()

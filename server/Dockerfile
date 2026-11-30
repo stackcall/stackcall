@@ -28,6 +28,6 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM debian@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 COPY --from=build /tmp/porteiro /usr/local/bin/porteiro
 COPY --from=web /app/dist-web /web
-RUN install -d -o 65532 -g 65532 -m 0700 /data
+RUN install -d -o 65532 -g 65532 -m 0700 /data /exclusoes
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/porteiro"]

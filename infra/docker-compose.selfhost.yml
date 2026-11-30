@@ -46,9 +46,11 @@ services:
       PORTEIRO_EXIGIR_HTTPS_LAN: ${PORTEIRO_EXIGIR_HTTPS_LAN:-false}
       PORTEIRO_ADDR: 0.0.0.0:8100
       PORTEIRO_DB: /data/stackcall.sqlite3
+      PORTEIRO_EXCLUSOES_ARQUIVO: /exclusoes/exclusoes.jsonl
       PORTEIRO_TRUSTED_PROXY: 172.31.241.2
     volumes:
       - porteiro-data:/data
+      - ${STACKCALL_EXCLUSOES_DIR:-porteiro-exclusoes}:/exclusoes
     networks:
       - porteiro
     cap_drop: [ALL]
@@ -89,5 +91,6 @@ networks:
 
 volumes:
   porteiro-data:
+  porteiro-exclusoes:
   caddy-data:
   caddy-config:

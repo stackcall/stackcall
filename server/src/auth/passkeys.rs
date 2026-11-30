@@ -23,8 +23,9 @@ use std::{
 };
 use tokio::time::Instant;
 use webauthn_rs::prelude::{
-    Credential, CredentialID, DiscoverableAuthentication, Passkey, PasskeyRegistration,
-    PublicKeyCredential, RegisterPublicKeyCredential, Uuid, Webauthn, WebauthnBuilder,
+    Credential, CredentialID, DiscoverableAuthentication, Passkey, PasskeyAuthentication,
+    PasskeyRegistration, PublicKeyCredential, RegisterPublicKeyCredential, Uuid, Webauthn,
+    WebauthnBuilder,
 };
 
 const COOKIE: &str = "__Host-stackcall_cerimonia";
@@ -49,6 +50,11 @@ enum Binding {
 enum Ceremony {
     Login(DiscoverableAuthentication),
     Registration(Binding, PasskeyRegistration),
+    DeleteAccount {
+        session: String,
+        account: String,
+        state: PasskeyAuthentication,
+    },
 }
 
 fn cookie_key(headers: &HeaderMap) -> Option<[u8; 32]> {
@@ -387,6 +393,117 @@ struct SignIn {
 
 fn accepts_counter(old: u32, new: u32) -> bool {
     (old == 0 && new == 0) || new > old
+}
+
+pub(super) async fn deletion_options(
+    config: Arc<Config>,
+    user: User,
+    headers: &HeaderMap,
+) -> Result<Response, Error> {
+    let rp = webauthn(&config, headers)?;
+    let session = user.session_id.clone();
+    let account = user.id.clone();
+    let keys = db::run(config.clone(), move |conn| {
+        user.ensure_active(conn)?;
+        let mut query = conn
+            .prepare("SELECT chave_publica FROM passkeys WHERE usuario_id = ?1")
+            .map_err(db::internal)?;
+        let stored = query
+            .query_map([user.id], |row| row.get::<_, Vec<u8>>(0))
+            .map_err(db::internal)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(db::internal)?;
+        stored
+            .into_iter()
+            .map(|key| serde_json::from_slice::<Passkey>(&key).map_err(db::internal))
+            .collect::<Result<Vec<_>, _>>()
+    })
+    .await?;
+    if keys.is_empty() {
+        return Err(Error::new(
+            StatusCode::CONFLICT,
+            "Cadastre uma passkey para usar este método",
+        )
+        .with_code("passkey_indisponivel"));
+    }
+    let (options, state) = rp
+        .start_passkey_authentication(&keys)
+        .map_err(db::internal)?;
+    let options = serde_json::to_value(options).map_err(db::internal)?;
+    config.accounts.ceremonies.start(
+        headers,
+        options,
+        Ceremony::DeleteAccount {
+            session,
+            account,
+            state,
+        },
+    )
+}
+
+pub(super) struct DeletionProof {
+    credential: Vec<u8>,
+    counter: u32,
+    public: Vec<u8>,
+}
+
+impl DeletionProof {
+    pub(super) fn is_current(&self, conn: &Connection, user: &str) -> Result<bool, StatusCode> {
+        conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM passkeys WHERE usuario_id = ?1 AND credential_id = ?2
+              AND contador = ?3 AND chave_publica = ?4)",
+            params![user, self.credential, self.counter, self.public],
+            |row| row.get(0),
+        )
+        .map_err(db::internal)
+    }
+}
+
+pub(super) async fn confirm_deletion(
+    config: Arc<Config>,
+    user: &User,
+    headers: &HeaderMap,
+    value: Value,
+) -> Result<DeletionProof, Error> {
+    let rp = webauthn(&config, headers)?;
+    let invalid = StatusCode::FORBIDDEN;
+    let ceremony = config.accounts.ceremonies.take(headers).map_err(|status| {
+        if status == StatusCode::UNAUTHORIZED {
+            invalid
+        } else {
+            status
+        }
+    })?;
+    let Ceremony::DeleteAccount {
+        session,
+        account,
+        state,
+    } = ceremony
+    else {
+        return Err(invalid.into());
+    };
+    if session != user.session_id || account != user.id {
+        return Err(invalid.into());
+    }
+    let credential: PublicKeyCredential = serde_json::from_value(value).map_err(|_| invalid)?;
+    let credential_id = credential.get_credential_id().to_vec();
+    let lookup = credential_id.clone();
+    let (counter, public): (u32, Vec<u8>) = db::run(config, move |conn| {
+        conn.query_row("SELECT contador, chave_publica FROM passkeys WHERE usuario_id = ?1 AND credential_id = ?2",
+            params![account, lookup], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional().map_err(db::internal)?.ok_or(invalid)
+    }).await?;
+    let result = rp
+        .finish_passkey_authentication(&credential, &state)
+        .map_err(|_| invalid)?;
+    if !result.user_verified() || !accepts_counter(counter, result.counter()) {
+        return Err(invalid.into());
+    }
+    Ok(DeletionProof {
+        credential: credential_id,
+        counter,
+        public,
+    })
 }
 
 async fn login(
