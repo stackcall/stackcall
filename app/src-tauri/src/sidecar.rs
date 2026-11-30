@@ -865,7 +865,7 @@ pub async fn replay_salvar(sidecar: State<'_, Sidecar>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{publish_arguments, valid_capture_source, Command, Path, Publish};
+    use super::*;
 
     #[test]
     fn enables_publish_improvements_and_passes_the_probe_only_when_available() {
