@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.8.0
+
+### Novidades
+
+- Convidado de 24 h: o link abre no navegador, pede só o nome e cai direto na sala. O convidado fala, ouve e assiste, sem precisar instalar o app
+- Botão Convidar no cabeçalho da sala, com link já apontando para a sala, Copiar e QR code do convite
+- Quando quem transmite sai do jogo (Alt+Tab), quem assiste vê o último quadro congelado com o aviso "saiu do jogo, volta já", em vez de tela preta
+
+### Correções
+
+- A transmissão em 60 fps não descarta mais quadros em monitores de 59,94 Hz, que causavam travadinhas constantes
+- Os botões de zoom do player (100%, 110%...) não travam mais a tela assistida
+- Depois de uma queda de conexão, a tela assistida volta sozinha, sem precisar apertar F5
+- O QR code de entrar na sua conta em outro aparelho agora avisa que ele não é um convite
+- Em Membros e cargos, no celular, os botões não passam mais da tela
+
 ## v0.7.0
 
 ### Novidades
