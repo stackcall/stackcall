@@ -14,10 +14,15 @@ const pessoa = (id: string, nome: string, p: Partial<Pessoa> = {}): Pessoa => ({
   online: true, amigo: false, sala: 'cs', jogo: null, ...p,
 });
 
+/** ?servidores=1: two more saved servers in the demo (multi-server), each with its own data and session. */
+export const SERVIDORES_DEMO = [{ url: 'https://fivestack.exemplo', nome: 'Fivestack' }, { url: 'https://cs.exemplo', nome: 'CS da firma' }];
+export const comServidoresDemo = () => modoFalso() && new URLSearchParams(location.search).has('servidores');
+
 export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
-  // Only the demo's own server starts signed in; another server (an invite from outra.turma) has
+  const demoExtra = SERVIDORES_DEMO.find((d) => d.url === url);
+  // Only the demo's own servers start signed in; another server (an invite from outra.turma) has
   // no credential on this PC, like the real app.
-  let sessao = url === 'https://galera.exemplo' && new URLSearchParams(location.search).get('tela') !== 'entrada';
+  let sessao = (url === 'https://galera.exemplo' && new URLSearchParams(location.search).get('tela') !== 'entrada') || (!!demoExtra && comServidoresDemo());
   // ?convidado=1: I am a guest whose access ends in 24 h (docs/specs/convidado.md).
   const souConvidado = new URLSearchParams(location.search).has('convidado');
   const ate = () => Math.floor(Date.now() / 1000) + 86_400;
@@ -30,7 +35,7 @@ export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
     if (eu.convidadoAte != null) throw new ApiError(403, 'Convidado não pode fazer isso.');
   };
   // ?grupo=pequeno: the real common case (one room, nobody in voice, one friend offline).
-  const pequeno = new URLSearchParams(location.search).get('grupo') === 'pequeno';
+  const pequeno = new URLSearchParams(location.search).get('grupo') === 'pequeno' || !!demoExtra;
   const pessoas: Pessoa[] = pequeno ? [pessoa('caio', 'Caio', { online: false, sala: null, amigo: true })] : [
     pessoa('rafa', 'Rafa', { amigo: true, bio: 'clutch ou nada', tema: 'noite', cor: '#ff5a5f', jogo: 'Counter-Strike 2' }),
     pessoa('duda', 'Duda', { amigo: true, tema: 'lima', bio: 'mira de rifle, coração de pistol', jogo: 'Counter-Strike 2' }),
@@ -126,7 +131,7 @@ export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
   return {
     url,
     temSessao: async () => sessao,
-    info: async () => (await espera(), { nome: 'Galera', versao: '0.3.0', dorme: { ligado: true, minutos: 30, dormindo: false }, membrosConvidam: false }),
+    info: async () => (await espera(), { nome: demoExtra?.nome ?? 'Galera', versao: '0.3.0', dorme: { ligado: true, minutos: 30, dormindo: false }, membrosConvidam: false }),
     previa: async (codigo) => {
       await espera();
       if (codigo === 'expirado') throw new ApiError(410, 'Este link já foi usado ou expirou. Peça outro.');
