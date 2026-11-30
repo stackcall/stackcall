@@ -33,7 +33,7 @@ Para transmitir, a placa de vídeo precisa codificar por hardware (NVIDIA NVENC,
 2. No iPhone, use o Safari. Para receber os avisos do Bora? e das cutucadas, toque em **Compartilhar** › **Adicionar à Tela de Início** e abra pelo ícone.
 3. No Android, use o Chrome.
 
-O navegador e o celular assistem às telas, falam e conversam. Transmitir a tela é só pelo app do Windows.
+O navegador do computador fala, assiste e transmite a tela, mas sem o som do jogo. O celular fala e assiste, sem transmitir. A transmissão com o som do jogo e com a placa de vídeo é só pelo app do Windows.
 
 ## Estrutura
 
