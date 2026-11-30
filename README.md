@@ -46,6 +46,15 @@ Para transmitir, a placa de vídeo precisa codificar por hardware (NVIDIA NVENC,
 2. Para receber os avisos do Bora? e das cutucadas no iPhone, toque em **Compartilhar** › **Adicionar à Tela de Início** e abra pelo ícone.
 3. O celular fala e assiste, mas não transmite.
 
+### Vários servidores no mesmo app
+
+Cada servidor é uma instância própria (um grupo, uma VPS). O app do Windows junta todos os servidores em que você entrou numa barra à esquerda:
+
+- **Entrar em outro**: o botão **+** da barra; cole o convite do outro servidor. Ao entrar, o app oferece o mesmo nome e foto que você usa nos outros.
+- **Trocar**: clique no quadrado do servidor. Se você estiver numa call, o app pergunta antes, porque trocar sai da voz.
+- **Avisos**: cutucadas, Bora? e amigo que entra em call nos outros servidores avisam mesmo com outro aberto. A conversa dos outros servidores não conta como não lida.
+- **Celular e navegador**: um servidor por endereço.
+
 Dentro do Stackcall, **Configurações › Como usar** explica cada função para o aparelho em uso. A busca de Configurações e a paleta (Ctrl+K, ou ⌘K no Mac) também acham as funções pelo nome.
 
 ## Estrutura
