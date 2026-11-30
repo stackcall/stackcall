@@ -34,6 +34,8 @@ export type Stream = {
   /** Set when the stream is subscribed (or local). */
   track?: Attachable;
   watching: boolean;
+  /** Remote only: the sender's game is minimized; the last frame stays frozen until it comes back. */
+  minimizada?: boolean;
   watchers: number;
   info: string;
 };

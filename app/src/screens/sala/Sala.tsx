@@ -611,6 +611,18 @@ function ControlesTela({ model, stream, videoRef, alvo, zoom, setZoom, mini = fa
   );
 }
 
+/** The sender's game is minimized (Alt+Tab): over the frozen last frame, clear of the controls at the bottom. */
+function AvisoMinimizada({ nome, compacto = false }: { nome: string; compacto?: boolean }) {
+  return (
+    <div role="status" className="pointer-events-none absolute inset-x-3 top-1/2 z-[6] flex -translate-y-1/2 justify-center">
+      <p className={`m-0 flex max-w-[420px] flex-col gap-1 border border-[#4a4a50] bg-[#101012] text-center text-[#f4f4f1] ${compacto ? 'px-3 py-2' : 'px-4 py-3'}`}>
+        <b className={compacto ? 'text-[14px]' : 'text-[16px]'}>{nome} saiu do jogo, volta já</b>
+        {!compacto && <span className="text-[13px] text-[#b3b3ab]">A imagem continua quando o jogo voltar.</span>}
+      </p>
+    </div>
+  );
+}
+
 /** Bad internet mode over the stage: "voz primeiro" and the way back. */
 function VozPrimeiro({ model }: { model: RoomModel & RoomActions }) {
   return (
@@ -714,7 +726,13 @@ export function Palco({ model, stage, reconexao, jogo, onPick, onRetry, compacto
           </div>
         ) : stage.watching && !stage.owner.isLocal ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4 pb-14 text-center text-sobre-palco" role="status">
-            {model.imagemFalhou ? (
+            {stage.minimizada ? (
+              // Started minimized: the first frame only comes when the game is back.
+              <>
+                <b className={compacto ? 'text-[14px]' : 'text-[16px]'}>{nome} saiu do jogo, volta já</b>
+                {!compacto && <span className="text-[13px]">A imagem aparece quando o jogo voltar.</span>}
+              </>
+            ) : model.imagemFalhou ? (
               <>
                 <span className="text-[14px]">A imagem de {nome} não abriu neste aparelho.</span>
                 <button type="button" className="btn btn-sm" onClick={() => { model.unwatch(stage.owner.id); model.watch(stage.owner.id); }}>Tentar de novo</button>
@@ -730,6 +748,7 @@ export function Palco({ model, stage, reconexao, jogo, onPick, onRetry, compacto
             )}
           </div>
         )}
+        {stage.track && stage.minimizada && <AvisoMinimizada nome={nome} compacto={compacto} />}
         {stage.owner.isLocal && model.videoPaused && (
           // The core stops encoding with no viewers, so the own preview freezes or goes black.
           <div className="absolute inset-0 z-[5] flex flex-col items-center justify-center gap-2 bg-palco/85 p-6 text-center">
@@ -800,7 +819,8 @@ function TelaGrade({ model, stream, comSom }: { model: RoomModel & RoomActions; 
       </div>
       <div className="group relative min-h-0 flex-1 overflow-hidden bg-palco" onClick={() => !stream.owner.isLocal && model.setSomTela?.(stream.owner.id)}>
         {stream.track ? <TrackVideo track={stream.track} videoRef={videoRef} pip className="absolute inset-0 size-full object-contain" />
-          : <span className="absolute inset-0 grid place-items-center text-[13px] text-sobre-palco">Carregando a tela…</span>}
+          : <span className="absolute inset-0 grid place-items-center text-[13px] text-sobre-palco">{stream.minimizada ? `${stream.owner.name} saiu do jogo, volta já` : 'Carregando a tela…'}</span>}
+        {stream.track && stream.minimizada && <AvisoMinimizada nome={stream.owner.name} compacto />}
         {model.redeRuim && !stream.owner.isLocal && <VozPrimeiro model={model} />}
         <ControlesTela model={model} stream={stream} videoRef={videoRef} alvo={ref} zoom={1} setZoom={() => undefined} mini />
         <SeloLeve model={model} stream={stream} className="top-2 left-2" />

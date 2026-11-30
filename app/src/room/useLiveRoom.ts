@@ -29,6 +29,8 @@ const SCREEN = [Track.Source.ScreenShare, Track.Source.ScreenShareAudio];
 const SCREEN_SUFFIX = ':tela';
 const screenParticipant = (identity: string) => identity.endsWith(SCREEN_SUFFIX);
 const screenOwner = (identity: string) => screenParticipant(identity) ? identity.slice(0, -SCREEN_SUFFIX.length) : identity;
+/** On the sender's VOICE participant: "1" while the streamed game is minimized (the core resends the last frame). */
+export const ATRIBUTO_TELA_MINIMIZADA = 'stackcall.tela-minimizada';
 const streamInfo = (preset: Preset, codec: Codec) =>
   `${preset.height === 2160 ? '4K' : `${preset.height}P`}${preset.fps} · ${codec === 'av1' ? 'AV1' : 'H.264'}`;
 const encoder = new TextEncoder();
@@ -87,6 +89,9 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
   const somTelaRef = useRef<string | null>(null);
   const nomeVendo = useRef<string | null>(null);
   const publicarOuveRef = useRef<() => void>(() => undefined);
+  const publicarMinimizadaRef = useRef<(forcar?: boolean) => void>(() => undefined);
+  /** The sender of this screen says its game is minimized: the frozen last frame is expected, not a failure. */
+  const telaMinimizada = (owner: string) => roomRef.current?.remoteParticipants.get(owner)?.attributes?.[ATRIBUTO_TELA_MINIMIZADA] === '1';
   /** Video may come in: window visible and bad internet mode off. */
   const videoPermitido = () => watchedVideoEnabled.current && !redeRuimRef.current;
   // Subscribe to the one screen track to show (light or main) and drop the other.
@@ -171,12 +176,14 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
         native.current = null;
         onPresenceChange?.();
         if (payload.event === 'error') setStreamError(payload.reason ?? 'O núcleo de transmissão foi encerrado.');
+        publicarMinimizadaRef.current();
         rerender();
       } else if (payload.event === 'pause_changed' && typeof payload.paused === 'boolean') {
         current.paused = payload.paused;
         rerender();
       } else if (payload.event === 'minimized' && typeof payload.value === 'boolean') {
         current.minimized = payload.value;
+        publicarMinimizadaRef.current();
         rerender();
       }
     });
@@ -196,6 +203,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     roomRef.current = room;
     let closed = false;
     let falando = '';
+    let minimizadaPublicada = '';
     let conectadoEm = Infinity;
     const audioElements = new Set<HTMLMediaElement>();
     setState('connecting');
@@ -352,6 +360,11 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
         if (closed) return;
         if (supportsWatching(p.attributes) && legacyWatchers.current.delete(p.identity)) rerender();
         else if (ATRIBUTO_OUVE in changed || ATRIBUTO_REPLAY in changed || ATRIBUTO_REDE in changed) rerender();
+        if (ATRIBUTO_TELA_MINIMIZADA in changed) {
+          // Minimized or back: the wait for a frame starts over (no Leve, no "falhou" for the frozen game).
+          if (esperaRef.current !== null) esperaRef.current = performance.now();
+          rerender();
+        }
         checkPause();
       })
       .on(RoomEvent.ParticipantDisconnected, (p, reason?: DisconnectReason) => {
@@ -426,6 +439,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
         onPresenceChange?.();
         advertise();
         lerReplay();
+        publicarMinimizada(true);
         announceWatch(room, true);
         setState('connected');
       })
@@ -514,6 +528,16 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     }
     publicarOuveRef.current = publicarOuve;
 
+    // My streamed game minimized, for the viewers (contract with the core, PR #53): "1" or "".
+    function publicarMinimizada(forcar = false) {
+      if (closed || room.state !== 'connected') return;
+      const valor = native.current?.minimized ? '1' : '';
+      if (valor === minimizadaPublicada && !forcar) return;
+      minimizadaPublicada = valor;
+      void room.localParticipant.setAttributes({ [ATRIBUTO_TELA_MINIMIZADA]: valor }).catch(() => undefined);
+    }
+    publicarMinimizadaRef.current = publicarMinimizada;
+
     // My round trip and loss for the others' channels; republished only on a real change, at most every 10 s.
     let redePublicada = { ms: -1, perda: -1, em: -Infinity };
     function publicarRede(ms: number | null, perda: number | null) {
@@ -597,7 +621,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
       lastVideo = next ? { bytes: next.bytes, at: performance.now() } : null;
       setStageStats(next && { height: next.height, fps: next.fps, codec: next.codec, mbps: next.mbps });
       if (!owner) return;
-      if (!videoPermitido()) {
+      if (!videoPermitido() || telaMinimizada(owner)) {
         if (esperaRef.current !== null) esperaRef.current = performance.now();
         return;
       }
@@ -711,6 +735,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
       owner,
       track: owner.isLocal || pub.isSubscribed ? pub.videoTrack : undefined,
       watching: owner.isLocal || watchingRef.current === owner.id,
+      minimizada: !owner.isLocal && telaMinimizada(id),
       watchers: audience.current.count(p.identity) + Number(announcedScreen.current === p.identity)
         + [...legacyWatchers.current].filter(([viewer, target]) => target === owner.id && !audience.current.has(viewer)).length,
       info: (owner.isLocal ? native.current?.info ?? live.current?.info : undefined) ?? (dims ? `${dims.height}P` : ''),
@@ -854,6 +879,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
         rerender();
       } catch (error) {
         if (native.current?.id === id) native.current = null;
+        publicarMinimizadaRef.current();
         throw error;
       }
     },
@@ -884,6 +910,8 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     },
     stopLive: () => {
       if (native.current) {
+        native.current.minimized = false;
+        publicarMinimizadaRef.current();
         void stopTransmission(native.current.id).catch(() => setStreamError('Falha ao encerrar a transmissão.'));
       }
       const current = live.current;
