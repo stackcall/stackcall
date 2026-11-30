@@ -271,7 +271,6 @@ test('settings: admin generates, copies and revokes an invite; creates a room', 
   expect(within(dialog).getByText('Filme')).toBeInTheDocument();
 
   await userEvent.click(within(dialog).getByRole('button', { name: 'Sobre e atualizações' }));
-  expect(within(dialog).getByRole('combobox')).toHaveValue('estavel');
   expect(await within(dialog).findByText('5 novidades, 1 ajuste')).toBeInTheDocument();
 });
 

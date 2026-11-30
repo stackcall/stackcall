@@ -622,16 +622,6 @@ function SecaoSobre({ updater, inCall, onNotes }: { updater: Updater; inCall: bo
         </div>
       </section>
 
-      <label className="janela flex items-center gap-4 px-4 py-3">
-        <span className="flex flex-1 flex-col gap-0.5">
-          <b>Canal</b>
-          <span className="text-texto-fraco">O canal de teste chega depois. Por enquanto todo mundo recebe as versões estáveis.</span>
-        </span>
-        <select disabled value="estavel" className="campo w-auto">
-          <option value="estavel">Estável</option>
-        </select>
-      </label>
-
       {isTauri() && (
         <section data-ajuste="teste-placa" className="janela flex items-center gap-4 px-4 py-3">
           <button type="button" disabled={testing} className="btn" onClick={async () => {
@@ -659,9 +649,9 @@ function SecaoSobre({ updater, inCall, onNotes }: { updater: Updater; inCall: bo
             <b className="font-display tabular-nums text-[20px]">{h.version}</b>
             <span className="text-texto-fraco">{formatDate(h.date)}</span>
             <span className="truncate">{summarize(h)}</span>
-            <button type="button" onClick={onNotes} className="btn btn-fant">Ver notas</button>
+            <button type="button" onClick={onNotes} className="btn btn-fant" aria-label={`Notas da versão ${h.version}`}>Notas</button>
             <LinkExterno href={linkNotas(h.version)} className="text-[13px] underline underline-offset-[3px]">
-              <span aria-hidden="true">Notas no GitHub</span><span className="sr-only">Notas da versão {h.version} no GitHub</span>
+              <span aria-hidden="true">GitHub ↗</span><span className="sr-only">Notas da versão {h.version} no GitHub</span>
             </LinkExterno>
           </div>
         ))}
