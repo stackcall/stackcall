@@ -1140,15 +1140,24 @@ const Mensagem = memo(function Mensagem({ m }: { m: ChatMessage }) {
 });
 
 /** Memoized on the messages: voice events and stats do not redraw the chat (sendChat reads the room itself). */
-const Conversa = memo(ConversaView, (a, b) => a.sala === b.sala && a.chat === b.chat);
+export const Conversa = memo(ConversaView, (a, b) => a.sala === b.sala && a.chat === b.chat);
 function ConversaView({ sala, chat, onSend }: { sala: string; chat: ChatMessage[]; onSend(text: string): void }) {
   const [text, setText] = useState('');
   const lista = useRef<HTMLDivElement>(null);
   // Virtualized: only the visible messages are in the DOM (leveza).
   const v = useVirtualizer({ count: chat.length, getScrollElement: () => lista.current, estimateSize: () => 64, overscan: 6, initialRect: { width: 330, height: 600 } });
+  // Follows new messages only from the bottom (or my own); reading the history, a "N novas" button waits.
+  const noFim = useRef(true);
+  const [visto, setVisto] = useState(chat.length);
+  const descer = () => {
+    v.scrollToIndex(chat.length - 1, { align: 'end' });
+    noFim.current = true;
+    setVisto(chat.length);
+  };
   useEffect(() => {
-    if (chat.length) v.scrollToIndex(chat.length - 1, { align: 'end' });
+    if (chat.length && (noFim.current || chat[chat.length - 1].mine)) descer();
   }, [chat.length]);
+  const novas = Math.max(0, chat.length - visto);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     onSend(text);
@@ -1156,7 +1165,13 @@ function ConversaView({ sala, chat, onSend }: { sala: string; chat: ChatMessage[
   };
   return (
     <>
-      <div ref={lista} className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3" aria-live="polite" role="log" aria-label="Mensagens">
+      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={lista} className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3" aria-live="polite" role="log" aria-label="Mensagens"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          noFim.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          if (noFim.current && novas) setVisto(chat.length);
+        }}>
         {chat.length === 0 ? (
           <p className="m-0 flex h-full items-end text-texto-fraco">Sala quieta. Manda um oi.</p>
         ) : (
@@ -1172,6 +1187,12 @@ function ConversaView({ sala, chat, onSend }: { sala: string; chat: ChatMessage[
             })}
           </div>
         )}
+      </div>
+      {novas > 0 && (
+        <button type="button" className="btn btn-sm absolute bottom-2 left-1/2 z-10 -translate-x-1/2 bg-superficie max-md:min-h-11" onClick={descer}>
+          {novas} {novas === 1 ? 'nova' : 'novas'} <span aria-hidden="true">↓</span>
+        </button>
+      )}
       </div>
       <form onSubmit={submit} className="mx-3 mb-3 flex items-center gap-2 rounded-[2px] border border-texto bg-superficie py-0.5 pr-0.5 pl-3 focus-within:outline-2 focus-within:outline-destaque">
         <label htmlFor="msg" className="sr-only">Mensagem</label>
