@@ -20,6 +20,8 @@ type Props = {
   cutucada: Cutucada | null;
   onSala(id: string): void;
   onConfig(): void;
+  /** Owner and admins: opens Configurações › Salas from the empty lobby. */
+  onCriarSala?(): void;
   onPerfil(): void;
   onCartao(id: string): void;
   /** Absent when I cannot invite (guest, or a member while membros_convidam is off). */
@@ -83,7 +85,15 @@ export function Saguao(props: Props) {
         </header>
 
         {salas.length === 0 ? (
-          <div className="janela p-5"><b className="font-display text-[28px]">Nenhuma sala ainda</b><p className="m-0 text-texto-fraco">O dono ou um admin cria as salas em Configurações › Servidor › Salas.</p></div>
+          <div className="janela flex flex-col items-start gap-3 p-5">
+            <b className="font-display text-[28px]">Nenhuma sala ainda</b>
+            {props.onCriarSala ? (
+              <>
+                <p className="m-0 text-texto-fraco">Crie a primeira sala para a galera entrar.</p>
+                <button type="button" className="btn btn-prim" onClick={props.onCriarSala}>Criar sala</button>
+              </>
+            ) : <p className="m-0 text-texto-fraco">Peça ao dono ou a um admin para criar uma sala.</p>}
+          </div>
         ) : (
           <section aria-label="Salas" className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-3">
             {salas.map((s) => {
