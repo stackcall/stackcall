@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { cloneElement, memo, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import * as Slider from '@radix-ui/react-slider';
 import * as Tabs from '@radix-ui/react-tabs';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -10,8 +10,10 @@ import { MIC_BLOQUEADO } from '../../room/useLiveRoom';
 import { Avatar } from '../../components/Avatar';
 import { Faixa } from '../../components/Faixa';
 import { Icone } from '../../components/Icone';
+import { createPortal } from 'react-dom';
+import { SLOT_VOCE } from '../../components/ColunaSalas';
 import { useInterfaceAtiva } from '../../lib/leveza';
-import { ehCelular, podeTransmitirNoNavegador, temNucleo, useCompacto, useDeitado } from '../../lib/ambiente';
+import { ehCelular, podeTransmitirNoNavegador, temNucleo, useCompacto, useLargo, useDeitado } from '../../lib/ambiente';
 import { demoScreen } from '../../lib/config';
 import { ultimoAlvo, esperaCutucar, marcarCutucada, marcarSilenciado } from '../../lib/cutucadas';
 import { replay as nucleoReplay } from '../../lib/nucleo';
@@ -252,6 +254,13 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
   const linha = `${model.people.length} na sala · ${stage ? `${stage.owner.isLocal ? 'você' : stage.owner.name} no ar` : 'ninguém no ar'}`;
   const alvoMenu = painel?.tipo === 'menu' || painel?.tipo === 'cutucar' ? model.people.find((p) => p.id === painel.id) : undefined;
 
+  // Desktop shell: "Você" goes to the foot of the rooms column; the conversation is a fixed column when wide.
+  const largo = useLargo();
+  const [conversaAberta, setConversaAberta] = useState(false);
+  const comConversa = largo || conversaAberta;
+  const novasConversa = useNovas(model.chat.length, comConversa);
+  const [slotVoce, setSlotVoce] = useState<HTMLElement | null>(null);
+  useEffect(() => setSlotVoce(compacto ? null : document.getElementById(SLOT_VOCE)), [compacto]);
   const voce = (
     <Voce model={model} nome={eu.nome} sala={sala.nome} imLive={imLive} replay={replay} podeTransmitir={podeTransmitir} temClipe={nucleo}
       onGoLive={abrirGoLive} onSair={() => onSala(null)} onClipe={() => void salvarClipe()}
@@ -270,7 +279,7 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
           onCartao={onCartao} onAmigo={props.onAmigo} onMenuSala={abrirMenuSala} voce={voce}
           onMenuPessoa={(id, ancora) => setPainel({ tipo: 'menu', id, ancora })} />
       ) : (
-      <div className="grid min-h-0 grid-rows-[36px_minmax(0,1fr)_164px] gap-2.5">
+      <div className={`grid min-h-0 gap-2.5 ${slotVoce ? 'grid-rows-[36px_minmax(0,1fr)_auto]' : 'grid-rows-[36px_minmax(0,1fr)_164px]'}`}>
         <div className="flex min-w-0 items-center gap-3.5">
           <h1 className="text-[32px] leading-none">{sala.nome}</h1>
           <span className="rotulo truncate">{linha}</span>
@@ -288,6 +297,11 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
             </div>
           )}
           <span className="ml-auto flex shrink-0 items-center gap-2">
+            {!largo && !emGrade && (
+              <button type="button" className="btn btn-sm" aria-expanded={conversaAberta} onClick={() => setConversaAberta((v) => !v)}>
+                <Icone nome="chat" tamanho={16} />Conversa<SeloNovas n={novasConversa} />
+              </button>
+            )}
             {criarConvite && (
               <button type="button" className="btn btn-sm" aria-haspopup="dialog" aria-expanded={painel?.tipo === 'convidar'} onClick={(e) => abrirConvidar(e.currentTarget)}>
                 <Icone nome="link" tamanho={16} />Convidar
@@ -300,7 +314,7 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
           </span>
         </div>
 
-        <main className={`grid min-h-0 gap-3 ${emGrade ? 'grid-cols-[minmax(0,1fr)_44px]' : 'grid-cols-[minmax(0,1fr)_330px]'}`}>
+        <main className={`grid min-h-0 gap-3 ${emGrade ? 'grid-cols-[minmax(0,1fr)_44px]' : comConversa ? 'grid-cols-[minmax(0,1fr)_320px]' : 'grid-cols-[minmax(0,1fr)]'}`}>
           <section className="flex min-h-0 min-w-0 flex-col gap-2">
             {aviso && <Faixa tipo={aviso.erro ? 'erro' : 'aviso'} onFechar={() => setAviso(null)}>{aviso.texto}</Faixa>}
             {model.avisoImagem && <Faixa tipo="aviso" onFechar={model.fecharAvisoImagem}>{model.avisoImagem}</Faixa>}
@@ -318,11 +332,12 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
           </section>
           {emGrade
             ? <ConversaFina chat={model.chat} onAbrir={() => setGrade(false)} />
-            : <Lateral sala={sala.nome} model={model} pessoas={pessoas} salas={salas} eu={eu} onCartao={onCartao} onAmigo={props.onAmigo} />}
+            // Conversation first; Pessoas keeps friends and the guest badge (the rooms column only lists names).
+            : comConversa && <Lateral sala={sala.nome} model={model} pessoas={pessoas} salas={salas} eu={eu} onCartao={onCartao} onAmigo={props.onAmigo} />}
         </main>
 
-        <footer className="grid min-h-0 min-w-0 grid-cols-[372px_minmax(0,1fr)] gap-3">
-          {voce}
+        <footer className={`grid min-h-0 min-w-0 gap-3 ${slotVoce ? 'grid-cols-[minmax(0,1fr)]' : 'grid-cols-[372px_minmax(0,1fr)]'}`}>
+          {slotVoce ? createPortal(cloneElement(voce, { coluna: true }), slotVoce) : voce}
           {stage || emGrade ? (
             <ul aria-label="Pessoas na sala" className="m-0 grid min-w-0 list-none auto-cols-[minmax(200px,1fr)] grid-flow-col gap-3 overflow-x-auto p-0">
               {others.map((p) => (
@@ -883,9 +898,9 @@ function BarrasRede({ rede, naBarra = true }: { rede?: Rede; naBarra?: boolean }
   );
 }
 
-function Voce({ model, nome, sala, imLive, replay, podeTransmitir, temClipe, onGoLive, onSair, onFallback, onClipe, onOuvem, onMais }: {
+function Voce({ model, nome, sala, imLive, replay, podeTransmitir, temClipe, onGoLive, onSair, onFallback, onClipe, onOuvem, onMais, coluna = false }: {
   model: RoomModel & RoomActions; nome: string; sala: string; imLive: boolean; replay: { ligado: boolean; segundos: number };
-  podeTransmitir: boolean; temClipe: boolean;
+  podeTransmitir: boolean; temClipe: boolean; coluna?: boolean;
   onGoLive(): void; onSair(): void; onFallback(): void; onClipe(): void; onOuvem(el: HTMLElement): void; onMais(el: HTMLElement): void;
 }) {
   const me = model.people.find((p) => p.isLocal);
@@ -895,7 +910,7 @@ function Voce({ model, nome, sala, imLive, replay, podeTransmitir, temClipe, onG
   const ouvem = receptores.filter((r) => r.voz).length;
   const veem = receptores.filter((r) => r.tela).length;
   return (
-    <div className="janela flex min-h-0 flex-col">
+    <div className={`flex min-h-0 flex-col ${coluna ? 'border-t border-texto bg-superficie' : 'janela'}`}>
       <div className="barra">
         <span className="truncate">Você · {nome}</span>
         <span className="ml-auto inline-flex items-center gap-1.5 font-medium" role="status">{estado}</span>
@@ -905,7 +920,8 @@ function Voce({ model, nome, sala, imLive, replay, podeTransmitir, temClipe, onG
             className={`font-medium tabular-nums normal-case ${ping > 250 ? 'text-perigo-barra' : ''}`}>{ping} ms</span>
         )}
       </div>
-      <div className="flex items-center gap-1.5 px-2.5 pt-3 pb-2.5">
+      {/* In the rooms column (232-256 px), Transmitir takes its own row above the icons. */}
+      <div className={`flex items-center gap-1.5 px-2.5 pt-3 pb-2.5 ${coluna ? 'flex-wrap' : ''}`}>
         <button type="button" className={`btn btn-icone w-10 ${model.micOn ? '' : 'btn-off'}`} aria-pressed={!model.micOn}
           aria-label={model.micOn ? 'Desligar microfone' : 'Ligar microfone'} title={model.micOn ? 'Microfone ligado (M)' : 'Microfone desligado (M)'} onClick={model.toggleMic}>
           <Icone nome={model.micOn ? 'mic' : 'mic-off'} />
@@ -915,10 +931,10 @@ function Voce({ model, nome, sala, imLive, replay, podeTransmitir, temClipe, onG
           <Icone nome={model.deafened ? 'fone-off' : 'fone'} />
         </button>
         {imLive ? (
-          <button type="button" className="btn min-w-0 flex-1 px-2" onClick={model.stopLive}><Icone nome="tela" />Sair do ar</button>
+          <button type="button" className={`btn min-w-0 flex-1 px-2 ${coluna ? 'order-first basis-full' : ''}`} onClick={model.stopLive}><Icone nome="tela" />Sair do ar</button>
         ) : podeTransmitir ? (
-          <button type="button" className="btn btn-prim min-w-0 flex-1 px-2" disabled={model.state !== 'connected'} onClick={onGoLive}><Icone nome="tela" />Transmitir</button>
-        ) : <span className="flex-1" />}
+          <button type="button" className={`btn btn-prim min-w-0 flex-1 px-2 ${coluna ? 'order-first basis-full' : ''}`} disabled={model.state !== 'connected'} onClick={onGoLive}><Icone nome="tela" />Transmitir</button>
+        ) : !coluna && <span className="flex-1" />}
         {temClipe && <button type="button" className="btn btn-icone relative w-10" onClick={onClipe}
           aria-label={replay?.ligado ? 'Salvar clipe, replay ligado' : 'Salvar clipe'} title={replay?.ligado ? `Salvar clipe (últimos ${replay.segundos} s)` : 'Salvar clipe (ligue o replay em Configurações)'}>
           <Icone nome="replay" />

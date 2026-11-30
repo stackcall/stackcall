@@ -125,3 +125,15 @@ test('"+" on the server bar opens the invite field over the lobby and goes to th
   await userEvent.click(within(dialogo).getByRole('button', { name: 'Continuar' }));
   expect(await screen.findByRole('form', { name: 'Entrar no servidor' })).toBeInTheDocument();
 });
+
+test('room in the desktop shell: "Você" sits in the rooms column; narrow, the conversation opens from the header', async () => {
+  // Desktop narrower than 1280 px: neither the phone layout nor the wide one.
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {} }));
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  render(<App />);
+  const coluna = await screen.findByRole('complementary', { name: 'Servidor Galera' });
+  expect(await within(coluna).findByRole('button', { name: 'Sair da sala' })).toBeInTheDocument();
+  expect(screen.queryByRole('tablist', { name: 'Painel lateral' })).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: /^Conversa/ }));
+  expect(screen.getByRole('tablist', { name: 'Painel lateral' })).toBeInTheDocument();
+});
