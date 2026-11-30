@@ -21,6 +21,10 @@ export type Usuario = {
   cor: string | null;
   /** Guest (docs/specs/convidado.md): access ends at this Unix second; null or absent for a fixed member. */
   convidadoAte?: number | null;
+  /** Only from GET /api/eu (docs/specs/conta.md): login to sign in, whether a password exists, passkey count. */
+  login?: string | null;
+  temSenha?: boolean;
+  passkeys?: number;
 };
 /** Guests watch, listen and talk; the porteiro refuses rooms, Bora?, pokes, friends, invites, moderation and screen. */
 export const ehConvidado = (u: Pick<Usuario, 'convidadoAte'> | null | undefined) => u?.convidadoAte != null;
@@ -89,7 +93,7 @@ export function aoPerderSessao(f: (servidor: string) => void) {
   return () => void ouvintesSessao.delete(f);
 }
 const rotaDeCodigo = (metodo: string, rota: string) =>
-  rota === '/api/aparelhos/entrar' || /^\/api\/convites\/[^/]+\/aceitar$/.test(rota) || (metodo === 'GET' && /^\/api\/convites\/[^/]+$/.test(rota));
+  rota === '/api/aparelhos/entrar' || rota.startsWith('/api/entrar/') || rota.startsWith('/api/recuperacoes/') || /^\/api\/convites\/[^/]+\/aceitar$/.test(rota) || (metodo === 'GET' && /^\/api\/convites\/[^/]+$/.test(rota));
 
 export type RespostaBora = 'dentro' | '10min' | 'nao';
 export type Bora = {
@@ -119,13 +123,48 @@ export const lerAparelho = (o: Record<string, unknown>): Aparelho => ({
   atual: o.atual === true,
 });
 
+/** One of my passkeys (GET /api/conta/passkeys). Times in Unix seconds. */
+export type PasskeyConta = { id: string; nome: string; criadoEm: number; ultimoUso: number };
+/** Short device code for the PC app (POST /api/entrar/codigo); `consulta` is what the app polls with. */
+export type CodigoAparelho = { codigoCurto: string; consulta: string; expiraEm: number };
+export type ConsultaCodigo = { estado: 'esperando' } | { estado: 'vencido' } | { estado: 'entrou'; eu: Usuario };
+export type PreviaAparelho = { nomeAparelho: string; criadoEm: number };
+export type PreviaRecuperacao = { nome: string; login: string | null; expiraEm: number };
+export type LinkRecuperacao = { url: string; expiraEm: number };
+
 export interface Servidor {
   readonly url: string;
   temSessao(): Promise<boolean>;
   info(): Promise<InfoServidor>;
   previa(codigo: string): Promise<Previa>;
   /** `salaId`: the invite's room, where the app goes straight in (null: the first room). */
-  aceitar(codigo: string, nome: string): Promise<Usuario & { salaId?: string | null }>;
+  aceitar(codigo: string, nome: string, login?: string): Promise<Usuario & { salaId?: string | null }>;
+  // Account (docs/specs/conta.md). WebAuthn options are the porteiro's JSON; the ceremony rides an HttpOnly cookie.
+  definirLogin(login: string): Promise<void>;
+  /** `atual` is required when a password exists; a wrong one is 403. */
+  definirSenha(nova: string, atual?: string): Promise<void>;
+  removerSenha(atual: string): Promise<void>;
+  passkeys(): Promise<PasskeyConta[]>;
+  opcoesPasskey(): Promise<unknown>;
+  registrarPasskey(credencial: unknown, nome: string): Promise<string>;
+  /** 409 when it is the last way in and there is no password. */
+  removerPasskey(id: string): Promise<void>;
+  /** 401 is always "Usuário ou senha inválidos": the screen never says whether the login exists. */
+  entrarSenha(login: string, senha: string): Promise<Usuario>;
+  opcoesEntrarPasskey(): Promise<unknown>;
+  entrarPasskey(credencial: unknown): Promise<Usuario>;
+  pedirCodigo(): Promise<CodigoAparelho>;
+  consultarCodigo(consulta: string): Promise<ConsultaCodigo>;
+  /** 404 (generic) for a wrong or expired code. */
+  previaAparelho(codigoCurto: string): Promise<PreviaAparelho>;
+  autorizarAparelho(codigoCurto: string): Promise<void>;
+  /** Owner for anyone, admin for members: a one-time link valid for 24 h. */
+  gerarRecuperacao(id: string): Promise<LinkRecuperacao>;
+  previaRecuperacao(codigo: string): Promise<PreviaRecuperacao>;
+  opcoesRecuperacao(codigo: string): Promise<unknown>;
+  /** Both replace the old ways in and end the other sessions. `login` is required when the account has none. */
+  recuperarPasskey(codigo: string, credencial: unknown): Promise<Usuario>;
+  recuperarSenha(codigo: string, nova: string, login?: string): Promise<Usuario>;
   linkAparelho(): Promise<string>;
   entrarAparelho(codigo: string): Promise<Usuario>;
   /** My devices, most recently used first; the porteiro answers 409 for the current one on DELETE. */
@@ -210,6 +249,8 @@ export function lerUsuario(o: Record<string, unknown>, base?: string): Usuario {
     tema: tema === 'noite' || tema === 'lima' ? tema : 'papel',
     cor: opt(o.cor),
     convidadoAte: typeof o.convidado_ate === 'number' ? o.convidado_ate : null,
+    ...('login' in o || 'tem_senha' in o || 'passkeys' in o
+      ? { login: opt(o.login), temSenha: o.tem_senha === true, passkeys: Number(o.passkeys) || 0 } : {}),
   };
 }
 const lerCutucada = (o: Record<string, unknown>): CutucadaPendente => ({
@@ -275,8 +316,18 @@ async function viaNavegador(url: string, metodo: string, rota: string, corpo?: u
   return { status: resposta.status, corpo: json };
 }
 
+const lerPasskey = (o: Obj): PasskeyConta => ({
+  id: str(o.id), nome: str(o.nome) || 'Passkey', criadoEm: Number(o.criado_em) || 0, ultimoUso: Number(o.ultimo_uso) || 0,
+});
+/** Options may come bare (`{publicKey}`) or wrapped in `opcoes`. */
+const opcoesDe = (o: Obj) => (o.opcoes && typeof o.opcoes === 'object' ? o.opcoes : o);
+
 export function servidorReal(url: string): Servidor {
   async function chamar(metodo: string, rota: string, corpo?: unknown, webp?: Blob): Promise<Obj> {
+    return (await bruto(metodo, rota, corpo, webp)).corpo;
+  }
+  /** Like `chamar`, keeping the status (202 "still waiting" on the device code). */
+  async function bruto(metodo: string, rota: string, corpo?: unknown, webp?: Blob): Promise<{ status: number; corpo: Obj }> {
     if (!isTauri() && !naWeb()) throw new ApiError(0, 'Abra pelo app do Stackcall.');
     let r: { status: number; corpo: unknown };
     try {
@@ -295,7 +346,7 @@ export function servidorReal(url: string): Servidor {
       const msg = (r.corpo as Obj | null)?.erro;
       throw new ApiError(r.status, typeof msg === 'string' && msg ? msg : mensagemDe(r.status));
     }
-    return (r.corpo ?? {}) as Obj;
+    return { status: r.status, corpo: (r.corpo ?? {}) as Obj };
   }
   const base = url.replace(/\/+$/, '');
   const usuarioDe = (o: Obj) => lerUsuario((o.usuario as Obj) ?? o, base);
@@ -318,10 +369,50 @@ export function servidorReal(url: string): Servidor {
         sala: sala && typeof sala === 'object' && str(sala.id) ? { id: str(sala.id), nome: str(sala.nome) } : null,
       };
     },
-    aceitar: async (codigo, nome) => {
-      const o = await chamar('POST', `/api/convites/${c(codigo)}/aceitar`, { nome, aparelho: nomeAparelho(), web: naWeb() });
+    aceitar: async (codigo, nome, login) => {
+      const o = await chamar('POST', `/api/convites/${c(codigo)}/aceitar`, { nome, ...(login ? { login } : {}), aparelho: nomeAparelho(), web: naWeb() });
       return { ...usuarioDe(o), salaId: opt(o.sala_id) };
     },
+    definirLogin: async (login) => void (await chamar('PUT', '/api/conta/login', { login })),
+    definirSenha: async (nova, atual) => void (await chamar('PUT', '/api/conta/senha', atual ? { atual, nova } : { nova })),
+    removerSenha: async (atual) => void (await chamar('DELETE', '/api/conta/senha', { atual })),
+    passkeys: async () => lista(await chamar('GET', '/api/conta/passkeys'), 'passkeys').map(lerPasskey),
+    opcoesPasskey: async () => opcoesDe(await chamar('POST', '/api/conta/passkeys/opcoes', {})),
+    registrarPasskey: async (credencial, nome) => str((await chamar('POST', '/api/conta/passkeys', { credencial, nome })).id),
+    removerPasskey: async (id) => void (await chamar('DELETE', `/api/conta/passkeys/${c(id)}`)),
+    entrarSenha: async (login, senha) => usuarioDe(await chamar('POST', '/api/entrar/senha', { login, senha, aparelho: nomeAparelho(), web: naWeb() })),
+    opcoesEntrarPasskey: async () => opcoesDe(await chamar('POST', '/api/entrar/passkey/opcoes', {})),
+    entrarPasskey: async (credencial) => usuarioDe(await chamar('POST', '/api/entrar/passkey', { credencial, aparelho: nomeAparelho(), web: naWeb() })),
+    pedirCodigo: async () => {
+      const o = await chamar('POST', '/api/entrar/codigo', {});
+      if (typeof o.codigo_curto !== 'string' || typeof o.consulta !== 'string') throw new ApiError(502, 'Resposta inesperada do servidor.');
+      return { codigoCurto: o.codigo_curto, consulta: o.consulta, expiraEm: Number(o.expira_em) || 0 };
+    },
+    consultarCodigo: async (consulta) => {
+      try {
+        const r = await bruto('POST', '/api/entrar/codigo/consulta', { consulta, aparelho: nomeAparelho() });
+        return r.status === 202 ? { estado: 'esperando' } : { estado: 'entrou', eu: usuarioDe(r.corpo) };
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 410) return { estado: 'vencido' };
+        throw e;
+      }
+    },
+    previaAparelho: async (codigo) => {
+      const o = await chamar('GET', `/api/aparelhos/autorizar/${c(codigo)}`);
+      return { nomeAparelho: str(o.nome_aparelho) || 'Aparelho sem nome', criadoEm: Number(o.criado_em) || 0 };
+    },
+    autorizarAparelho: async (codigo) => void (await chamar('POST', '/api/aparelhos/autorizar', { codigo_curto: codigo })),
+    gerarRecuperacao: async (id) => {
+      const o = await chamar('POST', `/api/pessoas/${c(id)}/recuperacao`, {});
+      return { url: str(o.url), expiraEm: Number(o.expira_em) || 0 };
+    },
+    previaRecuperacao: async (codigo) => {
+      const o = await chamar('GET', `/api/recuperacoes/${c(codigo)}`);
+      return { nome: str(o.nome), login: opt(o.login), expiraEm: Number(o.expira_em) || 0 };
+    },
+    opcoesRecuperacao: async (codigo) => opcoesDe(await chamar('POST', `/api/recuperacoes/${c(codigo)}/passkey/opcoes`, {})),
+    recuperarPasskey: async (codigo, credencial) => usuarioDe(await chamar('POST', `/api/recuperacoes/${c(codigo)}/passkey`, { credencial, aparelho: nomeAparelho(), web: naWeb() })),
+    recuperarSenha: async (codigo, nova, login) => usuarioDe(await chamar('POST', `/api/recuperacoes/${c(codigo)}/senha`, { ...(login ? { login } : {}), nova, aparelho: nomeAparelho(), web: naWeb() })),
     linkAparelho: async () => {
       const o = await chamar('POST', '/api/aparelhos/link');
       return str(o.url ?? o.link);
