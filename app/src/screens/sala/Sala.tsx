@@ -553,6 +553,8 @@ async function toggleFullscreen(el: HTMLElement, video?: HTMLVideoElement | null
 }
 
 const ZOOMS = [1, 1.25, 1.5, 2, 2.5, 3];
+/** The pointer is on the video, not on a stage control (zoom, quality, full screen, screen picker). */
+const naTela = (e: React.SyntheticEvent) => !(e.target as Element).closest?.('button, [role="toolbar"]');
 
 /** Stage controls: quality, zoom, floating window, full screen. They show on hover or focus. */
 function ControlesTela({ model, stream, videoRef, alvo, zoom, setZoom, mini = false, compacto = false }: {
@@ -618,7 +620,7 @@ function VozPrimeiro({ model }: { model: RoomModel & RoomActions }) {
   );
 }
 
-function Palco({ model, stage, reconexao, jogo, onPick, onRetry, compacto = false }: {
+export function Palco({ model, stage, reconexao, jogo, onPick, onRetry, compacto = false }: {
   model: RoomModel & RoomActions; stage?: Stream; reconexao: Reconexao; jogo?: string | null; onPick(id: string): void; onRetry(): void;
   compacto?: boolean;
 }) {
@@ -682,10 +684,11 @@ function Palco({ model, stage, reconexao, jogo, onPick, onRetry, compacto = fals
         <span className="ml-auto truncate font-medium normal-case">{[numeros, `${stage.watchers} assistindo`].filter(Boolean).join(' · ')}</span>
       </div>
       <div tabIndex={stage.track ? 0 : -1} aria-label={`Tela de ${nome}`} className="group relative min-h-0 flex-1 overflow-hidden bg-palco outline-none"
-        onWheel={roda} onDoubleClick={() => stage.track && ref.current && void toggleFullscreen(ref.current, videoRef.current)}
-        onPointerDown={(e) => { if (zoom > 1) { inicio.current = { x: e.clientX, y: e.clientY, ax: arraste.x, ay: arraste.y }; e.currentTarget.setPointerCapture?.(e.pointerId); } }}
+        onWheel={roda} onDoubleClick={(e) => naTela(e) && stage.track && ref.current && void toggleFullscreen(ref.current, videoRef.current)}
+        // Capture only on the video: WebView2 sends the click to the capturing element, so a captured button never fired.
+        onPointerDown={(e) => { if (zoom > 1 && e.button === 0 && naTela(e)) { inicio.current = { x: e.clientX, y: e.clientY, ax: arraste.x, ay: arraste.y }; e.currentTarget.setPointerCapture?.(e.pointerId); } }}
         onPointerMove={(e) => { const i = inicio.current; if (i) setArraste({ x: i.ax + e.clientX - i.x, y: i.ay + e.clientY - i.y }); }}
-        onPointerUp={() => (inicio.current = null)}>
+        onPointerUp={() => (inicio.current = null)} onPointerCancel={() => (inicio.current = null)} onLostPointerCapture={() => (inicio.current = null)}>
         {stage.track ? (
           <div className="absolute inset-0" style={{ transform: `translate(${arraste.x}px, ${arraste.y}px) scale(${zoom})`, cursor: zoom > 1 ? 'grab' : undefined }}>
             <TrackVideo track={stage.track} videoRef={videoRef} pip className="absolute inset-0 size-full object-contain" />
