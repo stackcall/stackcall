@@ -131,6 +131,8 @@ export interface Servidor {
   /** My devices, most recently used first; the porteiro answers 409 for the current one on DELETE. */
   aparelhos(): Promise<Aparelho[]>;
   removerAparelho(id: string): Promise<void>;
+  /** Ticket for one upload test (20 s, tied to the session); null on an older server (404), which takes no ticket. */
+  autorizarUpload(): Promise<string | null>;
   sair(): Promise<void>;
   eu(): Promise<Usuario>;
   perfil(dados: Perfil): Promise<Usuario>;
@@ -330,6 +332,16 @@ export function servidorReal(url: string): Servidor {
       return (Array.isArray(o) ? o : []).map(lerAparelho);
     },
     removerAparelho: async (id) => void (await chamar('DELETE', `/api/eu/aparelhos/${c(id)}`)),
+    autorizarUpload: async () => {
+      try {
+        const token = (await chamar('POST', '/api/upload-test/autorizacao', {})).token;
+        if (typeof token !== 'string' || !token) throw new ApiError(502, 'Resposta inesperada do servidor.');
+        return token;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return null;
+        throw e;
+      }
+    },
     sair: async () => void (await chamar('POST', '/api/sair').catch(() => undefined)),
     eu: async () => usuarioDe(await chamar('GET', '/api/eu')),
     perfil: async ({ tema, ...resto }) => usuarioDe(await chamar('PATCH', '/api/eu/perfil', tema ? { ...resto, tema_perfil: tema } : resto)),
@@ -397,12 +409,16 @@ export function uploadGuardado(servidor: string): number | null {
   }
 }
 
-/** Saved upload when fresh; otherwise one test at a time per server, saved for 24 h. */
-export function uploadMedido(servidor: string, refazer = false): Promise<number | null> {
+/**
+ * Saved upload when fresh; otherwise one test at a time per server, saved for 24 h. `autorizar` asks the
+ * porteiro for the test ticket (null: older server, no ticket); a refused ticket ends as "sem resposta".
+ */
+export function uploadMedido(servidor: string, refazer = false, autorizar?: () => Promise<string | null>): Promise<number | null> {
   const guardado = refazer ? null : uploadGuardado(servidor);
   if (guardado !== null) return Promise.resolve(guardado);
   if (medindo?.servidor === servidor) return medindo.promessa;
-  const promessa = medirUpload(servidor).then((mbps) => {
+  const promessa = (autorizar ? autorizar() : Promise.resolve(null))
+    .then((ticket) => medirUpload(servidor, 5, ticket), () => null).then((mbps) => {
     if (mbps !== null) store.set('upload', JSON.stringify({ mbps, at: Date.now(), servidor }));
     return mbps;
   }).finally(() => {
@@ -421,8 +437,11 @@ export function taxaUpload(amostras: { bytes: number; ms: number }[]) {
   return ms > 0 ? (bytes * 8) / (ms / 1000) / 1e6 : 0;
 }
 
-/** Upload speed in Mbit/s against `POST /api/upload-test`, two connections in parallel; null when unreachable. */
-export async function medirUpload(url: string, segundos = 5) {
+/**
+ * Upload speed in Mbit/s against `POST /api/upload-test`, two connections in parallel; null when unreachable.
+ * `ticket` (from POST /api/upload-test/autorizacao) goes as a Bearer token on every sample of this test.
+ */
+export async function medirUpload(url: string, segundos = 5, ticket?: string | null) {
   const alvo = url.replace(/\/+$/, '') + '/api/upload-test';
   const fim = performance.now() + segundos * 1000;
   const conexao = async () => {
@@ -430,7 +449,9 @@ export async function medirUpload(url: string, segundos = 5) {
     let size = 256 * 1024;
     while (performance.now() < fim) {
       const sent = performance.now();
-      const response = await fetch(alvo, { method: 'POST', body: new Uint8Array(size), cache: 'no-store' });
+      const response = await fetch(alvo, {
+        method: 'POST', body: new Uint8Array(size), cache: 'no-store', headers: ticket ? { authorization: `Bearer ${ticket}` } : undefined,
+      });
       if (!response.ok) throw new Error(String(response.status));
       const ms = performance.now() - sent;
       amostras.push({ bytes: size, ms });

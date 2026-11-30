@@ -399,6 +399,7 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
           demo={demo}
           fallback={fallback}
           server={servidor.url}
+          autorizarUpload={() => servidor.autorizarUpload()}
           roomLabel={sala.nome}
           viewers={Math.max(0, model.people.length - 1)}
           confirmar={confirmarAr}
