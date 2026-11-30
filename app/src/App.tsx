@@ -358,7 +358,7 @@ export function App() {
         </Faixa>
       )}
       {comSala && eu?.convidadoAte != null && <FaixaConvidado ate={eu.convidadoAte} className="mx-5 mt-3 shrink-0 max-md:mx-2.5 max-md:mt-2" />}
-      {comSala && eu && !protejaAdiado && precisaProteger(eu) && (
+      {comSala && eu && !recuperar && !protejaAdiado && precisaProteger(eu) && (
         <Faixa tipo="aviso" className="mx-5 mt-3 shrink-0 max-md:mx-2.5 max-md:mt-2" acoes={[
           { rotulo: 'Proteger', principal: true, onClick: () => { setPaginaConfig('seguranca'); setOverlay('settings'); } },
           { rotulo: 'Depois', onClick: () => { adiarProteger(); setProtejaAdiado(true); } },
