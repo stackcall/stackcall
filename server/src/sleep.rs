@@ -4,7 +4,8 @@ use crate::{
     origin, required,
 };
 use axum::http::StatusCode;
-use rusqlite::TransactionBehavior;
+use futures_util::{StreamExt, stream};
+use rusqlite::{TransactionBehavior, params};
 use std::{env, io, sync::Arc, time::Duration};
 use tokio::{
     sync::Mutex,
@@ -160,6 +161,9 @@ pub fn monitor(config: Arc<Config>) {
             if let Err(status) = expire_guests(config.clone()).await {
                 eprintln!("Aviso: falha ao limpar contas de convidados vencidas ({status})");
             }
+            if let Err(status) = retry_livekit_disconnects(config.clone()).await {
+                eprintln!("Aviso: falha ao processar desconexões pendentes do LiveKit ({status})");
+            }
             if let Some(sleep) = &config.sleep {
                 sleep.check_idle(&config.livekit).await;
             }
@@ -168,7 +172,7 @@ pub fn monitor(config: Arc<Config>) {
 }
 
 pub(crate) async fn expire_guests(config: Arc<Config>) -> Result<(), StatusCode> {
-    let expired = db::run(config.clone(), |conn| {
+    db::run(config, |conn| {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db::internal)?;
@@ -191,17 +195,65 @@ pub(crate) async fn expire_guests(config: Arc<Config>) -> Result<(), StatusCode>
                 .map_err(db::internal)?;
             tx.execute("DELETE FROM logins_aparelho WHERE usuario_id = ?1", [id])
                 .map_err(db::internal)?;
+            db::queue_livekit_disconnect(&tx, id).map_err(db::internal)?;
         }
-        tx.commit().map_err(db::internal)?;
-        Ok(ids)
+        tx.commit().map_err(db::internal)
+    })
+    .await
+}
+
+pub(crate) async fn retry_livekit_disconnects(config: Arc<Config>) -> Result<(), StatusCode> {
+    if let Some(sleep) = &config.sleep
+        && sleep.activity.lock().await.power == Power::Stopped
+    {
+        return Ok(());
+    }
+    let pending = db::run(config.clone(), |conn| {
+        let mut query = conn
+            .prepare(
+                "SELECT usuario_id, confirmar FROM livekit_desconexoes
+             WHERE proxima_tentativa <= unixepoch() ORDER BY proxima_tentativa, usuario_id LIMIT 8",
+            )
+            .map_err(db::internal)?;
+        query
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+            })
+            .map_err(db::internal)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(db::internal)
     })
     .await?;
-    for id in expired {
-        if let Err(status) = config.livekit.kick(&id).await {
-            eprintln!("Aviso: falha ao desconectar convidado vencido do LiveKit ({status})");
-        }
+    if pending.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    let livekit = &config.livekit;
+    let outcomes: Vec<_> = stream::iter(pending)
+        .map(|(id, confirm)| async move {
+            let success = livekit.kick(&id).await.is_ok();
+            (id, confirm, success)
+        })
+        .buffer_unordered(2)
+        .collect()
+        .await;
+    db::run(config, move |conn| {
+        let tx = conn.transaction().map_err(db::internal)?;
+        for (id, confirm, success) in outcomes {
+            if confirm && success {
+                tx.execute("DELETE FROM livekit_desconexoes WHERE usuario_id = ?1", [id])
+                    .map_err(db::internal)?;
+            } else {
+                // Check again after any previously authorized signaling handshake can finish.
+                let delay = if success { 10 } else { 5 };
+                tx.execute(
+                    "UPDATE livekit_desconexoes
+                     SET proxima_tentativa = unixepoch() + ?2, confirmar = ?3 WHERE usuario_id = ?1",
+                    params![id, delay, confirm || success],
+                ).map_err(db::internal)?;
+            }
+        }
+        tx.commit().map_err(db::internal)
+    }).await
 }
 
 pub async fn token_ready(config: &Arc<Config>) -> bool {

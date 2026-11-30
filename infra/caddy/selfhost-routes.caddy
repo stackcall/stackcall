@@ -5,10 +5,25 @@ header {
 }
 
 @livekit path /rtc /rtc/*
+log_skip @livekit
 handle @livekit {
 	@sdk path /rtc/rtc /rtc/rtc/*
-	uri @sdk strip_prefix /rtc
-	reverse_proxy livekit:7880
+	route {
+		uri @sdk strip_prefix /rtc
+		forward_auth porteiro:8100 {
+			uri /internal/livekit-join
+			transport http {
+				dial_timeout 3s
+				response_header_timeout 5s
+			}
+		}
+		reverse_proxy livekit:7880 {
+			transport http {
+				dial_timeout 3s
+				response_header_timeout 5s
+			}
+		}
+	}
 }
 
 @porteiro path /api/* /c/* /media/* /app /app/*

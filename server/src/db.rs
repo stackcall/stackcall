@@ -16,6 +16,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/008.sql"),
     include_str!("../migrations/009.sql"),
     include_str!("../migrations/010.sql"),
+    include_str!("../migrations/011.sql"),
+    include_str!("../migrations/012.sql"),
 ];
 
 pub fn open(path: impl AsRef<Path>) -> rusqlite::Result<Connection> {
@@ -41,6 +43,14 @@ fn migrate(db: &mut Connection) -> rusqlite::Result<()> {
 
 pub fn internal(_: impl std::fmt::Debug) -> StatusCode {
     StatusCode::INTERNAL_SERVER_ERROR
+}
+
+pub fn queue_livekit_disconnect(conn: &Connection, user_id: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO livekit_desconexoes (usuario_id) VALUES (?1) ON CONFLICT(usuario_id) DO NOTHING",
+        [user_id],
+    )?;
+    Ok(())
 }
 
 pub async fn run<T: Send + 'static>(
@@ -83,6 +93,39 @@ pub fn settings(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn upgrading_from_version_ten_preserves_sessions_and_invalidates_legacy_pairing_codes() {
+        let mut conn = super::Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        for migration in &super::MIGRATIONS[..10] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 10).unwrap();
+        conn.execute_batch(
+            "INSERT INTO usuarios (id, nome, papel, criado_em, removido_em) VALUES
+                ('active', 'Ativo', 'dono', 10, NULL), ('removed', 'Removido', 'membro', 10, 20);
+             INSERT INTO sessoes VALUES ('device', 'active', X'01', 'PC', 10, 20);
+             INSERT INTO logins_aparelho VALUES ('old-code', 'active', X'02', unixepoch() + 600, 0);",
+        ).unwrap();
+        super::migrate(&mut conn).unwrap();
+        let state = conn
+            .query_row(
+                "SELECT (SELECT ultimo_uso FROM sessoes WHERE id = 'device'),
+                    (SELECT count(*) FROM logins_aparelho),
+                    (SELECT count(*) FROM livekit_desconexoes WHERE usuario_id = 'removed')",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(state, (20, 0, 1));
+    }
+
     #[test]
     fn removes_stored_sounds_when_upgrading_from_version_six() {
         let mut db = super::Connection::open_in_memory().unwrap();

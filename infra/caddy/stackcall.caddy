@@ -12,11 +12,27 @@ stackcall.80-190-79-129.sslip.io {
 		Referrer-Policy "no-referrer"
 	}
 
-	handle /rtc* {
+	@livekit path /rtc /rtc/*
+	log_skip @livekit
+	handle @livekit {
 		# O SDK acrescenta /rtc (ou /rtc/v1) a URL retornada pelo porteiro.
 		@sdk path /rtc/rtc /rtc/rtc/*
-		uri @sdk strip_prefix /rtc
-		reverse_proxy 127.0.0.1:7880
+		route {
+			uri @sdk strip_prefix /rtc
+			forward_auth 127.0.0.1:8100 {
+				uri /internal/livekit-join
+				transport http {
+					dial_timeout 3s
+					response_header_timeout 5s
+				}
+			}
+			reverse_proxy 127.0.0.1:7880 {
+				transport http {
+					dial_timeout 3s
+					response_header_timeout 5s
+				}
+			}
+		}
 	}
 
 	@api path /api/* /c/* /media/* /app /app/*

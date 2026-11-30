@@ -5,6 +5,7 @@ use axum::{
 };
 use livekit_api::access_token::TokenVerifier;
 use serde_json::Value;
+use std::sync::atomic::{AtomicU16, Ordering};
 use tower::ServiceExt;
 
 struct Fixture {
@@ -15,6 +16,7 @@ struct Fixture {
     subrooms: Arc<Mutex<HashMap<String, Vec<String>>>>,
     commands: Arc<Mutex<Vec<&'static str>>>,
     kicked: Arc<Mutex<Vec<String>>>,
+    kick_status: Arc<AtomicU16>,
     livekit: tokio::task::JoinHandle<()>,
 }
 
@@ -37,11 +39,13 @@ async fn fixture_with_sleep(members_can_invite: bool, idle: Option<Duration>) ->
     let subrooms = Arc::new(Mutex::new(HashMap::<String, Vec<String>>::new()));
     let commands = Arc::new(Mutex::new(Vec::new()));
     let kicked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let kick_status = Arc::new(AtomicU16::new(200));
     let livekit = tokio::spawn({
         let online = online.clone();
         let subrooms = subrooms.clone();
         let commands = commands.clone();
         let kicked = kicked.clone();
+        let kick_status = kick_status.clone();
         async move {
             let api = Router::new()
                 .route(
@@ -142,7 +146,7 @@ async fn fixture_with_sleep(members_can_invite: bool, idle: Option<Duration>) ->
                             .lock()
                             .unwrap()
                             .push(body["identity"].as_str().unwrap().into());
-                        Json(json!({}))
+                        StatusCode::from_u16(kick_status.load(Ordering::Relaxed)).unwrap()
                     }),
                 );
             axum::serve(listener, api).await.unwrap();
@@ -178,6 +182,7 @@ async fn fixture_with_sleep(members_can_invite: bool, idle: Option<Duration>) ->
         subrooms,
         commands,
         kicked,
+        kick_status,
         livekit,
     }
 }
@@ -246,11 +251,257 @@ fn id(account: &Value) -> &str {
     account["usuario"]["id"].as_str().unwrap()
 }
 
+async fn device_code(app: &Router, bearer: &str) -> Value {
+    let (status, link) = send(
+        app,
+        Method::POST,
+        "/api/aparelhos/link",
+        Some(bearer),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    link["codigo"].clone()
+}
+
+async fn pair_device(app: &Router, code: Value) -> (StatusCode, Value) {
+    send(
+        app,
+        Method::POST,
+        "/api/aparelhos/entrar",
+        None,
+        json!({"codigo":code, "aparelho":"Segundo aparelho"}),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn members_list_and_revoke_only_other_devices_of_their_own_account() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let member = member(app, session(&owner)).await;
+    let current = session(&member);
+    let (status, secondary) = pair_device(app, device_code(app, current).await).await;
+    assert_eq!(status, StatusCode::OK);
+    let other = session(&secondary);
+    fixture
+        .config
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE sessoes SET ultimo_uso = unixepoch() - 60 WHERE token_hash = ?1",
+            [auth::hash(other)],
+        )
+        .unwrap();
+
+    let route = "/api/eu/aparelhos";
+    let (status, devices) = send(app, Method::GET, route, Some(current), Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let devices = devices.as_array().unwrap();
+    assert_eq!(devices.len(), 2);
+    for device in devices {
+        assert_eq!(device.as_object().unwrap().len(), 5);
+        assert!(device["id"].is_string());
+        assert!(device["nome_aparelho"].is_string());
+        assert!(device["criado_em"].as_i64().unwrap() > 0);
+        assert!(device["ultimo_uso"].as_i64().unwrap() > 0);
+    }
+    assert_eq!(devices[0]["atual"], true);
+    assert_eq!(devices[1]["atual"], false);
+    assert!(
+        devices[0]["ultimo_uso"].as_i64().unwrap() > devices[1]["ultimo_uso"].as_i64().unwrap()
+    );
+    let current_id = devices[0]["id"].as_str().unwrap();
+    let other_id = devices[1]["id"].as_str().unwrap();
+    let (_, foreign) = send(app, Method::GET, route, Some(session(&owner)), Value::Null).await;
+    let foreign_id = foreign[0]["id"].as_str().unwrap();
+    let missing = auth::id();
+    let pending_other = device_code(app, other).await;
+    let pending_current = device_code(app, current).await;
+    for (device, expected) in [
+        (current_id, StatusCode::CONFLICT),
+        (foreign_id, StatusCode::NOT_FOUND),
+        (&missing, StatusCode::NOT_FOUND),
+        (other_id, StatusCode::NO_CONTENT),
+        (other_id, StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(
+            send(
+                app,
+                Method::DELETE,
+                &format!("{route}/{device}"),
+                Some(current),
+                Value::Null
+            )
+            .await
+            .0,
+            expected
+        );
+    }
+    assert_eq!(
+        send(app, Method::GET, "/api/eu", Some(other), Value::Null)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send(app, Method::GET, "/api/eu", Some(current), Value::Null)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        pair_device(app, pending_other).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(pair_device(app, pending_current).await.0, StatusCode::OK);
+    assert!(fixture.kicked.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn session_expiration_rejects_old_bearers_cookies_and_device_links_before_renewal() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let bearer = session(&owner);
+    let hash = auth::hash(bearer);
+    let age = |created_days: i64, idle_days: i64| {
+        fixture
+            .config
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "UPDATE sessoes SET criado_em = unixepoch() - ?1, ultimo_uso = unixepoch() - ?2
+         WHERE token_hash = ?3 RETURNING ultimo_uso",
+                rusqlite::params![created_days * 86_400, idle_days * 86_400, hash],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    let usage = || {
+        fixture
+            .config
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT ultimo_uso FROM sessoes WHERE token_hash = ?1",
+                [hash],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    let earlier_use = age(89, 29);
+    assert_eq!(
+        send(app, Method::GET, "/api/eu", Some(bearer), Value::Null)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert!(usage() > earlier_use);
+    let pending = device_code(app, bearer).await;
+
+    let idle_cutoff = age(89, 30);
+    assert_eq!(
+        send(app, Method::GET, "/api/eu", Some(bearer), Value::Null)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(usage(), idle_cutoff);
+    let absolute_cutoff = age(90, 0);
+    let mut web = request(
+        Method::GET,
+        "/api/eu",
+        None,
+        Body::empty(),
+        "192.0.2.200:80".parse().unwrap(),
+    );
+    web.headers_mut().insert(
+        header::COOKIE,
+        format!("{}={bearer}", auth::COOKIE).parse().unwrap(),
+    );
+    assert_eq!(result(app, web).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(usage(), absolute_cutoff);
+    assert_eq!(pair_device(app, pending).await.0, StatusCode::UNAUTHORIZED);
+}
+
 async fn make_invite(app: &Router, owner: &str) -> Value {
     let (status, invite) = send(app, Method::POST, "/api/convites", Some(owner), json!({})).await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(invite["usos_max"], 1);
     invite
+}
+
+#[tokio::test]
+async fn local_recovery_restores_the_same_fixed_account_once_after_all_sessions_expire() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let removed = member(app, session(&owner)).await;
+    let guest = guest(app, &owner).await;
+    let (link, deadline) = {
+        let mut conn = fixture.config.db.lock().unwrap();
+        conn.execute(
+            "UPDATE sessoes SET criado_em = unixepoch() - 90 * 86400 WHERE usuario_id = ?1",
+            [id(&owner)],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE usuarios SET removido_em = unixepoch() WHERE id = ?1",
+            [id(&removed)],
+        )
+        .unwrap();
+        for account in [&guest, &removed] {
+            assert!(
+                auth::recover_device(&mut conn, &fixture.config.public_url, id(account))
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let now = auth::unix_now();
+        let link = auth::recover_device(&mut conn, &fixture.config.public_url, id(&owner))
+            .unwrap()
+            .unwrap();
+        let deadline = conn.query_row(
+            "SELECT expira_em FROM logins_aparelho WHERE usuario_id = ?1 AND sessao_origem_id IS NULL",
+            [id(&owner)], |row| row.get::<_, i64>(0),
+        ).unwrap();
+        assert!(deadline >= now + 600);
+        (link, deadline)
+    };
+    assert!(deadline <= auth::unix_now() + 600);
+    let url = Url::parse(&link).unwrap();
+    assert_eq!(url.scheme(), "stackcall");
+    assert_eq!(url.host_str(), Some("aparelho"));
+    let code = url
+        .query_pairs()
+        .find(|(key, _)| key == "codigo")
+        .unwrap()
+        .1;
+    let (status, recovered) = pair_device(app, json!(code)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(id(&recovered), id(&owner));
+    assert_eq!(recovered["usuario"]["papel"], "dono");
+    assert_eq!(
+        pair_device(app, json!(code)).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::GET,
+            "/api/eu",
+            Some(session(&owner)),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
 }
 
 async fn member(app: &Router, owner: &str) -> Value {
@@ -553,6 +804,9 @@ async fn guest_expiration_denies_access_before_cleanup_and_disconnects_the_call(
         StatusCode::UNAUTHORIZED,
     );
     sleep::expire_guests(fixture.config.clone()).await.unwrap();
+    sleep::retry_livekit_disconnects(fixture.config.clone())
+        .await
+        .unwrap();
     let (removed, sessions): (bool, i64) = fixture
         .config
         .db
@@ -1660,7 +1914,8 @@ async fn signs_scoped_livekit_tokens_and_checks_room_permissions() {
     assert!(voice.video.can_update_own_metadata());
     assert_eq!(screen.sub, format!("{}:tela", id(&member)));
     assert_eq!(screen.video.room, room);
-    assert_eq!(screen.exp - screen.nbf, 3600);
+    assert_eq!(voice.exp - voice.nbf, 600);
+    assert_eq!(screen.exp - screen.nbf, 600);
     assert_eq!(
         screen.video.can_publish_sources,
         ["screen_share", "screen_share_audio"]
@@ -1668,6 +1923,130 @@ async fn signs_scoped_livekit_tokens_and_checks_room_permissions() {
     assert_eq!(screen.video.can_subscribe, Some(false));
     assert_eq!(screen.video.can_publish_data, Some(false));
     assert!(!screen.video.can_update_own_metadata());
+}
+
+#[tokio::test]
+async fn livekit_signaling_rechecks_the_account_for_voice_screen_and_renewed_tokens() {
+    use livekit_api::access_token::{AccessToken, VideoGrants};
+
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let member = member(app, session(&owner)).await;
+    let guest = guest(app, &owner).await;
+    let room = "room-in-use";
+    let tokens = fixture
+        .config
+        .livekit
+        .tokens(id(&member), "Membro", room.into(), None)
+        .unwrap();
+    let tokens = serde_json::to_value(tokens).unwrap();
+    let voice = tokens["token"].as_str().unwrap();
+    let screen = tokens["screen_token"].as_str().unwrap();
+    let minted = |identity: &str, signing_key: &str, grants: VideoGrants| {
+        AccessToken::with_api_key(signing_key, "test_secret")
+            .with_identity(identity)
+            .with_ttl(Duration::from_secs(120))
+            .with_grants(grants)
+            .to_jwt()
+            .unwrap()
+    };
+    let join_grants = || VideoGrants {
+        room_join: true,
+        room: room.into(),
+        ..Default::default()
+    };
+    let status_for = |bearer: Option<&str>, query: &str| {
+        let mut req = request(
+            Method::GET,
+            "/internal/livekit-join",
+            None,
+            Body::empty(),
+            "127.0.0.1:10000".parse().unwrap(),
+        );
+        if let Some(token) = bearer {
+            req.headers_mut().insert(
+                header::AUTHORIZATION,
+                format!("Bearer {token}").parse().unwrap(),
+            );
+        }
+        req.headers_mut()
+            .insert("x-forwarded-uri", query.parse().unwrap());
+        async move { result(app, req).await.0 }
+    };
+    assert_eq!(
+        status_for(Some(voice), "/rtc").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        status_for(None, &format!("/rtc/v1?access_token={screen}")).await,
+        StatusCode::NO_CONTENT
+    );
+    for (bearer, uri) in [
+        (None, "/rtc".to_owned()),
+        (Some("invalid"), "/rtc".to_owned()),
+        (
+            None,
+            format!("/rtc?access_token={voice}&access_token={screen}"),
+        ),
+        (Some(voice), format!("/rtc?access_token={screen}")),
+    ] {
+        assert_eq!(status_for(bearer, &uri).await, StatusCode::UNAUTHORIZED);
+    }
+    let wrong_issuer = minted(id(&member), "other_key", join_grants());
+    let management = minted(
+        id(&member),
+        "test_key",
+        VideoGrants {
+            room_list: true,
+            ..Default::default()
+        },
+    );
+    for token in [&wrong_issuer, &management] {
+        assert_eq!(
+            status_for(Some(token), "/rtc").await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let guest_token = minted(id(&guest), "test_key", join_grants());
+    assert_eq!(
+        status_for(Some(&guest_token), "/rtc/v1").await,
+        StatusCode::NO_CONTENT
+    );
+    fixture
+        .config
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE usuarios SET convidado_ate = unixepoch() WHERE id = ?1",
+            [id(&guest)],
+        )
+        .unwrap();
+    assert_eq!(
+        status_for(Some(&guest_token), "/rtc/v1").await,
+        StatusCode::UNAUTHORIZED
+    );
+
+    assert_eq!(
+        send(
+            app,
+            Method::DELETE,
+            &format!("/api/pessoas/{}", id(&member)),
+            Some(session(&owner)),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::OK,
+    );
+    let renewed = minted(id(&member), "test_key", join_grants());
+    for jwt in [voice, screen, &renewed] {
+        assert_eq!(
+            status_for(Some(jwt), "/rtc/v1?reconnect=1").await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
 }
 
 #[tokio::test]
@@ -1777,6 +2156,72 @@ async fn removal_succeeds_and_revokes_the_session_during_livekit_outage() {
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn pending_livekit_disconnect_retries_after_database_reopen_and_confirms_again() {
+    struct TestDatabase(std::path::PathBuf);
+    impl Drop for TestDatabase {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let database =
+        TestDatabase(std::env::temp_dir().join(format!("sc-retry-{}.sqlite3", auth::id())));
+    let fixture = fixture(false).await;
+    let mut conn = db::open(&database.0).unwrap();
+    let owner_code = invites::bootstrap(&mut conn).unwrap().unwrap();
+    *fixture.config.db.lock().unwrap() = conn;
+    let app = &fixture.app;
+    let owner = join(app, &owner_code, "Dono").await;
+    let member = member(app, session(&owner)).await;
+    let id = id(&member);
+    fixture.kick_status.store(502, Ordering::Relaxed);
+
+    let (status, _) = send(
+        app,
+        Method::DELETE,
+        &format!("/api/pessoas/{id}"),
+        Some(session(&owner)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    *fixture.config.db.lock().unwrap() = db::open(&database.0).unwrap();
+    let pending = || {
+        fixture.config.db.lock().unwrap().query_row(
+        "SELECT confirmar, proxima_tentativa > unixepoch() FROM livekit_desconexoes WHERE usuario_id = ?1",
+        [id], |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
+    ).ok()
+    };
+    let make_due = || {
+        fixture.config.db.lock().unwrap().execute(
+        "UPDATE livekit_desconexoes SET proxima_tentativa = unixepoch() WHERE usuario_id = ?1", [id],
+    ).unwrap()
+    };
+    assert_eq!(pending(), Some((false, false)));
+    sleep::retry_livekit_disconnects(fixture.config.clone())
+        .await
+        .unwrap();
+    assert_eq!(pending(), Some((false, true)));
+
+    fixture.kick_status.store(404, Ordering::Relaxed);
+    make_due();
+    sleep::retry_livekit_disconnects(fixture.config.clone())
+        .await
+        .unwrap();
+    assert_eq!(pending(), Some((true, true)));
+
+    fixture.kick_status.store(200, Ordering::Relaxed);
+    fixture.kicked.lock().unwrap().clear();
+    make_due();
+    sleep::retry_livekit_disconnects(fixture.config.clone())
+        .await
+        .unwrap();
+    assert_eq!(pending(), None);
+    let mut disconnected = fixture.kicked.lock().unwrap().clone();
+    disconnected.sort();
+    assert_eq!(disconnected, [id.to_owned(), format!("{id}:tela")]);
 }
 
 #[tokio::test]
