@@ -10,20 +10,34 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{fmt::Write, sync::Arc};
+use std::{
+    fmt::Write,
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 pub struct User {
     pub id: String,
     pub role: String,
+    pub convidado_ate: Option<i64>,
     pub(crate) token_hash: [u8; 32],
 }
 
 impl User {
     pub fn manager(&self) -> Result<(), StatusCode> {
+        self.not_guest()?;
         if matches!(self.role.as_str(), "dono" | "admin") {
             Ok(())
         } else {
             Err(StatusCode::FORBIDDEN)
+        }
+    }
+
+    pub fn not_guest(&self) -> Result<(), StatusCode> {
+        if self.convidado_ate.is_some() {
+            Err(StatusCode::FORBIDDEN)
+        } else {
+            Ok(())
         }
     }
 
@@ -33,6 +47,7 @@ impl User {
                 "SELECT EXISTS (
                 SELECT 1 FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id
                 WHERE s.token_hash = ?1 AND u.removido_em IS NULL
+                  AND (u.convidado_ate IS NULL OR u.convidado_ate > unixepoch())
              )",
                 [self.token_hash],
                 |row| row.get(0),
@@ -80,6 +95,7 @@ impl FromRequestParts<Arc<Config>> for User {
                     "UPDATE sessoes SET ultimo_uso = unixepoch()
                  WHERE token_hash = ?1 AND EXISTS (
                      SELECT 1 FROM usuarios WHERE id = usuario_id AND removido_em IS NULL
+                         AND (convidado_ate IS NULL OR convidado_ate > unixepoch())
                  )
                  RETURNING usuario_id",
                     [token_hash],
@@ -88,16 +104,17 @@ impl FromRequestParts<Arc<Config>> for User {
                 .optional()
                 .map_err(db::internal)?
                 .ok_or(StatusCode::UNAUTHORIZED)?;
-            let role = conn
+            let (role, convidado_ate) = conn
                 .query_row(
-                    "SELECT papel FROM usuarios WHERE id = ?1",
+                    "SELECT papel, convidado_ate FROM usuarios WHERE id = ?1",
                     [&user_id],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .map_err(db::internal)?;
             Ok(Self {
                 id: user_id,
                 role,
+                convidado_ate,
                 token_hash,
             })
         })
@@ -136,6 +153,13 @@ pub fn id() -> String {
     hex(&rand::random::<[u8; 16]>())
 }
 
+pub fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
 fn token() -> String {
     hex(&rand::random::<[u8; 32]>())
 }
@@ -149,7 +173,7 @@ pub fn device(value: String) -> Result<String, StatusCode> {
 }
 
 pub const PROFILE_FIELDS: &str = "id, nome, papel, criado_em,
-    '/media/' || avatar || '.webp', '/media/' || banner || '.webp', bio, tema_perfil, cor";
+    '/media/' || avatar || '.webp', '/media/' || banner || '.webp', bio, tema_perfil, cor, convidado_ate";
 
 #[derive(Serialize)]
 pub struct Profile {
@@ -162,6 +186,7 @@ pub struct Profile {
     bio: String,
     tema_perfil: String,
     cor: Option<String>,
+    convidado_ate: Option<i64>,
 }
 
 impl Profile {
@@ -176,6 +201,7 @@ impl Profile {
             bio: row.get(6)?,
             tema_perfil: row.get(7)?,
             cor: row.get(8)?,
+            convidado_ate: row.get(9)?,
         })
     }
 }
@@ -213,20 +239,29 @@ fn session_cookie(parts: &Parts) -> Option<String> {
 
 /// Desktop apps get the token in the body (they keep it in the system vault); the browser gets
 /// an HttpOnly cookie instead and never sees the token.
-pub fn deliver(status: StatusCode, session: Session, web: bool) -> Response {
+pub fn deliver(
+    status: StatusCode,
+    session: Session,
+    web: bool,
+    invite_room: Option<Option<String>>,
+) -> Response {
+    let max_age = session
+        .usuario
+        .convidado_ate
+        .map_or(31_536_000, |deadline| (deadline - unix_now()).max(0));
+    let mut body = json!({"usuario": session.usuario});
+    if let Some(room) = invite_room {
+        body["sala_id"] = json!(room);
+    }
     if !web {
-        return (status, Json(session)).into_response();
+        body["sessao"] = json!(session.sessao);
+        return (status, Json(body)).into_response();
     }
     let cookie = format!(
-        "{COOKIE}={}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=31536000",
+        "{COOKIE}={}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={max_age}",
         session.sessao
     );
-    (
-        status,
-        [(header::SET_COOKIE, cookie)],
-        Json(json!({ "usuario": session.usuario })),
-    )
-        .into_response()
+    (status, [(header::SET_COOKIE, cookie)], Json(body)).into_response()
 }
 
 pub fn issue_session(conn: &Connection, user: &str, device: &str) -> rusqlite::Result<Session> {
@@ -321,7 +356,10 @@ async fn exchange(
             .query_row(
                 "UPDATE logins_aparelho SET usado = 1
              WHERE codigo_hash = ?1 AND NOT usado AND expira_em > unixepoch()
-                 AND EXISTS (SELECT 1 FROM usuarios WHERE id = usuario_id AND removido_em IS NULL)
+                 AND EXISTS (
+                     SELECT 1 FROM usuarios WHERE id = usuario_id AND removido_em IS NULL
+                         AND (convidado_ate IS NULL OR convidado_ate > unixepoch())
+                 )
              RETURNING usuario_id",
                 [hash(&input.codigo)],
                 |row| row.get(0),
@@ -331,7 +369,7 @@ async fn exchange(
             .ok_or(StatusCode::UNAUTHORIZED)?;
         let session = issue_session(&tx, &user, &name).map_err(db::internal)?;
         tx.commit().map_err(db::internal)?;
-        Ok(deliver(StatusCode::OK, session, web))
+        Ok(deliver(StatusCode::OK, session, web, None))
     })
     .await
 }

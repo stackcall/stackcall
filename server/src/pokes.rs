@@ -82,6 +82,7 @@ async fn create(
     user: User,
     Json(input): Json<PokeInput>,
 ) -> Result<StatusCode, StatusCode> {
+    user.not_guest()?;
     if !auth::is_hex(&input.para, 32)
         || input.para == user.id
         || input.recado.chars().count() > 80

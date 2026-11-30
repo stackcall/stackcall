@@ -108,6 +108,7 @@ async fn create(
     user: User,
     Json(input): Json<NewCall>,
 ) -> Result<(StatusCode, Json<serde_json::Value>), StatusCode> {
+    user.not_guest()?;
     let recado = input.recado.trim().to_owned();
     if recado.chars().count() > 80
         || recado.chars().any(char::is_control)

@@ -1,9 +1,10 @@
 use crate::{
-    Config,
+    Config, db,
     livekit::{LiveKit, Presence},
     origin, required,
 };
 use axum::http::StatusCode;
+use rusqlite::TransactionBehavior;
 use std::{env, io, sync::Arc, time::Duration};
 use tokio::{
     sync::Mutex,
@@ -151,17 +152,56 @@ impl Sleep {
 }
 
 pub fn monitor(config: Arc<Config>) {
-    if config.sleep.is_some() {
-        tokio::spawn(async move {
-            let sleep = config.sleep.as_ref().expect("configured sleeper");
-            let mut timer = time::interval(POLL);
-            timer.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-            loop {
-                timer.tick().await;
+    tokio::spawn(async move {
+        let mut timer = time::interval(POLL);
+        timer.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+        loop {
+            timer.tick().await;
+            if let Err(status) = expire_guests(config.clone()).await {
+                eprintln!("Aviso: falha ao limpar contas de convidados vencidas ({status})");
+            }
+            if let Some(sleep) = &config.sleep {
                 sleep.check_idle(&config.livekit).await;
             }
-        });
+        }
+    });
+}
+
+pub(crate) async fn expire_guests(config: Arc<Config>) -> Result<(), StatusCode> {
+    let expired = db::run(config.clone(), |conn| {
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db::internal)?;
+        let ids = {
+            let mut update = tx
+                .prepare(
+                    "UPDATE usuarios SET removido_em = unixepoch()
+                 WHERE removido_em IS NULL AND convidado_ate <= unixepoch()
+                 RETURNING id",
+                )
+                .map_err(db::internal)?;
+            update
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(db::internal)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(db::internal)?
+        };
+        for id in &ids {
+            tx.execute("DELETE FROM sessoes WHERE usuario_id = ?1", [id])
+                .map_err(db::internal)?;
+            tx.execute("DELETE FROM logins_aparelho WHERE usuario_id = ?1", [id])
+                .map_err(db::internal)?;
+        }
+        tx.commit().map_err(db::internal)?;
+        Ok(ids)
+    })
+    .await?;
+    for id in expired {
+        if let Err(status) = config.livekit.kick(&id).await {
+            eprintln!("Aviso: falha ao desconectar convidado vencido do LiveKit ({status})");
+        }
     }
+    Ok(())
 }
 
 pub async fn token_ready(config: &Arc<Config>) -> bool {
