@@ -15,7 +15,9 @@ export type Ambiente = 'app' | 'web' | 'demo';
 const demo = () => import.meta.env.MODE === 'test' ||
   (import.meta.env.DEV && (import.meta.env.VITE_SERVIDOR_FALSO === '1' || new URLSearchParams(location.search).has('demo')));
 
-export const ambiente = (): Ambiente => (isTauri() ? 'app' : demo() ? 'demo' : 'web');
+// `?demo=1&web=1`: the dev server previews the web app's screens (the fake server still answers).
+const previaWeb = () => import.meta.env.DEV && new URLSearchParams(location.search).has('web');
+export const ambiente = (): Ambiente => (isTauri() ? 'app' : demo() && !previaWeb() ? 'demo' : 'web');
 export const naWeb = () => ambiente() === 'web';
 /** The core (stream, clips, game detection, overlay) exists only in the Windows app. */
 export const temNucleo = () => ambiente() !== 'web';
