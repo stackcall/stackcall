@@ -20,15 +20,15 @@ export function resumoRespostas(b: Bora) {
 
 const avisados = new Set<string>();
 
-/** A new call from someone else: read aloud (same preference as pokes) and a Windows/browser notice. */
-function avisar(b: Bora, autor: string, sala: string | null) {
+/** A new call from someone else: read aloud (same preference as pokes) and a Windows/browser notice. `servidor`: from another saved server. */
+export function avisar(b: Bora, autor: string, sala: string | null, servidor?: string) {
   if (avisados.has(b.id)) return;
   avisados.add(b.id);
   const p = lerPreferencias();
-  const frase = `${autor} chamou: bora?${b.recado ? ` ${b.recado}` : ''}`;
+  const frase = `${autor} chamou: bora?${b.recado ? ` ${b.recado}` : ''}${servidor ? `, em ${servidor}` : ''}`;
   if (p.cutucarVoz) falar(frase, p.cutucarVolume);
   if (p.cutucarAvisoWindows && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-    new Notification(`${autor}: bora?`, { body: [b.recado, sala && `Sala ${sala}`].filter(Boolean).join(' · '), tag: `bora-${b.id}` });
+    new Notification(`${autor}: bora?`, { body: [b.recado, sala && `Sala ${sala}`, servidor].filter(Boolean).join(' · '), tag: `bora-${b.id}` });
   }
 }
 

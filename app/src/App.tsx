@@ -27,12 +27,14 @@ import { BarraServidores, type ItemServidor } from './components/BarraServidores
 import { ColunaSalas } from './components/ColunaSalas';
 import { corDe } from './components/Avatar';
 import { abrir as abrirCamada } from './lib/paleta';
-import { aoReceberCutucada, type Cutucada } from './lib/cutucar';
+import { aoReceberCutucada, receberCutucada, type Cutucada } from './lib/cutucar';
+import { criarVigia, type CutucadaDeOutro, type EstadoServidor } from './lib/vigia';
+import { somSilenciado } from './lib/cutucadas';
 import { iniciarDeteccaoJogo } from './lib/jogo';
 import type { PaginaId } from './lib/buscaConfig';
 import { aoGsi } from './lib/nucleo';
 import { lerPreferencias } from './lib/preferencias';
-import { useBoras } from './lib/bora';
+import { avisar as avisarBora, useBoras } from './lib/bora';
 import { FaixaBora, NovoBora } from './components/FaixaBora';
 import { destinoCs2, salasVisiveis, subSala } from './lib/cs2';
 import { adiarProteger, precisaProteger } from './lib/conta';
@@ -90,7 +92,9 @@ export function App() {
   // Demo lobby shows a poke received, as in the prototype; real ones come from aoReceberCutucada.
   const [cutucada, setCutucada] = useState<Cutucada | null>(() => (falso && tela === 'saguao' && new URLSearchParams(location.search).get('grupo') !== 'pequeno'
     ? { id: 'demo', de: 'Rafa', recado: 'a sala tá pronta', salaId: 'cs', salaNome: 'CS' } : null));
-  useEffect(() => aoReceberCutucada(setCutucada), []);
+  // A poke from another saved server (lib/vigia.ts) asks to go there; one from the open server shows the strip.
+  const deOutroServidor = useRef<(c: CutucadaDeOutro) => void>(() => undefined);
+  useEffect(() => aoReceberCutucada((c) => ((c as CutucadaDeOutro).servidor ? deOutroServidor.current(c as CutucadaDeOutro) : setCutucada(c))), []);
   // CS2 team sub-room: kept here until GET /api/salas lists it (only occupied ones are listed).
   const [subSalaAtual, setSubSalaAtual] = useState<Sala | null>(null);
   const salaAtual = salas.find((s) => s.id === sala) ?? (subSalaAtual?.id === sala ? subSalaAtual : undefined);
@@ -260,6 +264,35 @@ export function App() {
     });
   }
 
+  deOutroServidor.current = (c) => setAviso({
+    tipo: 'aviso',
+    texto: `${c.de} te cutucou em ${c.servidor.nome}${c.recado.trim() ? `: “${c.recado.trim()}”` : '.'}`,
+    acoes: [
+      { rotulo: `Ir para ${c.servidor.nome}`, principal: true, onClick: () => { setAviso(null); pedirTroca(c.servidor.url); } },
+      { rotulo: 'Fechar', onClick: () => setAviso(null) },
+    ],
+  });
+
+  // Other saved servers, watched in the background on the desktop (multi-server item 4).
+  const [estadoVigia, setEstadoVigia] = useState<Map<string, EstadoServidor>>(new Map());
+  const vigia = useRef<ReturnType<typeof criarVigia> | null>(null);
+  const salvosRef = useRef<{ url: string; nome: string }[]>([]);
+  useEffect(() => {
+    if (estado.fase !== 'pronto' || !srv || !(isTauri() || falso)) return;
+    const aberto = srv.url;
+    const v = criarVigia(() => salvosRef.current.filter((x) => !mesmaOrigem(x.url, aberto)), servidorDe, {
+      aoCutucada: (c) => receberCutucada(c, { silenciado: somSilenciado() }),
+      aoBora: (b, autor, s) => avisarBora(b, autor, null, s.nome),
+      aoEntrouCall: (p, s) => {
+        if (!lerPreferencias().avisoCallOutros || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+        new Notification(`${p.nome} entrou em call`, { body: s.nome, tag: `call-${s.url}-${p.id}` });
+      },
+      aoMudar: setEstadoVigia,
+    });
+    vigia.current = v;
+    return () => { v.parar(); vigia.current = null; };
+  }, [estado.fase, srv, falso, servidorDe]);
+
   /** Switching server leaves the call (Filippe's choice for phase 1): ask first when in one. */
   function pedirTroca(url: string) {
     if (!salaRef.current) return trocarServidor(url);
@@ -276,6 +309,7 @@ export function App() {
 
   function trocarServidor(url: string) {
     if (falso) urlFalsa.current = url;
+    vigia.current?.limpar(url);
     escolherServidor(url);
     setSala(null);
     setOverlay(null);
@@ -402,7 +436,8 @@ export function App() {
   const itensServidor: ItemServidor[] = srv ? [
     ...(salvos.some((x) => mesmaOrigem(x.url, srv.url)) ? [] : [{ url: srv.url, nome: nomeServidor || new URL(srv.url).host }]),
     ...(naWeb() ? [] : salvos),
-  ].filter((x) => !naWeb() || mesmaOrigem(x.url, srv.url)).map((x) => ({ ...x, atual: mesmaOrigem(x.url, srv.url) })) : [];
+  ].filter((x) => !naWeb() || mesmaOrigem(x.url, srv.url)).map((x) => ({ ...x, ...estadoVigia.get(x.url), atual: mesmaOrigem(x.url, srv.url) })) : [];
+  salvosRef.current = salvos;
   const telaPrincipal = (
     <>
         {comSala && srv && eu && !sala && (

@@ -77,6 +77,7 @@ export const AJUSTES: Ajuste[] = [
   { id: 'cutucar-voz', pagina: 'cutucadas', titulo: 'Ler o recado em voz alta', descricao: 'Uma voz do Windows lê quem cutucou e o recado.', apelidos: ['voz', 'tts', 'falar'] },
   { id: 'cutucar-volume', pagina: 'cutucadas', titulo: 'Volume da voz da cutucada', descricao: 'Separado do volume da sala.', apelidos: ['volume'] },
   { id: 'cutucar-silenciado', pagina: 'cutucadas', titulo: 'Tocar mesmo com o som silenciado', descricao: 'Chama quem tirou o som do Stackcall.', apelidos: ['mudo', 'mute'] },
+  { id: 'aviso-outros', pagina: 'sons', titulo: 'Amigo entrou em call em outro servidor', descricao: 'Aviso quando um amigo entra numa sala de outro servidor.', apelidos: ['multi-servidor', 'outro servidor', 'notificação', 'call'] },
   { id: 'cutucar-aviso', pagina: 'cutucadas', titulo: 'Aviso do Windows', descricao: 'A cutucada aparece na central de notificações.', apelidos: ['notificação', 'toast'] },
   { id: 'som-entrada', pagina: 'sons', titulo: 'Som de entrada e saída', descricao: 'Toca quando alguém entra ou sai da sua sala.', apelidos: ['entrou', 'saiu', 'aviso sonoro'] },
   { id: 'quemfala-mostrar', pagina: 'quemfala', titulo: 'Mostrar a janela quem fala', descricao: 'Janela por cima do jogo com quem está falando.', apelidos: ['overlay', 'sobreposição'] },
