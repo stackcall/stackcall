@@ -906,9 +906,10 @@ function Voce({ model, nome, sala, imLive, replay, podeTransmitir, temClipe, onG
           <Icone nome="sair" />
         </button>
       </div>
-      {(model.micError || model.streamError || (imLive && (model.videoPaused || model.gameMinimized))) && (
+      {(model.micError || model.streamError || (imLive && (model.videoPaused || model.gameMinimized || model.somJogoIndisponivel))) && (
         <div role="alert" className="flex flex-col gap-1.5 px-2.5 pb-2 text-[12.5px] text-perigo">
           {imLive && model.gameMinimized && <span>Jogo minimizado: volte ao jogo para a imagem voltar.</span>}
+          {imLive && model.somJogoIndisponivel && <span>Som do jogo indisponível. A transmissão continua sem o som do jogo.</span>}
           {imLive && model.videoPaused && <span className="text-texto-fraco">Ninguém assistindo · vídeo pausado</span>}
           {model.micError && <span>{model.micError}</span>}
           {model.micError === MIC_BLOQUEADO && !isTauri() && (

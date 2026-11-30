@@ -64,6 +64,8 @@ export type RoomModel = {
   videoPaused?: boolean;
   /** The game window being streamed is minimized: viewers see the last frame until it comes back. */
   gameMinimized?: boolean;
+  /** My stream goes on without the game sound (the core could not capture it). Only the sender sees it. */
+  somJogoIndisponivel?: boolean;
   /** Round trip to the media server in ms (ICE candidate pair), null until measured. */
   ping: number | null;
   stageStats: StreamStats | null;
