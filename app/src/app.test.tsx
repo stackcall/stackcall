@@ -76,7 +76,7 @@ test('session over: goes to the entry screen with a notice; the call stays only 
 
   await act(() => emit('sessao-encerrada'));
   expect(await screen.findByText(/Sua sessão neste aparelho acabou/)).toBeInTheDocument();
-  expect(screen.getByRole('form', { name: 'Entrar com convite' })).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: /^Entrar/ })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Sair da sala', hidden: true })).not.toBeVisible();
 
   await userEvent.click(screen.getByRole('button', { name: 'Continuar na voz' }));

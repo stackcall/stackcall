@@ -1,12 +1,13 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { BlocoBeta } from '../components/Beta';
 import { lerConvite, type LinkConvite } from '../lib/convite';
 import { NAME_PATTERN, store } from '../lib/config';
 import { type Previa, type Servidor, type Usuario } from '../lib/servidor';
-import { SERVIDOR_OFICIAL, lerServidores } from '../lib/servidores';
+import { SERVIDOR_OFICIAL, lerServidores, servidorAtual } from '../lib/servidores';
 import { modoFalso } from '../lib/falso';
 import { naWeb } from '../lib/ambiente';
 import { EntrarWeb } from './entrada/Entrar';
+import { EntrarDesktop } from './entrada/EntrarDesktop';
 
 type Props = {
   /** Link that arrived by deep link or was pasted earlier. */
@@ -22,6 +23,10 @@ type Props = {
 
 /** No password and no address to type: the invite link brings the server, the person types a name. */
 export function Entrada({ link, servidorDe, onLink, onEntrou, onConfig, onVoltar }: Props) {
+  // Where "Entrar" signs in: the web app's own origin, or the PC's last server (the official one at first).
+  const url = naWeb() ? location.origin : servidorAtual() ?? SERVIDOR_OFICIAL;
+  const servidor = useMemo(() => servidorDe(url), [servidorDe, url]);
+  const colar = <ColarLink onLink={onLink} />;
   return (
     <div className="grid h-full grid-cols-[minmax(0,1.1fr)_minmax(380px,0.9fr)] items-center gap-10 overflow-y-auto px-14 py-10 max-md:grid-cols-1 max-md:content-start max-md:gap-5 max-md:px-4 max-md:py-6">
       <div className="flex flex-col gap-5">
@@ -37,9 +42,9 @@ export function Entrada({ link, servidorDe, onLink, onEntrou, onConfig, onVoltar
           <ComLink key={`${link.servidor}/${link.codigo}`} link={link} servidor={servidorDe(link.servidor)} onTrocar={() => onLink(null)} onEntrou={onEntrou} />
         ) : naWeb() ? (
           // The web app only talks to the server that served it.
-          <EntrarWeb servidor={servidorDe(location.origin)} onEntrou={onEntrou} colarLink={<ColarLink onLink={onLink} />} />
+          <EntrarWeb servidor={servidor} onEntrou={onEntrou} colarLink={colar} />
         ) : (
-          <ColarLink onLink={onLink} />
+          <EntrarDesktop servidor={servidor} onEntrou={onEntrou} colarLink={colar} />
         )}
         <div className="flex flex-wrap items-center gap-2">
           {onVoltar && <button type="button" className="btn btn-fant" onClick={onVoltar}>Voltar para o servidor</button>}
