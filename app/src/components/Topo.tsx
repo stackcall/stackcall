@@ -10,9 +10,11 @@ const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um :
  * Same markup as the room's own bar in screens/Room.tsx; the lobby uses this copy so the room
  * file stays with the room thread. The search and clips buttons appear when their handlers exist.
  */
-export function Topo({ nomeServidor, salas, sala, pessoas, eu, onSala, onConfig, onPerfil, onBusca, onClipes, onBora }: {
+export function Topo({ nomeServidor, salas, sala, pessoas, eu, onSala, onConfig, onPerfil, onBusca, onClipes, onBora, onServidores }: {
   nomeServidor: string; salas: Sala[]; sala: string | null; pessoas: Pessoa[]; eu: Usuario;
   onSala(id: string): void; onConfig(): void; onPerfil(): void; onBusca?(): void; onClipes?(): void; onBora?(): void;
+  /** Phone (multi-server R3): the server name opens the list of servers instead of the settings. */
+  onServidores?(): void;
 }) {
   const online = pessoas.filter((p) => p.online).length;
   return (
@@ -20,9 +22,9 @@ export function Topo({ nomeServidor, salas, sala, pessoas, eu, onSala, onConfig,
       <div className="janela flex h-[52px] shrink-0 items-center gap-3 pr-1 pl-3 max-md:min-w-0 max-md:flex-1 max-md:shrink">
         <span className="font-display text-[26px] leading-none max-md:hidden">stack<span className="text-destaque">call</span></span>
         <span aria-hidden="true" className="h-[26px] w-px bg-texto max-md:hidden" />
-        <button type="button" onClick={onConfig} className="flex h-11 min-w-0 flex-col items-start justify-center border-0 bg-transparent px-2 text-left leading-[1.15] hover:bg-superficie-alta max-md:px-0"
-          aria-label={`Servidor ${nomeServidor}, ${plural(pessoas.length, 'membro', 'membros')}. Abrir configurações do servidor`}>
-          <b className="max-w-[180px] truncate text-[14px] max-md:max-w-full">{nomeServidor}</b>
+        <button type="button" onClick={onServidores ?? onConfig} aria-haspopup={onServidores ? 'dialog' : undefined} className="flex h-11 min-w-0 flex-col items-start justify-center border-0 bg-transparent px-2 text-left leading-[1.15] hover:bg-superficie-alta max-md:px-0"
+          aria-label={`Servidor ${nomeServidor}, ${plural(pessoas.length, 'membro', 'membros')}. ${onServidores ? 'Trocar de servidor' : 'Abrir configurações do servidor'}`}>
+          <b className="max-w-[180px] truncate text-[14px] max-md:max-w-full">{nomeServidor}{onServidores && <span aria-hidden="true"> ▾</span>}</b>
           <span className="rotulo truncate text-[12px] max-md:max-w-full">{plural(pessoas.length, 'membro', 'membros')} · {online} online</span>
         </button>
       </div>

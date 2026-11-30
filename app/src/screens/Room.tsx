@@ -23,6 +23,7 @@ export type RoomProps = {
   onSala(id: string | null): void;
   onPresenceChange?(): void;
   onConfig(): void;
+  onServidores?(): void;
   onPerfil(): void;
   onCartao(id: string): void;
   /** Absent when I cannot invite (guest, or a member while membros_convidam is off): no Convidar button. */
@@ -55,7 +56,7 @@ export function RoomScreen(props: RoomProps) {
       style={{ gridTemplateRows: `${compacto ? 'auto ' : ''}${cutucada ? 'auto ' : ''}minmax(0,1fr)` }}>
       {/* Desktop: the server bar and rooms column (App) replace the top bar. */}
       {compacto && <Topo nomeServidor={props.nomeServidor} salas={props.salas} sala={props.sala} pessoas={props.pessoas} eu={props.eu}
-        onSala={props.onSala} onConfig={props.onConfig} onPerfil={props.onPerfil} onBusca={() => abrir('paleta')} onClipes={temNucleo() ? () => abrir('clipes') : undefined} onBora={props.onBora} />}
+        onSala={props.onSala} onConfig={props.onConfig} onPerfil={props.onPerfil} onBusca={() => abrir('paleta')} onClipes={temNucleo() ? () => abrir('clipes') : undefined} onBora={props.onBora} onServidores={props.onServidores} />}
       {cutucada && onFecharCutucada && (
         <FaixaCutucada cutucada={cutucada} silenciado={somSilenciado()} onFechar={onFecharCutucada}
           onEntrar={cutucada.salaId && cutucada.salaId !== props.sala ? () => { props.onSala(cutucada.salaId); onFecharCutucada(); } : undefined}
