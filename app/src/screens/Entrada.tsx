@@ -8,6 +8,7 @@ import { SERVIDOR_OFICIAL, lerServidores, servidorAtual } from '../lib/servidore
 import { modoFalso } from '../lib/falso';
 import { ehCelular, naWeb } from '../lib/ambiente';
 import { LINK_BAIXAR } from '../lib/ajuda';
+import { fotoBase, lerPerfilBase } from '../lib/perfilBase';
 import { EntrarWeb } from './entrada/Entrar';
 import { EntrarDesktop } from './entrada/EntrarDesktop';
 import { PassoConta } from './entrada/PassoConta';
@@ -89,7 +90,10 @@ function ComLink({ link, servidor, onTrocar, onEntrou }: {
 }) {
   const [previa, setPrevia] = useState<Previa | null>(null);
   const [erroPrevia, setErroPrevia] = useState<string>();
-  const [nome, setNome] = useState(() => store.get('nome') ?? '');
+  const [nome, setNome] = useState(() => store.get('nome') ?? lerPerfilBase()?.nome ?? '');
+  // The photo used in the other servers, offered for this one (multi-server item 5).
+  const [base] = useState(lerPerfilBase);
+  const [usarBase, setUsarBase] = useState(true);
   const [erro, setErro] = useState<string>();
   const [ocupado, setOcupado] = useState(false);
   // The web app only ever talks to the server that served it.
@@ -155,6 +159,8 @@ function ComLink({ link, servidor, onTrocar, onEntrou }: {
     try {
       const eu = link.aparelho ? await servidor.entrarAparelho(link.codigo) : await servidor.aceitar(link.codigo, nome.trim(), fixo && l ? l : undefined);
       store.set('nome', eu.nome);
+      // Best effort: the account exists already; a failed photo just leaves the initial.
+      if (!link.aparelho && usarBase && base?.avatar) Object.assign(eu, await servidor.imagem('avatar', fotoBase(base.avatar)).catch(() => ({})));
       const info = await servidor.info().catch(() => ({ nome: previa?.servidor || host, versao: '' }));
       if (fixo && !ehConvidado(eu)) return setPasso({ eu, nomeServidor: info.nome });
       onEntrou(servidor, info.nome, eu);
@@ -209,6 +215,13 @@ function ComLink({ link, servidor, onTrocar, onEntrou }: {
               aria-invalid={!!erro} aria-describedby="nome-ajuda" autoFocus />
             <span id="nome-ajuda" className="text-[13px] text-texto-fraco">É como a galera vê você.</span>
           </div>
+        )}
+        {!link.aparelho && previa && base?.avatar && (
+          <label className="flex min-h-11 items-center gap-3">
+            <input type="checkbox" className="size-4" checked={usarBase} onChange={(e) => setUsarBase(e.target.checked)} />
+            <img src={base.avatar} alt="" width={40} height={40} className="size-10 shrink-0 border border-texto object-cover" />
+            <span className="flex flex-col"><b>Usar a minha foto</b><span className="text-[13px] text-texto-fraco">A mesma dos outros servidores. Cada servidor guarda a sua cópia.</span></span>
+          </label>
         )}
         {fixo && (
           <div className="flex flex-col gap-1.5">

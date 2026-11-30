@@ -1,3 +1,4 @@
+import { guardarPerfilBase } from '../lib/perfilBase';
 import { useEffect, useRef, useState } from 'react';
 import { CartaoPerfil } from '../components/CartaoPerfil';
 import { Faixa } from '../components/Faixa';
@@ -127,6 +128,8 @@ export function Perfil({ servidor, eu, onSalvo, onFechar }: { servidor: Servidor
       let u = await servidor.perfil({ bio, tema, cor });
       if (novo.avatar) u = await servidor.imagem('avatar', novo.avatar.blob);
       if (novo.banner) u = await servidor.imagem('banner', novo.banner.blob);
+      // The app's base profile follows the last save, for the next server (multi-server item 5).
+      void guardarPerfilBase(u.nome, novo.avatar?.blob);
       onSalvo(u);
     } catch (x) {
       setErro((x as Error).message || 'Não foi possível salvar.');

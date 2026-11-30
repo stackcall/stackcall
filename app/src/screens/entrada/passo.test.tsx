@@ -64,3 +64,16 @@ test('a guest invite has no login field and no step', async () => {
   await userEvent.click(screen.getByRole('button', { name: /^Entrar/ }));
   await waitFor(() => expect(onEntrou).toHaveBeenCalled());
 });
+
+test('a new server offers the photo used elsewhere and uploads it after joining', async () => {
+  const { guardarPerfilBase } = await import('../../lib/perfilBase');
+  await guardarPerfilBase('San', new Blob([new Uint8Array([9])], { type: 'image/webp' }));
+  const s = servidorFalso('https://galera.test');
+  const imagem = vi.spyOn(s, 'imagem');
+  const { onEntrou } = abrir('convidado123', s);
+  expect(await screen.findByLabelText('Seu nome')).toHaveValue('San');
+  expect(screen.getByRole('checkbox', { name: /Usar a minha foto/ })).toBeChecked();
+  await userEvent.click(screen.getByRole('button', { name: /^Entrar/ }));
+  await waitFor(() => expect(onEntrou).toHaveBeenCalled());
+  expect(imagem).toHaveBeenCalledWith('avatar', expect.any(Blob));
+});
