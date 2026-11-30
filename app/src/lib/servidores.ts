@@ -70,3 +70,14 @@ export function linkDoEndereco(): LinkConvite | null {
   history.replaceState(null, '', location.pathname);
   return { servidor: location.origin, codigo, aparelho: !convite };
 }
+
+/**
+ * Recovery link (docs/specs/conta.md): the porteiro sends `/r/CODE` to `/app/#recuperar=CODE`, in the
+ * fragment so the code stays out of logs and the Referer. Read once, then gone from the address bar.
+ */
+export function codigoRecuperacao(): string | null {
+  const codigo = new URLSearchParams(location.hash.slice(1)).get('recuperar');
+  if (!codigo || !/^[A-Za-z0-9_-]{6,128}$/.test(codigo)) return null;
+  history.replaceState(null, '', location.pathname + location.search);
+  return codigo;
+}
