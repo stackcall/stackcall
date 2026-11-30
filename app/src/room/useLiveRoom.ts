@@ -73,6 +73,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
   const [ping, setPing] = useState<number | null>(null);
   const [stageStats, setStageStats] = useState<StreamStats | null>(null);
   const [deafened, setDeafened] = useState(false);
+  const [micVersao, setMicVersao] = useState(0);
   const deafRef = useRef(false);
   const micBeforeDeafen = useRef(true);
   const volumes = useRef(new Map<string, number>());
@@ -572,11 +573,17 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
       if (!mic) return;
       if (v.modo !== antes.modo) void room.localParticipant.setMicrophoneEnabled(v.modo === 'voz').catch(() => undefined).finally(rerender);
       const trocouForte = v.forte !== antes.forte;
-      if (trocouForte || v.entrada !== antes.entrada || v.eco !== antes.eco || v.ganho !== antes.ganho || v.ruido !== antes.ruido) {
+      const trocouEntrada = v.entrada !== antes.entrada;
+      if (trocouForte || trocouEntrada || v.eco !== antes.eco || v.ganho !== antes.ganho || v.ruido !== antes.ruido) {
+        // Replay: close the old mic now; it opens again from the restarted track (micVersao).
+        if (trocouEntrada) void nucleoReplay.microfone(false).catch(() => undefined);
         // The strong toggle also flips the browser's suppression (capturaDe), so the track restarts first.
         void mic.restartTrack(capturaDe(v))
           .then(() => { if (!trocouForte) setMicError(undefined); }, (e) => setMicError(erroMic(e)))
-          .finally(() => { if (trocouForte) forte(v.forte); });
+          .finally(() => {
+            if (trocouForte) forte(v.forte);
+            if (trocouEntrada && !closed) setMicVersao((n) => n + 1);
+          });
       }
     });
 
@@ -687,7 +694,10 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
   // Replay: the core puts my voice in the clip only while my microphone is really open
   // (mute, silenciar tudo, push to talk, leaving the room).
   const micAberto = state === 'connected' && !!lp?.isMicrophoneEnabled && !deafened;
-  useEffect(() => void nucleoReplay.microfone(micAberto).catch(() => undefined), [micAberto]);
+  // ...and the very mic LiveKit publishes (its label), not the system default; a lost track closes it.
+  const micTrack = lp?.getTrackPublication(Track.Source.Microphone)?.audioTrack?.mediaStreamTrack;
+  const micReplay = micAberto && micTrack?.readyState === 'live' ? micTrack.label : null;
+  useEffect(() => void nucleoReplay.microfone(micReplay !== null, micReplay ?? undefined).catch(() => undefined), [micReplay, micVersao]);
   useEffect(() => () => void nucleoReplay.microfone(false).catch(() => undefined), []);
   const participants: Participant[] = room && lp ? [lp, ...room.remoteParticipants.values()] : [];
   const screenByOwner = new Map<string, Participant>();
