@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, renderHook, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ChatMessage } from '../../room/model';
-import { Conversa } from './Sala';
+import { Conversa, useNovas } from './Sala';
 
 // The chat follows new messages only from the bottom; reading the history, "N novas" waits.
 
@@ -57,4 +57,18 @@ test('my own message always scrolls, and reaching the bottom clears the count', 
   chat = [...chat, msg(3, true)];
   rerender(<Conversa sala="CS" chat={chat} onSend={() => undefined} />);
   expect(rolar).toHaveBeenLastCalledWith(2, { align: 'end' });
+});
+
+test('the Conversa tab counts what arrived while it was closed, and opening it clears the count', () => {
+  const { result, rerender } = renderHook(({ total, aberta }) => useNovas(total, aberta), { initialProps: { total: 5, aberta: false } });
+  expect(result.current).toBe(0); // what was there before does not count
+  rerender({ total: 7, aberta: false });
+  expect(result.current).toBe(2);
+  rerender({ total: 7, aberta: true });
+  expect(result.current).toBe(0);
+  rerender({ total: 8, aberta: true });
+  rerender({ total: 8, aberta: false });
+  expect(result.current).toBe(0);
+  rerender({ total: 9, aberta: false });
+  expect(result.current).toBe(1);
 });
