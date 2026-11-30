@@ -50,7 +50,7 @@ export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
   ];
   const cutucou = new Map<string, number>();
   // ?cutucada=1: Bia (in the Lobby) poked me. Like the porteiro, my own profile carries it once.
-  let pendentes = new URLSearchParams(location.search).has('cutucada') ? [{ id: 'k-demo', de: 'bia', recado: 'a sala tá pronta', criadoEm: 0 }] : [];
+  let pendentes = new URLSearchParams(location.search).has('cutucada') ? [{ id: `k-demo-${url}`, de: 'bia', recado: 'a sala tá pronta', criadoEm: 0 }] : [];
   const comPendentes = (lista: Pessoa[]) => {
     if (!pendentes.length) return lista;
     const minhas = pendentes;
