@@ -344,9 +344,11 @@ html[data-janela='quemfala'] body {
   font: inherit;
   font-size: 15px;
   caret-color: var(--color-destaque);
+  /* Soft focus, as in padrao-pessoal: a full red outline reads like a validation error. */
   &:focus-visible {
-    outline: 2px solid var(--color-destaque);
-    outline-offset: 0;
+    outline: none;
+    border-color: color-mix(in srgb, var(--color-destaque) 70%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-destaque) 20%, transparent);
   }
   &[aria-invalid='true'] {
     border-color: var(--color-perigo);
