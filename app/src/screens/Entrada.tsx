@@ -6,6 +6,7 @@ import { type Previa, type Servidor, type Usuario } from '../lib/servidor';
 import { SERVIDOR_OFICIAL, lerServidores } from '../lib/servidores';
 import { modoFalso } from '../lib/falso';
 import { naWeb } from '../lib/ambiente';
+import { EntrarWeb } from './entrada/Entrar';
 
 type Props = {
   /** Link that arrived by deep link or was pasted earlier. */
@@ -27,13 +28,16 @@ export function Entrada({ link, servidorDe, onLink, onEntrou, onConfig, onVoltar
         <span className="font-display text-[34px] leading-none">stack<span className="text-destaque">call</span></span>
         <h1 className="text-[96px] max-md:text-[56px]">Bora pra <span className="font-pincel inline-block -rotate-3 text-[0.8em] text-destaque normal-case">call</span></h1>
         <p className="m-0 max-w-[46ch] text-[17px] text-texto-fraco">
-          Voz, tela e conversa com a sua turma. Não tem senha nem cadastro: quem já está no grupo manda um link de convite.
+          Voz, tela e conversa com a sua turma. Entre com a sua passkey ou com usuário e senha. Quem ainda não tem conta entra pelo link de convite de alguém do grupo.
         </p>
         <span className="rotulo">v{__APP_VERSION__}</span>
       </div>
       <div className="flex flex-col gap-3">
         {link ? (
           <ComLink key={`${link.servidor}/${link.codigo}`} link={link} servidor={servidorDe(link.servidor)} onTrocar={() => onLink(null)} onEntrou={onEntrou} />
+        ) : naWeb() ? (
+          // The web app only talks to the server that served it.
+          <EntrarWeb servidor={servidorDe(location.origin)} onEntrou={onEntrou} colarLink={<ColarLink onLink={onLink} />} />
         ) : (
           <ColarLink onLink={onLink} />
         )}
