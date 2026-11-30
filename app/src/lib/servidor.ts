@@ -19,7 +19,11 @@ export type Usuario = {
   bio: string;
   tema: TemaPerfil;
   cor: string | null;
+  /** Guest (docs/specs/convidado.md): access ends at this Unix second; null or absent for a fixed member. */
+  convidadoAte?: number | null;
 };
+/** Guests watch, listen and talk; the porteiro refuses rooms, Bora?, pokes, friends, invites, moderation and screen. */
+export const ehConvidado = (u: Pick<Usuario, 'convidadoAte'> | null | undefined) => u?.convidadoAte != null;
 /** `jogo`: game in the presence (docs/api-v05.md), null when none or older servers. */
 export type Pessoa = Usuario & {
   online: boolean;
@@ -40,8 +44,11 @@ export type Sala = { id: string; nome: string; ordem: number; pessoas: number; n
 export type Convite = { id: string; link: string | null; expiraEm: string; usos: number; usosMax: number };
 /** Voice server sleep (docs/api-v05.md): configured in the server .env, read only here. */
 export type Dorme = { ligado: boolean; minutos: number | null; dormindo: boolean };
-export type InfoServidor = { nome: string; versao: string; dorme: Dorme | null };
-export type Previa = { servidor: string; convidadoPor: string };
+/** `membrosConvidam`: members may create single-use invites too (MEMBROS_CONVIDAM on the server). */
+export type InfoServidor = { nome: string; versao: string; dorme: Dorme | null; membrosConvidam?: boolean };
+export type TipoConvite = 'membro' | 'convidado';
+/** `tipo` and `sala` come from servers with guests (docs/specs/convidado.md); older ones send neither. */
+export type Previa = { servidor: string; convidadoPor: string; tipo?: TipoConvite; sala?: { id: string; nome: string } | null };
 export type TokenSala = { url: string; token: string; screen_token: string };
 export type Perfil = Partial<Pick<Usuario, 'nome' | 'bio' | 'tema' | 'cor'>>;
 
@@ -107,7 +114,8 @@ export interface Servidor {
   temSessao(): Promise<boolean>;
   info(): Promise<InfoServidor>;
   previa(codigo: string): Promise<Previa>;
-  aceitar(codigo: string, nome: string): Promise<Usuario>;
+  /** `salaId`: the invite's room, where the app goes straight in (null: the first room). */
+  aceitar(codigo: string, nome: string): Promise<Usuario & { salaId?: string | null }>;
   linkAparelho(): Promise<string>;
   entrarAparelho(codigo: string): Promise<Usuario>;
   sair(): Promise<void>;
@@ -127,8 +135,11 @@ export interface Servidor {
   /** POST /api/salas/{pai}/cs2/token: the id of the team sub-room (the voice token comes from `token`). */
   tokenCs2(paiId: string, time: 'ct' | 'tr'): Promise<string>;
   convites(): Promise<Convite[]>;
-  /** `usos` > 1 makes a group link (owner and admins only). Defaults: 1 use, 7 days. */
-  criarConvite(opcoes?: { usos?: number; dias?: number }): Promise<Convite>;
+  /**
+   * `usos` > 1 makes a group link (owner and admins only). Defaults: 1 use, 7 days.
+   * `tipo: 'convidado'` uses the porteiro's guest defaults (1 day, 10 uses); `salaId` is where the person lands.
+   */
+  criarConvite(opcoes?: { usos?: number; dias?: number; tipo?: TipoConvite; salaId?: string | null }): Promise<Convite>;
   revogarConvite(id: string): Promise<void>;
   /** PUT /api/eu/jogo; "" clears. */
   jogo(nome: string): Promise<void>;
@@ -183,6 +194,7 @@ export function lerUsuario(o: Record<string, unknown>, base?: string): Usuario {
     bio: str(o.bio),
     tema: tema === 'noite' || tema === 'lima' ? tema : 'papel',
     cor: opt(o.cor),
+    convidadoAte: typeof o.convidado_ate === 'number' ? o.convidado_ate : null,
   };
 }
 const lerCutucada = (o: Record<string, unknown>): CutucadaPendente => ({
@@ -280,13 +292,21 @@ export function servidorReal(url: string): Servidor {
       : naWeb() ? viaNavegador(url, 'GET', '/api/eu').then((r) => r.status === 200, () => false) : false),
     info: async () => {
       const o = await chamar('GET', '/api/servidor');
-      return { nome: str(o.nome) || new URL(url).hostname, versao: str(o.versao), dorme: lerDorme(o.dorme) };
+      return { nome: str(o.nome) || new URL(url).hostname, versao: str(o.versao), dorme: lerDorme(o.dorme), membrosConvidam: o.membros_convidam === true };
     },
     previa: async (codigo) => {
       const o = await chamar('GET', `/api/convites/${c(codigo)}`);
-      return { servidor: str(o.servidor ?? o.nome), convidadoPor: str(o.convidado_por ?? o.convidadoPor) };
+      const sala = o.sala as Obj | null | undefined;
+      return {
+        servidor: str(o.servidor ?? o.nome), convidadoPor: str(o.convidado_por ?? o.convidadoPor),
+        tipo: o.tipo === 'convidado' ? 'convidado' : 'membro',
+        sala: sala && typeof sala === 'object' && str(sala.id) ? { id: str(sala.id), nome: str(sala.nome) } : null,
+      };
     },
-    aceitar: async (codigo, nome) => usuarioDe(await chamar('POST', `/api/convites/${c(codigo)}/aceitar`, { nome, aparelho: nomeAparelho(), web: naWeb() })),
+    aceitar: async (codigo, nome) => {
+      const o = await chamar('POST', `/api/convites/${c(codigo)}/aceitar`, { nome, aparelho: nomeAparelho(), web: naWeb() });
+      return { ...usuarioDe(o), salaId: opt(o.sala_id) };
+    },
     linkAparelho: async () => {
       const o = await chamar('POST', '/api/aparelhos/link');
       return str(o.url ?? o.link);
@@ -306,10 +326,9 @@ export function servidorReal(url: string): Servidor {
     apagarSala: async (id) => void (await chamar('DELETE', `/api/salas/${c(id)}`)),
     token: async (salaId) => {
       const o = await chamar('POST', `/api/salas/${c(salaId)}/token`);
-      if (typeof o.url !== 'string' || typeof o.token !== 'string' || typeof o.screen_token !== 'string') {
-        throw new ApiError(502, 'Resposta inesperada do servidor.');
-      }
-      return { url: o.url, token: o.token, screen_token: o.screen_token };
+      if (typeof o.url !== 'string' || typeof o.token !== 'string') throw new ApiError(502, 'Resposta inesperada do servidor.');
+      // A guest may get no screen token (no screen publishing, docs/specs/convidado.md); the app hides "Transmitir" then.
+      return { url: o.url, token: o.token, screen_token: typeof o.screen_token === 'string' ? o.screen_token : '' };
     },
     tokenCs2: async (paiId, time) => {
       const o = await chamar('POST', `/api/salas/${c(paiId)}/cs2/token`, { time });
@@ -320,8 +339,12 @@ export function servidorReal(url: string): Servidor {
       .filter((o) => !o.revogado && !(typeof o.expira_em === 'number' && o.expira_em * 1000 < Date.now()) && Number(o.usos) < Number(o.usos_max ?? 1))
       .map(lerConvite),
     // The porteiro reads a JSON body here (axum answers 415 without one), so send an empty object.
-    criarConvite: async (opcoes) =>
-      lerConvite(await chamar('POST', '/api/convites', { usos_max: opcoes?.usos ?? 1, dias: opcoes?.dias ?? 7 })),
+    criarConvite: async (opcoes) => {
+      const sala = opcoes?.salaId ? { sala_id: opcoes.salaId } : {};
+      // Guest: no usos_max/dias, so the porteiro applies its guest defaults (1 day, 10 uses).
+      const corpo = opcoes?.tipo === 'convidado' ? { tipo: 'convidado', ...sala } : { usos_max: opcoes?.usos ?? 1, dias: opcoes?.dias ?? 7, ...sala };
+      return lerConvite(await chamar('POST', '/api/convites', corpo));
+    },
     revogarConvite: async (id) => void (await chamar('DELETE', `/api/convites/${c(id)}`)),
     jogo: async (nome) => void (await chamar('PUT', '/api/eu/jogo', { jogo: nome })),
     cutucadas: async () => receberDe((await chamar('GET', '/api/eu/cutucadas')).receber),

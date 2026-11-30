@@ -62,3 +62,29 @@ test('a 401 on an authenticated route ends the session centrally; a bad device c
   expect(perdeu).toHaveBeenCalledWith('https://galera.test');
   parar();
 });
+
+test('guest contract (docs/specs/convidado.md): preview, accept, invite body, me, people and token', async () => {
+  const { s, calls } = await servidorCom(({ metodo, rota }) => {
+    if (rota === '/api/convites/abcdefgh') return { status: 200, corpo: { servidor: 'G', convidado_por: 'F', tipo: 'convidado', sala: { id: 'cs', nome: 'CS' } } };
+    if (rota.endsWith('/aceitar')) return { status: 200, corpo: { usuario: { id: 'u', nome: 'Ju', papel: 'membro', convidado_ate: 1800000000 }, sala_id: 'cs' } };
+    if (rota === '/api/convites' && metodo === 'POST') return { status: 201, corpo: { id: 'i', url: 'https://galera.test/c/x', expira_em: 1, usos_max: 10 } };
+    if (rota === '/api/pessoas') return { status: 200, corpo: [{ id: 'u', nome: 'Ju', papel: 'membro', convidado_ate: 1800000000 }, { id: 'r', nome: 'Rafa', papel: 'membro', convidado_ate: null }] };
+    if (rota === '/api/servidor') return { status: 200, corpo: { nome: 'G', versao: '1', membros_convidam: true } };
+    return { status: 200, corpo: { url: 'wss://lk', token: 't' } }; // guest token: no screen_token
+  });
+  expect(await s.previa('abcdefgh')).toMatchObject({ tipo: 'convidado', sala: { id: 'cs', nome: 'CS' } });
+  expect(await s.aceitar('abcdefgh', 'Ju')).toMatchObject({ nome: 'Ju', convidadoAte: 1800000000, salaId: 'cs' });
+  await s.criarConvite({ tipo: 'convidado', salaId: 'cs' });
+  await s.criarConvite({ tipo: 'membro', salaId: 'cs' });
+  const corpos = calls.filter((c) => c.rota === '/api/convites').map((c) => c.corpo);
+  // Guest: the porteiro's defaults (1 day, 10 uses), so no usos_max/dias.
+  expect(corpos).toEqual([{ tipo: 'convidado', sala_id: 'cs' }, { usos_max: 1, dias: 7, sala_id: 'cs' }]);
+  expect((await s.pessoas()).map((p) => p.convidadoAte)).toEqual([1800000000, null]);
+  expect((await s.info()).membrosConvidam).toBe(true);
+  expect(await s.token('cs')).toEqual({ url: 'wss://lk', token: 't', screen_token: '' });
+});
+
+test('an older preview without tipo or sala is a member invite', async () => {
+  const { s } = await servidorCom(() => ({ status: 200, corpo: { servidor: 'G', convidado_por: 'F' } }));
+  expect(await s.previa('abcdefgh')).toMatchObject({ tipo: 'membro', sala: null });
+});
