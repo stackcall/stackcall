@@ -15,6 +15,7 @@ import { escolherServidor, lerServidores, servidorAtual } from '../lib/servidore
 import { buscarAjustes, caminhoDe, GRUPOS, paginasVisiveis, type Ajuste, type PaginaId } from '../lib/buscaConfig';
 import { SecaoAparencia, SecaoPreferencias } from './Preferencias';
 import { SecaoAtalhos } from './Atalhos';
+import { SeloConvidado } from '../components/Convidado';
 import { PaginaClipes, PaginaCs2, PaginaCutucadas, PaginaPerfil, PaginaQuemFala, PaginaSons } from './config/Paginas';
 
 type Updater = ReturnType<typeof useUpdater>;
@@ -430,7 +431,7 @@ function Membros({ servidor, eu, pessoas, onPessoas }: { servidor: Servidor; eu:
           <li key={p.id} className="flex min-h-11 items-center gap-3 border-t border-borda py-1.5 first:border-t-0">
             <Avatar pessoa={p} tamanho={32} />
             <b>{p.nome}</b>
-            <span className="rotulo">{p.papel}</span>
+            {p.convidadoAte != null ? <SeloConvidado ate={p.convidadoAte} /> : <span className="rotulo">{p.papel}</span>}
             {p.id !== eu.id && p.papel !== 'dono' && (
               confirmar?.id === p.id ? (
                 <span className="ml-auto flex items-center gap-2">
@@ -452,7 +453,8 @@ function Membros({ servidor, eu, pessoas, onPessoas }: { servidor: Servidor; eu:
                 </span>
               ) : (
                 <span className="ml-auto flex gap-2">
-                  {dono && (
+                  {/* A guest is not promoted: their access ends in 24 h. */}
+                  {dono && p.convidadoAte == null && (
                     <button type="button" className="btn" aria-label={p.papel === 'admin' ? `Tornar ${p.nome} membro` : `Tornar ${p.nome} admin`}
                       onClick={() => setConfirmar({ id: p.id, acao: p.papel === 'admin' ? 'membro' : 'admin' })}>
                       {p.papel === 'admin' ? 'Tornar membro' : 'Tornar admin'}

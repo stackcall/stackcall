@@ -16,7 +16,9 @@ import { replay as nucleoReplay } from '../../lib/nucleo';
 import { lerPreferencias, salvarPreferencias } from '../../lib/preferencias';
 import { publicarQuemFala } from '../../lib/quemfala';
 import { registrarItensSala, type ItemPaleta } from '../../lib/paleta';
-import type { AcaoModeracao, Pessoa, Sala, Usuario } from '../../lib/servidor';
+import { ehConvidado, type AcaoModeracao, type Pessoa, type Sala, type Usuario } from '../../lib/servidor';
+import { PainelConvidar } from '../../components/Convidar';
+import { SeloConvidado } from '../../components/Convidado';
 import type { Attachable, ChatMessage, Person, RoomActions, RoomModel, Stream } from '../../room/model';
 import { RECUO_MS } from '../../room/reconexao';
 import { barrasDe, nomesReplay, textoRede, type Rede } from '../../room/sala05';
@@ -47,14 +49,14 @@ type Painel =
   | { tipo: 'ouvem'; ancora: Ancora }
   | { tipo: 'mais'; ancora: Ancora }
   | { tipo: 'sala'; ancora: Ancora }
+  | { tipo: 'convidar'; ancora: Ancora }
   | null;
 
 export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reconexao: Reconexao; onRetry(): void }) {
-  const { model, sala, salas, pessoas, eu, demo, onSala, onCartao, onConvidar, servidor } = props;
+  const { model, sala, salas, pessoas, eu, demo, onSala, onCartao, convidar: criarConvite, servidor } = props;
   const [goLive, setGoLive] = useState(() => demo && demoScreen() === 'ar');
   const [fallback, setFallback] = useState(false);
   const [stageId, setStageId] = useState<string | null>(null);
-  const [convite, setConvite] = useState<'' | 'gerando' | 'copiado' | { erro: string }>('');
   const [confirmarAr, setConfirmarAr] = useState(0);
   const [painel, setPainel] = useState<Painel>(null);
   const [grade, setGrade] = useState(() => new URLSearchParams(location.search).has('grade'));
@@ -62,7 +64,9 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
   const compacto = useCompacto();
   // Web app: no core (clips, overlay); screen capture only where the browser has it (not phones).
   const nucleo = temNucleo();
-  const podeTransmitir = nucleo || podeTransmitirNoNavegador();
+  // A guest watches, listens and talks; the porteiro refuses the rest (docs/specs/convidado.md).
+  const convidado = ehConvidado(eu);
+  const podeTransmitir = !convidado && (nucleo || podeTransmitirNoNavegador());
   const [aviso, setAviso] = useState<{ texto: string; erro?: boolean } | null>(null);
   const antesDoMudo = useRef(new Map<string, number>());
   const me = model.people.find((p) => p.isLocal);
@@ -144,7 +148,7 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
   };
   async function cutucarDeNovo() {
     const alvo = ultimoAlvo();
-    if (!alvo || esperaCutucar(alvo) > 0) return;
+    if (convidado || !alvo || esperaCutucar(alvo) > 0) return;
     await servidor.cutucar(alvo, '').then(() => { marcarCutucada(alvo); bipe('liga'); }, () => bipe('desliga'));
   }
 
@@ -201,9 +205,9 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
         { id: 'sala-clipe', grupo: 'acoes', rotulo: 'Salvar clipe', onde: 'clipes', icone: 'replay', teclas: lerAtalhos().teclas.clipe, executar: () => void salvarClipe() },
         { id: 'sala-quemfala', grupo: 'acoes', rotulo: 'Mostrar ou esconder a janela quem fala', onde: 'janela', icone: 'pessoa', executar: alternarQuemFala },
       ] satisfies ItemPaleta[] : []),
-      ...(temNucleo() || podeTransmitirNoNavegador() ? [{ id: 'sala-transmitir', grupo: 'acoes', rotulo: a.imLive ? 'Sair do ar' : 'Transmitir', onde: 'transmitir', icone: 'tela',
+      ...(podeTransmitir ? [{ id: 'sala-transmitir', grupo: 'acoes', rotulo: a.imLive ? 'Sair do ar' : 'Transmitir', onde: 'transmitir', icone: 'tela',
         executar: () => (a.imLive ? a.model.stopLive() : setGoLive(true)) }] satisfies ItemPaleta[] : []),
-      ...a.others.flatMap((p): ItemPaleta[] => [{
+      ...(convidado ? [] : a.others).flatMap((p): ItemPaleta[] => [{
         id: `sala-cutucar-${p.id}`, grupo: 'salas', pessoa: true, rotulo: `Cutucar ${p.name}`, detalhe: textoRede(p.rede ?? { qualidade: 'boa' }) ?? undefined,
         onde: 'na sala', icone: 'cutuca', executar: () => abrirCutucar(p.id),
       }]),
@@ -215,15 +219,11 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
     setPainel({ tipo: 'cutucar', id, ancora: ancora ?? (el ? ancoraDe(el) : { x: innerWidth / 2 - 208, y: innerHeight / 2 - 120 }) });
   }
 
-  async function convidar() {
-    setConvite('gerando');
-    try {
-      await onConvidar();
-      setConvite('copiado');
-    } catch (e) {
-      setConvite({ erro: e instanceof Error ? e.message : String(e) });
-    }
-  }
+  // Opens under the caller, right-aligned to it (the panel is 400 px wide).
+  const abrirConvidar = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    setPainel({ tipo: 'convidar', ancora: { x: r.right - 400, y: r.bottom + 4 } });
+  };
 
   async function moderar(acao: AcaoModeracao, nome: string) {
     try {
@@ -283,10 +283,11 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
             </div>
           )}
           <span className="ml-auto flex shrink-0 items-center gap-2">
-            {convite === 'copiado' && <span role="status" className="text-[13px] text-texto-fraco">Link copiado. Vale 7 dias e 1 uso.</span>}
-            <button type="button" className="btn btn-sm" disabled={convite === 'gerando'} onClick={() => void convidar()}>
-              <Icone nome="link" tamanho={16} />{convite === 'gerando' ? 'Gerando…' : 'Convidar'}
-            </button>
+            {criarConvite && (
+              <button type="button" className="btn btn-sm" aria-haspopup="dialog" aria-expanded={painel?.tipo === 'convidar'} onClick={(e) => abrirConvidar(e.currentTarget)}>
+                <Icone nome="link" tamanho={16} />Convidar
+              </button>
+            )}
             <button type="button" className="btn btn-sm btn-icone" aria-label="Menu da sala" aria-haspopup="menu" title="Menu da sala"
               onClick={(e) => abrirMenuSala(e.currentTarget)}>
               <Icone nome="pontos" tamanho={16} />
@@ -296,11 +297,6 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
 
         <main className={`grid min-h-0 gap-3 ${emGrade ? 'grid-cols-[minmax(0,1fr)_44px]' : 'grid-cols-[minmax(0,1fr)_330px]'}`}>
           <section className="flex min-h-0 min-w-0 flex-col gap-2">
-            {typeof convite === 'object' && (
-              <Faixa acoes={[{ rotulo: 'Tentar de novo', onClick: () => void convidar() }]} onFechar={() => setConvite('')}>
-                Não deu para gerar o convite. {convite.erro}
-              </Faixa>
-            )}
             {aviso && <Faixa tipo={aviso.erro ? 'erro' : 'aviso'} onFechar={() => setAviso(null)}>{aviso.texto}</Faixa>}
             {model.avisoImagem && <Faixa tipo="aviso" onFechar={model.fecharAvisoImagem}>{model.avisoImagem}</Faixa>}
             {emGrade ? (
@@ -311,7 +307,7 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
                 setStageId(id);
               }} onRetry={props.onRetry} />
             ) : (
-              <SalaLivre model={model} others={others} porId={porId} pessoas={pessoas} salas={salas} sala={sala}
+              <SalaLivre model={model} others={others} porId={porId} pessoas={pessoas} salas={salas} sala={sala} podeConvidar={!!criarConvite}
                 onCartao={onCartao} onMenu={(id, ancora) => setPainel({ tipo: 'menu', id, ancora })} />
             )}
           </section>
@@ -360,6 +356,8 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
           <div onKeyDown={navegarMenu}>
             {[
               ...(eu.papel === 'dono' || eu.papel === 'admin' ? [{ t: 'Silenciar todos', f: () => void moderar({ acao: 'silenciar' }, sala.nome), i: 'mic-off' as const }] : []),
+              // Phones have no header button: the room menu carries Convidar.
+              ...(criarConvite ? [{ t: 'Convidar', f: () => setPainel({ tipo: 'convidar', ancora: painel.ancora }), i: 'link' as const }] : []),
               { t: 'Sair da sala', f: () => onSala(null), i: 'sair' as const },
             ].map((o) => (
               <button key={o.t} type="button" role="menuitem" onClick={() => { setPainel(null); o.f(); }}
@@ -369,6 +367,10 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
             ))}
           </div>
         </Popover>
+      )}
+      {painel?.tipo === 'convidar' && criarConvite && (
+        <PainelConvidar ancora={painel.ancora} sala={{ id: sala.id, nome: sala.nome }} podeConvidado={!!props.podeConvidado} criar={criarConvite}
+          onFechar={() => setPainel(null)} />
       )}
       {painel?.tipo === 'mais' && (
         <Popover ancora={painel.ancora} onFechar={() => setPainel(null)} rotulo="Mais" role="menu" className="w-[260px] py-1">
@@ -472,8 +474,8 @@ export function Atalhos() {
 }
 
 /** Empty stage: a slim strip (the one red Transmit lives in the Você window) and the room's people get the space. */
-function SalaLivre({ model, others, porId, pessoas, salas, sala, onCartao, onMenu }: {
-  model: RoomModel & RoomActions; others: Person[]; porId: Map<string, Pessoa>; pessoas: Pessoa[]; salas: Sala[]; sala: Sala;
+function SalaLivre({ model, others, porId, pessoas, salas, sala, podeConvidar, onCartao, onMenu }: {
+  model: RoomModel & RoomActions; others: Person[]; porId: Map<string, Pessoa>; pessoas: Pessoa[]; salas: Sala[]; sala: Sala; podeConvidar: boolean;
   onCartao(id: string): void; onMenu(id: string, ancora: Ancora): void;
 }) {
   const nomeSala = new Map(salas.map((s) => [s.id, s.nome] as const));
@@ -495,7 +497,7 @@ function SalaLivre({ model, others, porId, pessoas, salas, sala, onCartao, onMen
             ))}
           </ul>
         ) : (
-          <Vazio titulo="Só você por aqui" texto="Chame a galera em Convidar: o link vale 7 dias e 1 uso. Para o grupo todo, gere um link de grupo em Configurações › Geral e convites.">
+          <Vazio titulo="Só você por aqui" texto={podeConvidar ? 'Chame a galera em Convidar: escolha convidado por 24 h ou amigo fixo.' : 'Quem chegar aparece aqui.'}>
             {fora.length > 0 && (
               <div className="mt-3 flex flex-col items-center gap-2">
                 <span className="rotulo">Online em outro lugar · {fora.length}</span>
@@ -1167,7 +1169,7 @@ function Pessoas({ pessoas, salas, eu, onCartao, onAmigo }: { pessoas: Pessoa[];
     ['Amigos', outras.filter((p) => p.amigo)],
     ['Outros no servidor', outras.filter((p) => !p.amigo)],
   ];
-  if (outras.length === 0) return <Vazio titulo="Só você aqui" texto="Gere um convite e mande para a galera." />;
+  if (outras.length === 0) return <Vazio titulo="Só você aqui" texto={ehConvidado(eu) ? 'Quem chegar aparece aqui.' : 'Gere um convite e mande para a galera.'} />;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       {grupos.map(([titulo, lista]) => (
@@ -1180,17 +1182,22 @@ function Pessoas({ pessoas, salas, eu, onCartao, onAmigo }: { pessoas: Pessoa[];
                 <button type="button" className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 border-0 bg-transparent p-0 text-left" onClick={() => onCartao(p.id)} aria-label={`Ver perfil de ${p.nome}`}>
                   <Avatar pessoa={p} tamanho={32} />
                   <span className="flex min-w-0 flex-col leading-tight">
-                    <b className="truncate text-[14px]">{p.nome}</b>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <b className="truncate text-[14px]">{p.nome}</b>
+                      {p.convidadoAte != null && <SeloConvidado ate={p.convidadoAte} />}
+                    </span>
                     <span className="inline-flex items-center gap-1.5 text-[12px] text-texto-fraco">
                       <span aria-hidden="true" className={`size-1.5 shrink-0 ${p.online ? 'bg-lima outline outline-1 outline-texto' : 'bg-borda'}`} />
                       <span className="truncate">{p.online ? [p.sala ? `em ${nomeSala.get(p.sala) ?? 'outra sala'}` : 'online', p.jogo && `jogando ${p.jogo}`].filter(Boolean).join(' · ') : 'offline'}</span>
                     </span>
                   </span>
                 </button>
-                <button type="button" className="btn btn-fant btn-icone" aria-label={p.amigo ? `Remover ${p.nome} dos amigos` : `Adicionar ${p.nome} aos amigos`}
-                  title={p.amigo ? 'Remover amigo' : 'Adicionar amigo'} onClick={() => onAmigo(p.id, !p.amigo)}>
-                  <Icone nome={p.amigo ? 'amigo-off' : 'amigo'} />
-                </button>
+                {!ehConvidado(eu) && (
+                  <button type="button" className="btn btn-fant btn-icone" aria-label={p.amigo ? `Remover ${p.nome} dos amigos` : `Adicionar ${p.nome} aos amigos`}
+                    title={p.amigo ? 'Remover amigo' : 'Adicionar amigo'} onClick={() => onAmigo(p.id, !p.amigo)}>
+                    <Icone nome={p.amigo ? 'amigo-off' : 'amigo'} />
+                  </button>
+                )}
               </li>
             ))}
           </ul>

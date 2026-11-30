@@ -2,7 +2,7 @@ import { useState } from 'react';
 import * as Slider from '@radix-ui/react-slider';
 import { Avatar } from '../../components/Avatar';
 import { Icone, type NomeIcone } from '../../components/Icone';
-import type { Pessoa, Sala, Usuario } from '../../lib/servidor';
+import { ehConvidado, type Pessoa, type Sala, type Usuario } from '../../lib/servidor';
 import type { Person } from '../../room/model';
 import { opcoesMenuPessoa } from '../../room/sala05';
 import { navegarMenu, Popover, type Ancora } from './Popover';
@@ -67,7 +67,7 @@ export function MenuPessoa({ ancora, person, perfil, eu, salas, salaAtual, esper
         )}
         {item('pessoa', 'Ver perfil', fazer(a.onPerfil))}
         {opcoes.includes('assistir') && item('tela', 'Assistir tela', fazer(a.onAssistir), { dica: 'clique duplo' })}
-        {item('cutuca', esperaCutucar > 0 ? `Cutucar… em ${esperaCutucar} s` : 'Cutucar…', a.onCutucar, { dica: 'voz alta', desligado: esperaCutucar > 0 })}
+        {!ehConvidado(eu) && item('cutuca', esperaCutucar > 0 ? `Cutucar… em ${esperaCutucar} s` : 'Cutucar…', a.onCutucar, { dica: 'voz alta', desligado: esperaCutucar > 0 })}
         {item('mudo', silenciadoParaMim ? 'Ouvir de novo' : 'Silenciar para mim', fazer(a.onSilenciarParaMim))}
         {opcoes.includes('mover') && (
           <>

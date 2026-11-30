@@ -291,7 +291,15 @@ test('lobby, small group with nobody in voice: rooms, invite and the group list'
   expect(within(galera).getByText('Caio')).toBeInTheDocument();
   expect(within(galera).getByText('offline')).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Convidar' }));
-  expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/\/c\//));
+  const painel = screen.getByRole('dialog', { name: 'Convidar' });
+  // The owner may invite a guest (default) or a fixed friend; outside a room the guest lands in the first room.
+  expect(within(painel).getByRole('radio', { name: /Convidado \(24 h\)/ })).toBeChecked();
+  expect(within(painel).getByText('cai na primeira sala')).toBeInTheDocument();
+  await userEvent.click(within(painel).getByRole('button', { name: 'Gerar link' }));
+  expect(await within(painel).findByRole('img', { name: 'QR code do convite' })).toBeInTheDocument();
+  expect(within(painel).getByText(/Vale para 10 pessoas/)).toBeInTheDocument();
+  await userEvent.click(within(painel).getByRole('button', { name: 'Copiar' }));
+  expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/\/c\/convidado/));
   expect(await screen.findByText('Link copiado.')).toBeInTheDocument();
 });
 

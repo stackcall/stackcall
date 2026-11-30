@@ -5,7 +5,8 @@ import type { Cutucada } from '../lib/cutucar';
 import { esperaCutucar, marcarCutucada, somSilenciado } from '../lib/cutucadas';
 import { abrir } from '../lib/paleta';
 import { temNucleo } from '../lib/ambiente';
-import type { Pessoa, Sala, Servidor, Usuario } from '../lib/servidor';
+import { ehConvidado, type Pessoa, type Sala, type Servidor, type Usuario } from '../lib/servidor';
+import type { CriarConvite } from '../components/Convidar';
 import { useDemoRoom } from '../room/demo';
 import { useLiveRoom } from '../room/useLiveRoom';
 import { useReconexao } from '../room/reconexao';
@@ -24,7 +25,10 @@ export type RoomProps = {
   onConfig(): void;
   onPerfil(): void;
   onCartao(id: string): void;
-  onConvidar(): Promise<void>;
+  /** Absent when I cannot invite (guest, or a member while membros_convidam is off): no Convidar button. */
+  convidar?: CriarConvite;
+  /** Owner and admins: may also invite a guest for 24 h. */
+  podeConvidado?: boolean;
   onAmigo(id: string, sim: boolean): void;
   /** Poke received (lib/cutucar.ts); the strip stays until closed or until entering that room. */
   cutucada?: Cutucada | null;
@@ -52,7 +56,7 @@ export function RoomScreen(props: RoomProps) {
       {cutucada && onFecharCutucada && (
         <FaixaCutucada cutucada={cutucada} silenciado={somSilenciado()} onFechar={onFecharCutucada}
           onEntrar={cutucada.salaId && cutucada.salaId !== props.sala ? () => { props.onSala(cutucada.salaId); onFecharCutucada(); } : undefined}
-          onCutucarDeVolta={cutucada.deId ? () => void deVolta(cutucada.deId!) : undefined} />
+          onCutucarDeVolta={cutucada.deId && !ehConvidado(props.eu) ? () => void deVolta(cutucada.deId!) : undefined} />
       )}
       {ativa && (props.demo ? <DemoRoom key={ativa.id} {...props} sala={ativa} /> : <LiveRoom key={ativa.id} {...props} sala={ativa} />)}
     </div>

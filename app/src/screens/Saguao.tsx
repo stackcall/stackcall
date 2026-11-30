@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Avatar } from '../components/Avatar';
-import { Faixa } from '../components/Faixa';
 import { FaixaCutucada } from '../components/FaixaCutucada';
 import { Icone } from '../components/Icone';
 import { Topo } from '../components/Topo';
 import type { Cutucada } from '../lib/cutucar';
 import { desdeQuando, duracaoJogo } from '../lib/jogo';
 import type { Pessoa, Sala, Usuario } from '../lib/servidor';
+import { PainelConvidar, type CriarConvite } from '../components/Convidar';
+import { SeloConvidado } from '../components/Convidado';
+import type { Ancora } from './sala/Popover';
 
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 
@@ -20,7 +22,9 @@ type Props = {
   onConfig(): void;
   onPerfil(): void;
   onCartao(id: string): void;
-  onConvidar(): Promise<void>;
+  /** Absent when I cannot invite (guest, or a member while membros_convidam is off). */
+  convidar?: CriarConvite;
+  podeConvidado?: boolean;
   onFecharCutucada(): void;
   onBora?(): void;
 };
@@ -75,7 +79,7 @@ export function Saguao(props: Props) {
               {emVoz ? `${plural(emVoz, 'pessoa', 'pessoas')} em voz agora. Entre numa sala para falar, assistir e conversar.` : 'Ninguém em voz agora. Entre numa sala e chame a galera.'}
             </p>
           </div>
-          <Convidar podeConvidar={eu.papel === 'dono' || eu.papel === 'admin'} onConvidar={props.onConvidar} />
+          {props.convidar && <Convidar criar={props.convidar} podeConvidado={!!props.podeConvidado} />}
         </header>
 
         {salas.length === 0 ? (
@@ -123,7 +127,7 @@ export function Saguao(props: Props) {
         <section aria-label="Galera" className="janela flex shrink-0 flex-col">
           <div className="barra">{props.nomeServidor} · {plural(galera.filter((p) => p.online).length, 'online', 'online')}<span className="ml-auto font-medium">{plural(pessoas.length, 'membro', 'membros')}</span></div>
           {galera.length === 0 ? (
-            <p className="m-0 p-4 text-[14px] text-texto-fraco">Só você por aqui. Gere um convite e mande no grupo.</p>
+            <p className="m-0 p-4 text-[14px] text-texto-fraco">{props.convidar ? 'Só você por aqui. Gere um convite e mande no grupo.' : 'Só você por aqui.'}</p>
           ) : (
             <ul className="m-0 grid list-none grid-cols-2 content-start gap-x-6 p-0 px-3 py-1 max-[900px]:grid-cols-1">
               {galera.map((p) => {
@@ -134,6 +138,7 @@ export function Saguao(props: Props) {
                       className={`flex min-h-[52px] w-full items-center gap-2.5 border-0 bg-transparent px-1 text-left text-texto hover:bg-superficie-alta ${p.online ? '' : 'opacity-55'}`}>
                       <Avatar pessoa={p} tamanho={28} />
                       <b className="shrink-0 text-[14px]">{p.nome}</b>
+                      {p.convidadoAte != null && <SeloConvidado ate={p.convidadoAte} />}
                       <span className="min-w-0 flex-1 truncate text-[13px] text-texto-fraco">
                         {p.online && p.jogo ? (
                           <><span aria-hidden="true" className="mr-1.5 inline-block size-[7px] bg-lima outline outline-1 outline-texto align-[1px]" />jogando {p.jogo} · {duracaoJogo(agora - desdeQuando(p.id, p.jogo, agora))}</>
@@ -152,28 +157,16 @@ export function Saguao(props: Props) {
   );
 }
 
-/** Invite button for the owner and admins (the porteiro answers 403 to the others). */
-function Convidar({ podeConvidar, onConvidar }: { podeConvidar: boolean; onConvidar(): Promise<void> }) {
-  const [estado, setEstado] = useState<'' | 'gerando' | 'copiado' | { erro: string }>('');
-  if (!podeConvidar) return null;
-  async function convidar() {
-    setEstado('gerando');
-    try {
-      await onConvidar();
-      setEstado('copiado');
-    } catch (e) {
-      setEstado({ erro: e instanceof Error ? e.message : String(e) });
-    }
-  }
+/** Invite button (who may invite is decided in App): opens the guest or fixed-friend panel, outside any room. */
+function Convidar({ criar, podeConvidado }: { criar: CriarConvite; podeConvidado: boolean }) {
+  const [ancora, setAncora] = useState<Ancora | null>(null);
   return (
-    <div className="flex flex-col items-end gap-1.5">
-      <span className="flex items-center gap-3">
-        {estado === 'copiado' && <span role="status" className="text-[14px] text-texto-fraco">Link copiado.</span>}
-        <button type="button" className="btn" disabled={estado === 'gerando'} onClick={() => void convidar()}><Icone nome="link" />{estado === 'gerando' ? 'Gerando…' : 'Convidar'}</button>
-      </span>
-      {typeof estado === 'object' && (
-        <Faixa acoes={[{ rotulo: 'Tentar de novo', onClick: () => void convidar() }]} onFechar={() => setEstado('')}>Não deu para gerar o convite. {estado.erro}</Faixa>
-      )}
-    </div>
+    <>
+      <button type="button" className="btn" aria-haspopup="dialog" aria-expanded={!!ancora}
+        onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAncora({ x: r.right - 400, y: r.bottom + 4 }); }}>
+        <Icone nome="link" />Convidar
+      </button>
+      {ancora && <PainelConvidar ancora={ancora} sala={null} podeConvidado={podeConvidado} criar={criar} onFechar={() => setAncora(null)} />}
+    </>
   );
 }

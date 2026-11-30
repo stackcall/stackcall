@@ -54,7 +54,7 @@ export function CartaoPerfil({ pessoa, souEu = false, podeRemover = false, onAmi
           {souEu ? (
             <button type="button" className="btn" onClick={onEditar}>Editar perfil</button>
           ) : (
-            amigo !== null && (
+            amigo !== null && onAmigo && (
               <button type="button" className="btn" onClick={() => onAmigo?.(!amigo)}>{amigo ? 'Remover amigo' : 'Adicionar amigo'}</button>
             )
           )}

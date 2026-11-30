@@ -11,7 +11,8 @@ type Props = {
   link: LinkConvite | null;
   servidorDe(url: string): Servidor;
   onLink(link: LinkConvite | null): void;
-  onEntrou(servidor: Servidor, nomeServidor: string, eu: Usuario): void;
+  /** `eu.salaId`: the accepted invite's room, to go straight in. */
+  onEntrou(servidor: Servidor, nomeServidor: string, eu: Usuario & { salaId?: string | null }): void;
   onConfig(): void;
   /** Already logged in somewhere: lets the person go back. */
   onVoltar?(): void;
@@ -160,7 +161,13 @@ function ComLink({ link, servidor, onTrocar, onEntrou }: {
         ) : previa ? (
           <div className="flex flex-col gap-1">
             <span className="rotulo">{previa.convidadoPor ? `${previa.convidadoPor} chamou você para` : 'Você foi chamado para'}</span>
-            <b className="font-display text-[48px]">{previa.servidor || host}</b>
+            <b className="font-display text-[48px] max-md:text-[36px]">{previa.servidor || host}</b>
+            {(previa.tipo === 'convidado' || previa.sala) && (
+              <p className="m-0 text-[15px]">
+                {previa.sala ? <>Você entra direto na sala <b>{previa.sala.nome}</b>.</> : 'Você entra direto na primeira sala.'}
+                {previa.tipo === 'convidado' && ' Acesso de convidado por 24 h: dá para assistir, ouvir e falar.'}
+              </p>
+            )}
           </div>
         ) : (
           <div className="flex flex-col gap-2"><span className="skeleton h-4 w-40" /><span className="skeleton h-12 w-64" /></div>
