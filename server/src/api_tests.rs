@@ -223,6 +223,7 @@ async fn fixture_with_flags(
         account_attempts: Mutex::default(),
         token_requests: Mutex::default(),
         token_attempts: Mutex::default(),
+        accounts: auth::Accounts::new(),
         uploads: upload::Uploads::new(require_upload),
         require_media_session: require_media,
     });
@@ -541,7 +542,7 @@ async fn session_expiration_rejects_old_bearers_cookies_and_device_links_before_
             )
             .unwrap()
     };
-    let earlier_use = age(89, 29);
+    let earlier_use = age(120, 29);
     assert_eq!(
         send(app, Method::GET, "/api/eu", Some(bearer), Value::Null)
             .await
@@ -551,7 +552,7 @@ async fn session_expiration_rejects_old_bearers_cookies_and_device_links_before_
     assert!(usage() > earlier_use);
     let pending = device_code(app, bearer).await;
 
-    let idle_cutoff = age(89, 30);
+    let idle_cutoff = age(120, 30);
     assert_eq!(
         send(app, Method::GET, "/api/eu", Some(bearer), Value::Null)
             .await
@@ -559,7 +560,6 @@ async fn session_expiration_rejects_old_bearers_cookies_and_device_links_before_
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(usage(), idle_cutoff);
-    let absolute_cutoff = age(90, 0);
     let mut web = request(
         Method::GET,
         "/api/eu",
@@ -572,8 +572,593 @@ async fn session_expiration_rejects_old_bearers_cookies_and_device_links_before_
         format!("{}={bearer}", auth::COOKIE).parse().unwrap(),
     );
     assert_eq!(result(app, web).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(usage(), absolute_cutoff);
+    assert_eq!(usage(), idle_cutoff);
     assert_eq!(pair_device(app, pending).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn web_cookie_renews_once_per_day_after_use() {
+    let fixture = fixture(false).await;
+    let owner = join(&fixture.app, &fixture.owner_code, "Dono").await;
+    let bearer = session(&owner);
+    let web = || {
+        let mut req = request(
+            Method::GET,
+            "/api/eu",
+            None,
+            Body::empty(),
+            "192.0.2.2:1234".parse().unwrap(),
+        );
+        req.headers_mut().insert(
+            header::COOKIE,
+            format!("{}={bearer}", auth::COOKIE).parse().unwrap(),
+        );
+        fixture.app.clone().oneshot(req)
+    };
+    assert!(
+        !web()
+            .await
+            .unwrap()
+            .headers()
+            .contains_key(header::SET_COOKIE)
+    );
+    fixture.config.db.lock().unwrap().execute(
+        "UPDATE sessoes SET cookie_renovado_em = unixepoch() - 86400, criado_em = unixepoch() - 10368000",
+        [],
+    ).unwrap();
+    let (first, second) = tokio::join!(web(), web());
+    let first = first.unwrap();
+    let second = second.unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(second.status(), StatusCode::OK);
+    let cookies: Vec<_> = [&first, &second]
+        .into_iter()
+        .filter_map(|res| res.headers().get(header::SET_COOKIE))
+        .collect();
+    assert_eq!(cookies.len(), 1);
+    let cookie = cookies[0].to_str().unwrap();
+    assert!(cookie.contains("Max-Age=2592000"));
+    assert!(
+        cookie.contains("HttpOnly")
+            && cookie.contains("SameSite=Strict")
+            && cookie.contains("Secure")
+    );
+}
+
+#[tokio::test]
+async fn password_login_is_optional_rate_limited_and_uses_a_generic_failure() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let account = session(&owner);
+    let (status, me) = send(app, Method::GET, "/api/eu", Some(account), Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["login"], Value::Null);
+    assert_eq!(me["tem_senha"], false);
+    assert_eq!(me["passkeys"], 0);
+    assert_eq!(
+        send(
+            app,
+            Method::PUT,
+            "/api/conta/login",
+            Some(account),
+            json!({"login":"Rafa"})
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::PUT,
+            "/api/conta/login",
+            Some(account),
+            json!({"login":"rafa"})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::PUT,
+            "/api/conta/senha",
+            Some(account),
+            json!({"nova":"uma senha de teste"})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let hash: String = fixture
+        .config
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT senha_hash FROM usuarios WHERE id = ?1",
+            [id(&owner)],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(hash.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"));
+    let (status, wrong) = send(
+        app,
+        Method::PUT,
+        "/api/conta/senha",
+        Some(account),
+        json!({"atual":"incorreta","nova":"uma senha diferente"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(wrong, json!({"erro":"Senha atual incorreta"}));
+    assert_eq!(
+        send(
+            app,
+            Method::DELETE,
+            "/api/conta/senha",
+            Some(account),
+            json!({"atual":"uma senha de teste"})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    let try_login = |login: &str, senha: &str| {
+        let input = json!({"login":login,"senha":senha,"aparelho":"Notebook"});
+        async move { send(app, Method::POST, "/api/entrar/senha", None, input).await }
+    };
+    tokio::time::pause();
+    let known = try_login("rafa", "errada").await;
+    let unknown = try_login("fantasma", "errada").await;
+    assert_eq!(
+        known,
+        (
+            StatusCode::UNAUTHORIZED,
+            json!({"erro":"Usuário ou senha inválidos"})
+        )
+    );
+    assert_eq!(known, unknown);
+    let mut other_ip = request(
+        Method::POST,
+        "/api/entrar/senha",
+        None,
+        Body::from(
+            json!({"login":"RAFA","senha":"uma senha de teste","aparelho":"Notebook"}).to_string(),
+        ),
+        "192.0.2.10:1234".parse().unwrap(),
+    );
+    other_ip.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    let throttled = app.clone().oneshot(other_ip).await.unwrap();
+    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(throttled.headers().contains_key(header::RETRY_AFTER));
+    tokio::time::advance(Duration::from_secs(2)).await;
+    let (status, desktop) = try_login("RAFA", "uma senha de teste").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(id(&desktop), id(&owner));
+    assert_ne!(session(&desktop), account);
+}
+
+#[tokio::test]
+async fn short_device_code_exposes_preview_and_delivers_only_once() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let account = Some(session(&owner));
+    let (status, grant) = send(
+        app,
+        Method::POST,
+        "/api/entrar/codigo",
+        None,
+        json!({"aparelho":"PC da sala"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let code = grant["codigo_curto"].as_str().unwrap();
+    let poll = json!({"consulta":grant["consulta"],"aparelho":"PC da sala"});
+    assert_eq!(
+        send(
+            app,
+            Method::POST,
+            "/api/entrar/codigo/consulta",
+            None,
+            poll.clone()
+        )
+        .await
+        .0,
+        StatusCode::ACCEPTED
+    );
+    let preview = format!("/api/aparelhos/autorizar/{code}");
+    assert_eq!(
+        send(app, Method::GET, &preview, None, Value::Null).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, details) = send(app, Method::GET, &preview, account, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(details["nome_aparelho"], "PC da sala");
+    assert!(details["criado_em"].is_i64());
+    let approve = || {
+        send(
+            app,
+            Method::POST,
+            "/api/aparelhos/autorizar",
+            account,
+            json!({"codigo_curto":code}),
+        )
+    };
+    let (first, second) = tokio::join!(approve(), approve());
+    assert!([first.0, second.0].contains(&StatusCode::NO_CONTENT));
+    assert!([first.0, second.0].contains(&StatusCode::NOT_FOUND));
+    let get = || {
+        send(
+            app,
+            Method::POST,
+            "/api/entrar/codigo/consulta",
+            None,
+            poll.clone(),
+        )
+    };
+    let (first, second) = tokio::join!(get(), get());
+    let (valid, expired) = if first.0 == StatusCode::OK {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    assert_eq!(valid.0, StatusCode::OK);
+    assert_eq!(id(&valid.1), id(&owner));
+    assert_eq!(expired.0, StatusCode::GONE);
+}
+
+#[tokio::test]
+async fn recovery_uses_exact_redirect_replaces_credentials_and_revokes_sessions() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let member = member(app, session(&owner)).await;
+    let old_pairing = device_code(app, session(&member)).await;
+    let (status, link) = send(
+        app,
+        Method::POST,
+        &format!("/api/pessoas/{}/recuperacao", id(&member)),
+        Some(session(&owner)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let link = Url::parse(link["url"].as_str().unwrap()).unwrap();
+    let req = request(
+        Method::GET,
+        link.path(),
+        None,
+        Body::empty(),
+        "192.0.2.3:1234".parse().unwrap(),
+    );
+    let redirect = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(redirect.status(), StatusCode::FOUND);
+    let code = link.path().strip_prefix("/r/").unwrap();
+    assert_eq!(
+        redirect.headers()[header::LOCATION].to_str().unwrap(),
+        format!("/app/#recuperar={code}")
+    );
+    assert_eq!(redirect.headers()[header::REFERRER_POLICY], "no-referrer");
+    let preview = format!("/api/recuperacoes/{code}");
+    let (status, details) = send(app, Method::GET, &preview, None, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(details["login"], Value::Null);
+    assert!(details["expira_em"].is_i64());
+    let senha = format!("{preview}/senha");
+    assert_eq!(
+        send(
+            app,
+            Method::POST,
+            &senha,
+            None,
+            json!({"nova":"nova senha de teste","aparelho":"PC"})
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    let (status, recovered) = send(
+        app,
+        Method::POST,
+        &senha,
+        None,
+        json!({"login":"novo.login","nova":"nova senha de teste","aparelho":"PC"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(id(&recovered), id(&member));
+    assert_eq!(
+        send(app, Method::GET, &preview, None, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::GET,
+            "/api/eu",
+            Some(session(&member)),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        pair_device(app, old_pairing).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+fn passkey_request(
+    path: &str,
+    session: Option<&str>,
+    ceremony: Option<&str>,
+    value: Value,
+) -> Request<Body> {
+    let mut req = request(
+        Method::POST,
+        path,
+        None,
+        Body::from(value.to_string()),
+        "192.0.2.40:1234".parse().unwrap(),
+    );
+    req.headers_mut()
+        .insert(auth::WEB_HEADER, "1".parse().unwrap());
+    req.headers_mut()
+        .insert(header::ORIGIN, "https://example.test".parse().unwrap());
+    if let Some(token) = session {
+        req.headers_mut().append(
+            header::COOKIE,
+            format!("{}={token}", auth::COOKIE).parse().unwrap(),
+        );
+    }
+    if let Some(ceremony) = ceremony {
+        req.headers_mut()
+            .append(header::COOKIE, ceremony.parse().unwrap());
+    }
+    req
+}
+
+async fn passkey_options(app: &Router, path: &str, session: Option<&str>) -> (String, Value) {
+    let response = app
+        .clone()
+        .oneshot(passkey_request(path, session, None, json!({})))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let cookie = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|value| value.to_str().unwrap())
+        .find(|cookie| cookie.starts_with("__Host-stackcall_cerimonia="))
+        .unwrap();
+    let (pair, attributes) = cookie.split_once("; ").unwrap();
+    for required in [
+        "Path=/",
+        "Secure",
+        "HttpOnly",
+        "SameSite=Strict",
+        "Max-Age=120",
+    ] {
+        assert!(
+            attributes
+                .split("; ")
+                .any(|attribute| attribute == required)
+        );
+    }
+    let pair = pair.to_owned();
+    let options: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 32 * 1024).await.unwrap()).unwrap();
+    assert!(options.get("cerimonia").is_none());
+    assert_eq!(options["publicKey"]["timeout"], 120_000);
+    assert!(options["publicKey"]["challenge"].is_string());
+    (pair, options)
+}
+
+#[tokio::test]
+async fn passkey_ceremony_is_single_use_bound_to_session_and_rejects_another_origin() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let first = session(&owner);
+    let (_, other_device) = pair_device(app, device_code(app, first).await).await;
+    let next = session(&other_device);
+    let start = "/api/conta/passkeys/opcoes";
+    let register = "/api/conta/passkeys";
+    let (cookie, options) = passkey_options(app, start, Some(first)).await;
+    assert_eq!(options["publicKey"]["rp"]["id"], "example.test");
+    let selection = &options["publicKey"]["authenticatorSelection"];
+    assert_eq!(selection["residentKey"], "required");
+    assert_eq!(selection["userVerification"], "required");
+    let registration = |session: &str, cookie: &str| {
+        passkey_request(
+            register,
+            Some(session),
+            Some(cookie),
+            json!({"credencial":{}, "nome":"Autenticador"}),
+        )
+    };
+    assert_eq!(
+        result(app, registration(next, &cookie)).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+
+    let (cookie, _) = passkey_options(app, start, Some(first)).await;
+    let (a, b) = tokio::join!(
+        result(app, registration(first, &cookie)),
+        result(app, registration(first, &cookie))
+    );
+    assert!(
+        [
+            (StatusCode::BAD_REQUEST, StatusCode::UNAUTHORIZED),
+            (StatusCode::UNAUTHORIZED, StatusCode::BAD_REQUEST)
+        ]
+        .contains(&(a.0, b.0))
+    );
+
+    let mut other_origin = passkey_request(start, Some(first), None, json!({}));
+    other_origin.headers_mut().insert(
+        header::ORIGIN,
+        "https://outra.example.test".parse().unwrap(),
+    );
+    assert_eq!(result(app, other_origin).await.0, StatusCode::FORBIDDEN);
+    let (cookie, discoverable) = passkey_options(app, "/api/entrar/passkey/opcoes", None).await;
+    assert_eq!(discoverable["publicKey"]["userVerification"], "required");
+    assert!(
+        discoverable["publicKey"]["allowCredentials"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    );
+    assert_eq!(
+        result(app, registration(first, &cookie)).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn passkey_challenge_expires_and_registration_reports_only_public_metadata() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let member = member(app, session(&owner)).await;
+    let token = session(&owner);
+    tokio::time::pause();
+    let (cookie, _) = passkey_options(app, "/api/conta/passkeys/opcoes", Some(token)).await;
+    tokio::time::advance(Duration::from_secs(120)).await;
+    assert_eq!(
+        result(
+            app,
+            passkey_request(
+                "/api/conta/passkeys",
+                Some(token),
+                Some(&cookie),
+                json!({"credencial":{}, "nome":"Autenticador"})
+            )
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    tokio::time::resume();
+
+    let key_id = auth::id();
+    fixture
+        .config
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO passkeys (id, usuario_id, credential_id, chave_publica, contador, nome)
+         VALUES (?1, ?2, X'12', X'34', 0, 'Autenticador')",
+            rusqlite::params![key_id, id(&owner)],
+        )
+        .unwrap();
+    let (status, list) = send(
+        app,
+        Method::GET,
+        "/api/conta/passkeys",
+        Some(token),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list[0].as_object().unwrap().len(), 4);
+    assert_eq!(list[0]["id"], key_id);
+    assert_eq!(list[0]["ultimo_uso"], Value::Null);
+    let path = format!("/api/conta/passkeys/{key_id}");
+    assert_eq!(
+        send(
+            app,
+            Method::DELETE,
+            &path,
+            Some(session(&member)),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(app, Method::DELETE, &path, Some(token), Value::Null)
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::PUT,
+            "/api/conta/login",
+            Some(token),
+            json!({"login":"rafa.teste"})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::PUT,
+            "/api/conta/senha",
+            Some(token),
+            json!({"nova":"senha da fixture"})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(app, Method::DELETE, &path, Some(token), Value::Null)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn passkey_recovery_ceremony_cannot_be_reused_and_error_preserves_link() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let target = member(app, session(&owner)).await;
+    let (status, recovery) = send(
+        app,
+        Method::POST,
+        &format!("/api/pessoas/{}/recuperacao", id(&target)),
+        Some(session(&owner)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let link = Url::parse(recovery["url"].as_str().unwrap()).unwrap();
+    let code = link.path().strip_prefix("/r/").unwrap();
+    let preview = format!("/api/recuperacoes/{code}");
+    let path = format!("{preview}/passkey");
+    let (cookie, _) = passkey_options(app, &format!("{path}/opcoes"), None).await;
+    let request = || {
+        passkey_request(
+            &path,
+            None,
+            Some(&cookie),
+            json!({"credencial":{}, "aparelho":"PC", "web":true}),
+        )
+    };
+    assert_eq!(result(app, request()).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(result(app, request()).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        send(app, Method::GET, &preview, None, Value::Null).await.0,
+        StatusCode::OK
+    );
 }
 
 async fn make_invite(app: &Router, owner: &str) -> Value {
@@ -581,6 +1166,196 @@ async fn make_invite(app: &Router, owner: &str) -> Value {
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(invite["usos_max"], 1);
     invite
+}
+
+#[tokio::test]
+async fn invite_login_conflict_keeps_invite_available_and_login_is_private() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let token = Some(session(&owner));
+    assert_eq!(
+        send(
+            app,
+            Method::PUT,
+            "/api/conta/login",
+            token,
+            json!({"login":"dono.teste"})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    let invite = make_invite(app, session(&owner)).await;
+    let path = format!(
+        "/api/convites/{}/aceitar",
+        invite["codigo"].as_str().unwrap()
+    );
+    let accept = |login: &str| {
+        send(
+            app,
+            Method::POST,
+            &path,
+            None,
+            json!({"nome":"Amigo", "aparelho":"PC", "login":login}),
+        )
+    };
+    assert_eq!(accept("inválido").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(accept("dono.teste").await.0, StatusCode::CONFLICT);
+    let (status, account) = accept("novo.amigo").await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, me) = send(
+        app,
+        Method::GET,
+        "/api/eu",
+        Some(session(&account)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["login"], "novo.amigo");
+    assert_eq!(me["tem_senha"], false);
+    assert_eq!(me["passkeys"], 0);
+    let (status, people) = send(app, Method::GET, "/api/pessoas", token, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let visible = people
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["id"] == id(&account))
+        .unwrap();
+    for field in [
+        "login",
+        "tem_senha",
+        "passkeys",
+        "senha_hash",
+        "credential_id",
+    ] {
+        assert!(visible.get(field).is_none());
+    }
+}
+
+#[tokio::test]
+async fn new_account_methods_forbid_guests_and_recovery_rechecks_issuer_role() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let admin = member(app, session(&owner)).await;
+    let target = member(app, session(&owner)).await;
+    let guest = guest(app, &owner).await;
+    let guest_token = Some(session(&guest));
+    for (method, path, payload) in [
+        (Method::PUT, "/api/conta/login", json!({"login":"visita"})),
+        (
+            Method::PUT,
+            "/api/conta/senha",
+            json!({"nova":"senha longa de teste"}),
+        ),
+        (
+            Method::DELETE,
+            "/api/conta/senha",
+            json!({"atual":"senha longa de teste"}),
+        ),
+        (Method::GET, "/api/conta/passkeys", Value::Null),
+        (Method::POST, "/api/conta/passkeys/opcoes", Value::Null),
+        (
+            Method::POST,
+            "/api/conta/passkeys",
+            json!({"credencial":{},"nome":"PC"}),
+        ),
+        (
+            Method::DELETE,
+            "/api/conta/passkeys/00000000000000000000000000000000",
+            Value::Null,
+        ),
+    ] {
+        assert_eq!(
+            send(app, method, path, guest_token, payload).await.0,
+            StatusCode::FORBIDDEN,
+            "{path}"
+        );
+    }
+    let role = format!("/api/pessoas/{}/cargo", id(&admin));
+    assert_eq!(
+        send(
+            app,
+            Method::PUT,
+            &role,
+            Some(session(&owner)),
+            json!({"cargo":"admin"})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::POST,
+            &format!("/api/pessoas/{}/recuperacao", id(&owner)),
+            Some(session(&admin)),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::POST,
+            &format!("/api/pessoas/{}/recuperacao", id(&guest)),
+            Some(session(&owner)),
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, recovery) = send(
+        app,
+        Method::POST,
+        &format!("/api/pessoas/{}/recuperacao", id(&target)),
+        Some(session(&admin)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let recovery = Url::parse(recovery["url"].as_str().unwrap()).unwrap();
+    let code = recovery.path().strip_prefix("/r/").unwrap();
+    let preview = format!("/api/recuperacoes/{code}");
+    assert_eq!(
+        send(app, Method::GET, &preview, None, Value::Null).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::PUT,
+            &role,
+            Some(session(&owner)),
+            json!({"cargo":"membro"})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(app, Method::GET, &preview, None, Value::Null).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::POST,
+            &format!("{preview}/senha"),
+            None,
+            json!({"login":"fixo", "nova":"senha longa de teste", "aparelho":"PC"})
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]
@@ -593,7 +1368,7 @@ async fn local_recovery_restores_the_same_fixed_account_once_after_all_sessions_
     let (link, deadline) = {
         let mut conn = fixture.config.db.lock().unwrap();
         conn.execute(
-            "UPDATE sessoes SET criado_em = unixepoch() - 90 * 86400 WHERE usuario_id = ?1",
+            "UPDATE sessoes SET ultimo_uso = unixepoch() - 30 * 86400 WHERE usuario_id = ?1",
             [id(&owner)],
         )
         .unwrap();

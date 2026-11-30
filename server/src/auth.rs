@@ -2,7 +2,7 @@ use crate::{Config, db};
 use axum::{
     Json, Router,
     extract::{FromRequestParts, Path, State},
-    http::{Method, StatusCode, header, request::Parts},
+    http::{HeaderValue, Method, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
     routing::{delete, get, post},
 };
@@ -16,10 +16,18 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const SESSION_MAX_AGE: i64 = 90 * 86_400;
+mod codigos;
+mod conta;
+mod limites;
+mod passkeys;
+mod recuperacao;
+mod senha;
+
+pub(crate) use codigos::expire_pending as expire_device_requests;
+pub(crate) use conta::{Accounts, login_conflict, valid_login};
+
 const SESSION_IDLE_AGE: i64 = 30 * 86_400;
-const SESSION_FRESH: &str =
-    "s.criado_em > unixepoch() - :max_age AND s.ultimo_uso > unixepoch() - :idle_age";
+const SESSION_FRESH: &str = "s.ultimo_uso > unixepoch() - :idle_age";
 const ACCOUNT_ACTIVE: &str =
     "u.removido_em IS NULL AND (u.convidado_ate IS NULL OR u.convidado_ate > unixepoch())";
 
@@ -29,6 +37,7 @@ pub struct User {
     pub role: String,
     pub convidado_ate: Option<i64>,
     session_id: String,
+    used_cookie: bool,
     pub(crate) token_hash: [u8; 32],
 }
 
@@ -52,11 +61,16 @@ impl User {
 
     pub fn current_role(&self, conn: &Connection) -> Result<String, StatusCode> {
         conn.query_row(
-            &format!("SELECT u.papel FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id
-                      WHERE s.id = :id AND {SESSION_FRESH} AND {ACCOUNT_ACTIVE}"),
-            named_params! {":id": self.session_id, ":max_age": SESSION_MAX_AGE, ":idle_age": SESSION_IDLE_AGE},
+            &format!(
+                "SELECT u.papel FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id
+                      WHERE s.id = :id AND {SESSION_FRESH} AND {ACCOUNT_ACTIVE}"
+            ),
+            named_params! {":id": self.session_id, ":idle_age": SESSION_IDLE_AGE},
             |row| row.get(0),
-        ).optional().map_err(db::internal)?.ok_or(StatusCode::UNAUTHORIZED)
+        )
+        .optional()
+        .map_err(db::internal)?
+        .ok_or(StatusCode::UNAUTHORIZED)
     }
 
     pub fn ensure_manager(&self, conn: &Connection) -> Result<String, StatusCode> {
@@ -72,11 +86,13 @@ impl User {
     pub fn ensure_active(&self, conn: &Connection) -> Result<(), StatusCode> {
         let active: bool = conn
             .query_row(
-                &format!("SELECT EXISTS (
+                &format!(
+                    "SELECT EXISTS (
                 SELECT 1 FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id
                 WHERE s.id = :id AND {SESSION_FRESH} AND {ACCOUNT_ACTIVE}
-             )"),
-                named_params! {":id": self.session_id, ":max_age": SESSION_MAX_AGE, ":idle_age": SESSION_IDLE_AGE},
+             )"
+                ),
+                named_params! {":id": self.session_id, ":idle_age": SESSION_IDLE_AGE},
                 |row| row.get(0),
             )
             .map_err(db::internal)?;
@@ -105,6 +121,7 @@ impl FromRequestParts<Arc<Config>> for User {
             .and_then(|value| value.split_once(' '))
             .filter(|(scheme, token)| scheme.eq_ignore_ascii_case("Bearer") && is_hex(token, 64))
             .map(|(_, token)| token.to_owned());
+        let used_cookie = bearer.is_none();
         let token = match bearer {
             Some(token) => token,
             None => {
@@ -122,12 +139,14 @@ impl FromRequestParts<Arc<Config>> for User {
         db::run(config.clone(), move |conn| {
             let (session_id, user_id): (String, String) = conn
                 .query_row(
-                    &format!("UPDATE sessoes AS s SET ultimo_uso = unixepoch()
+                    &format!(
+                        "UPDATE sessoes AS s SET ultimo_uso = unixepoch()
                  WHERE s.token_hash = :hash AND {SESSION_FRESH} AND EXISTS (
                      SELECT 1 FROM usuarios u WHERE u.id = s.usuario_id AND {ACCOUNT_ACTIVE}
                  )
-                 RETURNING id, usuario_id"),
-                    named_params! {":hash": token_hash, ":max_age": SESSION_MAX_AGE, ":idle_age": SESSION_IDLE_AGE},
+                 RETURNING id, usuario_id"
+                    ),
+                    named_params! {":hash": token_hash, ":idle_age": SESSION_IDLE_AGE},
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()
@@ -143,6 +162,7 @@ impl FromRequestParts<Arc<Config>> for User {
             Ok(Self {
                 id: user_id,
                 session_id,
+                used_cookie,
                 role,
                 convidado_ate,
                 token_hash,
@@ -154,6 +174,10 @@ impl FromRequestParts<Arc<Config>> for User {
 
 pub fn routes() -> Router<Arc<Config>> {
     Router::new()
+        .merge(conta::routes())
+        .merge(codigos::routes())
+        .merge(passkeys::routes())
+        .merge(recuperacao::routes())
         .route("/api/eu", get(me))
         .route("/api/eu/aparelhos", get(list_devices))
         .route("/api/eu/aparelhos/{id}", delete(remove_device))
@@ -269,6 +293,50 @@ fn session_cookie(parts: &Parts) -> Option<String> {
         .map(|(_, value)| value.to_owned())
 }
 
+fn cookie_header(token: &str, deadline: Option<i64>) -> HeaderValue {
+    let max_age = deadline.map_or(SESSION_IDLE_AGE, |deadline| {
+        (deadline - unix_now()).clamp(0, SESSION_IDLE_AGE)
+    });
+    HeaderValue::from_str(&format!(
+        "{COOKIE}={token}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={max_age}"
+    ))
+    .expect("hex session and bounded max-age")
+}
+
+pub(super) struct CookieUse {
+    session_id: String,
+    token: String,
+}
+
+impl User {
+    pub(super) fn cookie_use(&self, parts: &Parts) -> Option<CookieUse> {
+        self.used_cookie
+            .then(|| session_cookie(parts))
+            .flatten()
+            .map(|token| CookieUse {
+                session_id: self.session_id.clone(),
+                token,
+            })
+    }
+}
+
+pub(super) async fn renew_cookie(
+    config: Arc<Config>,
+    cookie: CookieUse,
+) -> Result<Option<HeaderValue>, StatusCode> {
+    db::run(config, move |conn| {
+        let deadline: Option<Option<i64>> = conn.query_row(
+            &format!("UPDATE sessoes AS s SET cookie_renovado_em = unixepoch()
+                      WHERE s.id = :id AND s.cookie_renovado_em <= unixepoch() - 86400 AND {SESSION_FRESH}
+                        AND EXISTS (SELECT 1 FROM usuarios u WHERE u.id = s.usuario_id AND {ACCOUNT_ACTIVE})
+                      RETURNING (SELECT convidado_ate FROM usuarios WHERE id = usuario_id)"),
+            named_params! {":id": cookie.session_id, ":idle_age": SESSION_IDLE_AGE},
+            |row| row.get(0),
+        ).optional().map_err(db::internal)?;
+        Ok(deadline.map(|deadline| cookie_header(&cookie.token, deadline)))
+    }).await
+}
+
 /// Desktop apps get the token in the body (they keep it in the system vault); the browser gets
 /// an HttpOnly cookie instead and never sees the token.
 pub fn deliver(
@@ -277,12 +345,7 @@ pub fn deliver(
     web: bool,
     invite_room: Option<Option<String>>,
 ) -> Response {
-    let max_age = session
-        .usuario
-        .convidado_ate
-        .map_or(SESSION_MAX_AGE, |deadline| {
-            (deadline - unix_now()).clamp(0, SESSION_MAX_AGE)
-        });
+    let deadline = session.usuario.convidado_ate;
     let mut body = json!({"usuario": session.usuario});
     if let Some(room) = invite_room {
         body["sala_id"] = json!(room);
@@ -291,10 +354,7 @@ pub fn deliver(
         body["sessao"] = json!(session.sessao);
         return (status, Json(body)).into_response();
     }
-    let cookie = format!(
-        "{COOKIE}={}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age={max_age}",
-        session.sessao
-    );
+    let cookie = cookie_header(&session.sessao, deadline);
     (status, [(header::SET_COOKIE, cookie)], Json(body)).into_response()
 }
 
@@ -303,20 +363,25 @@ pub fn issue_session(conn: &Connection, user: &str, device: &str) -> rusqlite::R
     let usuario = profile(conn, user)?;
     conn.execute(
         &format!("DELETE FROM sessoes AS s WHERE NOT ({SESSION_FRESH})"),
-        named_params! {":max_age": SESSION_MAX_AGE, ":idle_age": SESSION_IDLE_AGE},
+        named_params! {":idle_age": SESSION_IDLE_AGE},
     )?;
     conn.execute(
-        "INSERT INTO sessoes (id, usuario_id, token_hash, nome_aparelho, criado_em, ultimo_uso)
-         VALUES (?1, ?2, ?3, ?4, unixepoch(), unixepoch())",
+        "INSERT INTO sessoes (id, usuario_id, token_hash, nome_aparelho, criado_em, ultimo_uso, cookie_renovado_em)
+         VALUES (?1, ?2, ?3, ?4, unixepoch(), unixepoch(), unixepoch())",
         params![id(), user, hash(&sessao), device],
     )?;
     Ok(Session { sessao, usuario })
 }
 
-async fn me(State(config): State<Arc<Config>>, user: User) -> Result<Json<Profile>, StatusCode> {
+async fn me(
+    State(config): State<Arc<Config>>,
+    user: User,
+) -> Result<Json<conta::MyProfile>, StatusCode> {
     db::run(config, move |conn| {
         user.ensure_active(conn)?;
-        profile(conn, &user.id).map(Json).map_err(db::internal)
+        conta::my_profile(conn, &user.id)
+            .map(Json)
+            .map_err(db::internal)
     })
     .await
 }
@@ -342,7 +407,7 @@ async fn list_devices(
              ORDER BY s.ultimo_uso DESC, s.id",
         )).map_err(db::internal)?;
         let devices = query.query_map(
-            named_params! {":current": user.session_id, ":user": user.id, ":max_age": SESSION_MAX_AGE, ":idle_age": SESSION_IDLE_AGE},
+            named_params! {":current": user.session_id, ":user": user.id, ":idle_age": SESSION_IDLE_AGE},
             |row| Ok(Device {
                 id: row.get(0)?,
                 nome_aparelho: row.get(1)?,
@@ -421,16 +486,9 @@ fn create_device_link(
         "INSERT INTO logins_aparelho (id, usuario_id, codigo_hash, expira_em, sessao_origem_id)
          VALUES (?1, ?2, ?3, min(
             unixepoch() + 600,
-            COALESCE((SELECT criado_em + ?5 FROM sessoes WHERE id = ?4), unixepoch() + 600),
             COALESCE((SELECT convidado_ate FROM usuarios WHERE id = ?2), unixepoch() + 600)
          ), ?4) RETURNING expira_em",
-        params![
-            id(),
-            user_id,
-            hash(&codigo),
-            source_session,
-            SESSION_MAX_AGE
-        ],
+        params![id(), user_id, hash(&codigo), source_session],
         |row| row.get(0),
     )?;
     let mut url = url::Url::parse("stackcall://aparelho").expect("valid deep link");
@@ -517,7 +575,7 @@ async fn exchange(
                             ))
                  )
              RETURNING usuario_id"),
-                named_params! {":hash": hash(&input.codigo), ":max_age": SESSION_MAX_AGE, ":idle_age": SESSION_IDLE_AGE},
+                named_params! {":hash": hash(&input.codigo), ":idle_age": SESSION_IDLE_AGE},
                 |row| row.get(0),
             )
             .optional()

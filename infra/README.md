@@ -99,6 +99,12 @@ Execute a recuperação diretamente no terminal, com entrada e saída interativa
 
 Em instalação nova, o instalador interativo exibe o convite inicial depois da checagem de saúde. Para uma instalação ainda sem contas, use o mesmo projeto e arquivos Compose, em terminal interativo, com `docker compose exec porteiro porteiro convite-inicial`. Uma nova emissão substitui o convite inicial anterior. Se um convite ainda válido apareceu em log de uma versão antiga, emita outro pelo terminal. Os Caddyfiles omitem dos logs de acesso os caminhos que carregam código de convite. Aplique a mesma regra em proxy próprio e entregue o link diretamente ao dono.
 
+### Passkeys e recuperação de conta
+
+Configure `SERVIDOR_URL` com o endereço público HTTPS usado pelo navegador. A passkey fica vinculada ao hostname e a cerimônia aceita apenas a origem configurada. Ao planejar trocar de hostname, confirme primeiro os métodos de entrada por senha ou de recuperação. Em LAN acessada por IP, use senha ou pareamento. Para testar passkeys na própria máquina, use o hostname `localhost`.
+
+Se usar proxy próprio, encaminhe `/r/*` ao porteiro. Omita dos logs de acesso `/r/*`, `/api/recuperacoes/*` e `/api/aparelhos/autorizar/*`. Esses caminhos carregam códigos de autorização. O dono sem outro método de acesso pode usar `docker compose exec porteiro porteiro recuperar-aparelho` em um terminal interativo.
+
 ## Compatibilidade com o app 0.8.0
 
 As três chaves são independentes. Use `true` ou `false` no `.env` privado e recrie o porteiro para aplicar. Ausentes ou `false`, os caminhos usados pela 0.8.0 continuam disponíveis.

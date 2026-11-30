@@ -13,7 +13,7 @@ stackcall.80-190-79-129.sslip.io {
 	}
 
 	@livekit path /rtc /rtc/*
-	@credenciais path /rtc /rtc/* /c/* /api/convites/*
+	@credenciais path /rtc /rtc/* /c/* /r/* /api/convites/* /api/recuperacoes/* /api/aparelhos/autorizar/*
 	log_skip @credenciais
 	handle @livekit {
 		# O SDK acrescenta /rtc (ou /rtc/v1) a URL retornada pelo porteiro.
@@ -39,7 +39,7 @@ stackcall.80-190-79-129.sslip.io {
 		}
 	}
 
-	@api path /api/* /c/* /media/* /app /app/*
+	@api path /api/* /c/* /r/* /media/* /app /app/*
 	handle @api {
 		reverse_proxy 127.0.0.1:8100 {
 			header_up X-Forwarded-For {http.request.remote.host}

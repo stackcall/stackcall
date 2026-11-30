@@ -5,7 +5,7 @@ header {
 }
 
 @livekit path /rtc /rtc/*
-@credenciais path /rtc /rtc/* /c/* /api/convites/*
+@credenciais path /rtc /rtc/* /c/* /r/* /api/convites/* /api/recuperacoes/* /api/aparelhos/autorizar/*
 log_skip @credenciais
 handle @livekit {
 	@sdk path /rtc/rtc /rtc/rtc/*
@@ -30,7 +30,7 @@ handle @livekit {
 	}
 }
 
-@porteiro path /api/* /c/* /media/* /app /app/*
+@porteiro path /api/* /c/* /r/* /media/* /app /app/*
 handle @porteiro {
 	reverse_proxy porteiro:8100
 }

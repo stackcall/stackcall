@@ -140,7 +140,7 @@ async fn upload(
         }
         allow(
             &config.uploads.legacy_attempts,
-            client_ip(&config, peer, &request)?.into(),
+            client_ip(&config, peer, request.headers())?.into(),
             60,
         )?;
         false

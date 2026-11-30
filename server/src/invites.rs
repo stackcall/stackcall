@@ -243,6 +243,7 @@ async fn preview(
 #[derive(Deserialize)]
 struct Join {
     nome: String,
+    login: Option<String>,
     aparelho: Option<String>,
     #[serde(default)]
     web: bool,
@@ -260,6 +261,13 @@ async fn accept(
             .is_some_and(|value| value == "1");
     let name = input.nome.trim().to_owned();
     if !valid_name(&name) {
+        return Err(InviteError(StatusCode::BAD_REQUEST));
+    }
+    if input
+        .login
+        .as_deref()
+        .is_some_and(|login| !auth::valid_login(login))
+    {
         return Err(InviteError(StatusCode::BAD_REQUEST));
     }
     let device = auth::device(
@@ -286,12 +294,15 @@ async fn accept(
             .ok_or(StatusCode::NOT_FOUND)?;
         let id = auth::id();
         let role = if initial && !guest { "dono" } else { "membro" };
+        if guest && input.login.is_some() {
+            return Err(StatusCode::BAD_REQUEST);
+        }
         tx.execute(
-            "INSERT INTO usuarios (id, nome, papel, criado_em, convidado_ate)
-             VALUES (?1, ?2, ?3, unixepoch(), CASE WHEN ?4 THEN unixepoch() + ?5 END)",
-            params![id, name, role, guest, DAY],
+            "INSERT INTO usuarios (id, nome, papel, criado_em, convidado_ate, login)
+             VALUES (?1, ?2, ?3, unixepoch(), CASE WHEN ?4 THEN unixepoch() + ?5 END, ?6)",
+            params![id, name, role, guest, DAY, input.login],
         )
-        .map_err(db::internal)?;
+        .map_err(auth::login_conflict)?;
         let session = auth::issue_session(&tx, &id, &device).map_err(db::internal)?;
         tx.commit().map_err(db::internal)?;
         Ok(auth::deliver(StatusCode::CREATED, session, web, Some(room)))
