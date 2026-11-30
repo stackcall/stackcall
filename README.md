@@ -18,22 +18,35 @@ A primeira entrada é por convite: alguém do grupo manda o link. Depois, a cont
 
 Perdeu todas as formas de entrar? Peça ao dono do servidor (ou a um admin) um link de recuperação em Membros. Ele vale 24 h e uma vez só, e troca as formas antigas de entrar.
 
-### Transmitir e falar: Windows
+Escolha o caminho do seu aparelho:
 
-1. Baixe o instalador (`.exe`) da [última versão](https://github.com/stackcall/releases/releases/latest).
+| Aparelho | Fala e assiste | Transmite a tela | Som do jogo na transmissão |
+|---|---|---|---|
+| App do Windows | sim | sim, com a placa de vídeo | sim |
+| Navegador do computador (Mac, Linux ou Windows) | sim | sim | não |
+| Celular (navegador) | sim | não | — |
+
+### Windows: app
+
+1. Na [página de versões](https://github.com/stackcall/releases/releases/latest), baixe o arquivo que termina em `_x64-setup.exe`.
 2. O instalador ainda não é assinado. Se o Windows mostrar o aviso do SmartScreen, clique em **Mais informações** e depois em **Executar assim mesmo**.
-3. O PC com o **Smart App Control** ligado bloqueia o instalador. Nesse caso, use o celular ou o navegador para assistir e falar.
-4. Abra o Stackcall, escolha **Tenho um link de convite**, cole o link, escreva o seu nome e entre. Quem já tem conta usa **Entrar pelo navegador** ou **Entrar com usuário e senha**.
+3. O PC com o **Smart App Control** ligado bloqueia o instalador. Nesse caso, use o navegador.
+4. Abra o link do convite neste PC: o app entra sozinho. Ou abra o Stackcall, escolha **Tenho um link de convite** e cole o link. Quem já tem conta usa **Entrar pelo navegador** ou **Entrar com usuário e senha**.
 
 Para transmitir, a placa de vídeo precisa codificar por hardware (NVIDIA NVENC, AMD AMF ou Intel Quick Sync). Na primeira vez, o app testa a placa por 15 segundos e mostra as qualidades que o seu PC segura.
 
-### Assistir e falar: celular ou navegador
+### Mac, Linux ou qualquer computador: navegador
 
 1. Abra o link do convite no navegador. Não precisa instalar nada.
-2. No iPhone, use o Safari. Para receber os avisos do Bora? e das cutucadas, toque em **Compartilhar** › **Adicionar à Tela de Início** e abra pelo ícone.
-3. No Android, use o Chrome.
+2. Na sala, **Transmitir** compartilha a tela ou uma janela, sem o som do jogo.
 
-O navegador do computador fala, assiste e transmite a tela, mas sem o som do jogo. O celular fala e assiste, sem transmitir. A transmissão com o som do jogo e com a placa de vídeo é só pelo app do Windows.
+### Celular: navegador
+
+1. Abra o link do convite no navegador. No iPhone, use o Safari; no Android, o Chrome.
+2. Para receber os avisos do Bora? e das cutucadas no iPhone, toque em **Compartilhar** › **Adicionar à Tela de Início** e abra pelo ícone.
+3. O celular fala e assiste, mas não transmite.
+
+Dentro do Stackcall, **Configurações › Como usar** explica cada função para o aparelho em uso. A busca de Configurações e a paleta (Ctrl+K, ou ⌘K no Mac) também acham as funções pelo nome.
 
 ## Estrutura
 
