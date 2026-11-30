@@ -1,5 +1,57 @@
 [
   {
+    "version": "0.11.0",
+    "date": "2026-11-30",
+    "categories": [
+      {
+        "name": "Novidades",
+        "items": [
+          {
+            "message": "Barra de servidores à esquerda: entre em vários servidores Stackcall (o seu e o de amigos) e troque com um clique",
+            "breaking": false
+          },
+          {
+            "message": "Nova organização da sala: salas com quem está em cada uma, palco com toda a altura e conversa fixa à direita",
+            "breaking": false
+          },
+          {
+            "message": "Convite de outro servidor pelo botão +, e cutucadas e Bora? de outros servidores aparecem com o nome do servidor",
+            "breaking": false
+          },
+          {
+            "message": "Ao entrar num servidor novo, o app oferece usar o seu nome e foto",
+            "breaking": false
+          },
+          {
+            "message": "Baixar o app e versões: link do GitHub, notas de cada versão e \"Copiar link para baixar o app\" em Sobre, Convidar e Como usar",
+            "breaking": false
+          },
+          {
+            "message": "Configurações › Segurança: baixar os seus dados e excluir a sua conta",
+            "breaking": false
+          }
+        ]
+      },
+      {
+        "name": "Correções",
+        "items": [
+          {
+            "message": "Telas mais limpas: ajustes agrupados, Segurança em 2 blocos e menos repetição em Sobre, Clipes, Saguão e na barra de quem fala",
+            "breaking": false
+          },
+          {
+            "message": "A faixa de pessoas e o \"no ar\" não somem mais quando a janela do Stackcall fica atrás do jogo",
+            "breaking": false
+          },
+          {
+            "message": "Trocar de servidor durante uma call pergunta antes de sair dela",
+            "breaking": false
+          }
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.10.0",
     "date": "2026-11-30",
     "categories": [
