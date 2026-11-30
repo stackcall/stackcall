@@ -81,3 +81,12 @@ export function codigoRecuperacao(): string | null {
   history.replaceState(null, '', location.pathname + location.search);
   return codigo;
 }
+
+/** Same server for two addresses ("https://x/" and "https://x" are one); a bad address never matches. */
+export function mesmaOrigem(a: string, b: string | null) {
+  try {
+    return !!b && new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+}

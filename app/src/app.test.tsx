@@ -84,3 +84,20 @@ test('session over: goes to the entry screen with a notice; the call stays only 
   await userEvent.click(screen.getByRole('button', { name: 'Sair da voz' }));
   expect(screen.queryByRole('button', { name: 'Sair da sala', hidden: true })).not.toBeInTheDocument();
 });
+
+test('a session lost on another saved server does not drop the open one', async () => {
+  vi.stubGlobal('isTauri', true);
+  mockIPC(() => null, { shouldMockEvents: true });
+  onTestFinished(() => {
+    clearMocks();
+    vi.unstubAllGlobals();
+  });
+  render(<App />);
+  await screen.findByRole('button', { name: 'Sair da sala' });
+  await act(() => emit('sessao-encerrada', { origem: 'https://outra.turma' }));
+  expect(screen.queryByText(/Sua sessão neste aparelho acabou/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Sair da sala' })).toBeVisible();
+  // The open server's own origin still ends the session.
+  await act(() => emit('sessao-encerrada', { origem: 'https://galera.exemplo' }));
+  expect(await screen.findByText(/Sua sessão neste aparelho acabou/)).toBeInTheDocument();
+});
