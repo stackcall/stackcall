@@ -428,13 +428,13 @@ function Membros({ servidor, eu, pessoas, onPessoas }: { servidor: Servidor; eu:
       <div className="barra">Pessoas<span className="ml-auto font-medium">{pessoas.length}</span></div>
       <ul className="m-0 flex list-none flex-col p-4">
         {pessoas.map((p) => (
-          <li key={p.id} className="flex min-h-11 items-center gap-3 border-t border-borda py-1.5 first:border-t-0">
+          <li key={p.id} className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-2 border-t border-borda py-1.5 first:border-t-0">
             <Avatar pessoa={p} tamanho={32} />
             <b>{p.nome}</b>
             {p.convidadoAte != null ? <SeloConvidado ate={p.convidadoAte} /> : <span className="rotulo">{p.papel}</span>}
             {p.id !== eu.id && p.papel !== 'dono' && (
               confirmar?.id === p.id ? (
-                <span className="ml-auto flex items-center gap-2">
+                <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
                   {confirmar.acao === 'remover' ? (
                     <button type="button" className="btn border-perigo text-perigo" onClick={async () => {
                       setErro(undefined);
@@ -452,7 +452,7 @@ function Membros({ servidor, eu, pessoas, onPessoas }: { servidor: Servidor; eu:
                   <button type="button" className="btn" onClick={() => setConfirmar(null)}>Cancelar</button>
                 </span>
               ) : (
-                <span className="ml-auto flex gap-2">
+                <span className="ml-auto flex flex-wrap justify-end gap-2">
                   {/* A guest is not promoted: their access ends in 24 h. */}
                   {dono && p.convidadoAte == null && (
                     <button type="button" className="btn" aria-label={p.papel === 'admin' ? `Tornar ${p.nome} membro` : `Tornar ${p.nome} admin`}

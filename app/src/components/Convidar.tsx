@@ -13,7 +13,8 @@ const TIPOS: { id: TipoConvite; nome: string; texto: string }[] = [
 
 const validade = (c: Convite) => {
   const ate = new Date(c.expiraEm);
-  const quando = Number.isNaN(ate.getTime()) ? '' : ` até ${ate.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`;
+  const quando = Number.isNaN(ate.getTime()) ? ''
+    : ` até ${ate.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })} às ${ate.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
   return `Vale ${c.usosMax === 1 ? 'uma vez' : `para ${c.usosMax} pessoas`}${quando}.`;
 };
 
