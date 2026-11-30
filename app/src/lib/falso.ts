@@ -101,6 +101,7 @@ export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
     linkAparelho: async () => (exigeSessao(), `stackcall://aparelho?servidor=${encodeURIComponent(url)}&codigo=aparelho${Math.random().toString(36).slice(2, 10)}`),
     entrarAparelho: async () => (await espera(), entrar(eu.nome)),
     aparelhos: async () => (await espera(), exigeSessao(), aparelhos.map((a) => ({ ...a }))),
+    autorizarUpload: async () => null,
     removerAparelho: async (id) => {
       await espera();
       exigeSessao();

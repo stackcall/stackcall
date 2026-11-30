@@ -20,6 +20,8 @@ type Props = {
   fallback?: boolean;
   /** Bumped by the "Entrar no ar" global shortcut while this screen is open: confirms the saved choice. */
   confirmar?: number;
+  /** Upload test ticket from the porteiro (Servidor.autorizarUpload). */
+  autorizarUpload?(): Promise<string | null>;
 };
 
 /** Same text as `UNAVAILABLE` in app/src-tauri/src/sidecar.rs: the core is missing on this machine. */
@@ -43,7 +45,7 @@ function readJson<T>(key: string): T | null {
   }
 }
 
-export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, onNativeStart, fallback, confirmar = 0 }: Props) {
+export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, onNativeStart, fallback, confirmar = 0, autorizarUpload }: Props) {
   const canNative = demo || (isTauri() && !!onNativeStart);
   const [reserva, setReserva] = useState<string | null>(() =>
     fallback ? 'A transmissão nativa falhou nesta sessão.' : canNative ? null : '');
@@ -71,7 +73,7 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
   async function runUpload(refazer = false) {
     if (demo) return;
     setUpload('testing');
-    setUpload(await uploadMedido(server, refazer));
+    setUpload(await uploadMedido(server, refazer, autorizarUpload));
   }
 
   async function loadSources() {

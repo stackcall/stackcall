@@ -100,3 +100,25 @@ test('my devices follow the porteiro contract: GET /api/eu/aparelhos and DELETE 
   await s.removerAparelho('a/1');
   expect(calls.map((c) => `${c.metodo} ${c.rota}`)).toEqual(['GET /api/eu/aparelhos', 'DELETE /api/eu/aparelhos/a%2F1']);
 });
+
+test('upload test ticket: POST /api/upload-test/autorizacao; 404 means an older server without tickets', async () => {
+  const { s, calls } = await servidorCom(() => ({ status: 200, corpo: { token: 'tk', expira_em: 20 } }));
+  expect(await s.autorizarUpload()).toBe('tk');
+  expect(calls[0]).toMatchObject({ metodo: 'POST', rota: '/api/upload-test/autorizacao' });
+  const antigo = await servidorCom(() => ({ status: 404 }));
+  expect(await antigo.s.autorizarUpload()).toBeNull();
+  const cheio = await servidorCom(() => ({ status: 429 }));
+  await expect(cheio.s.autorizarUpload()).rejects.toMatchObject({ status: 429 });
+});
+
+test('a refused ticket ends the measurement as "sem resposta" without sending samples', async () => {
+  const { uploadMedido } = await import('./servidor');
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  localStorage.removeItem('stackcall.upload');
+  const autorizar = vi.fn().mockRejectedValue(new Error('429'));
+  expect(await uploadMedido('https://b.test', true, autorizar)).toBeNull();
+  expect(autorizar).toHaveBeenCalledOnce();
+  expect(fetch).not.toHaveBeenCalled();
+});

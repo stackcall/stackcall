@@ -28,3 +28,27 @@ test('upload test returns null when the server refuses', async () => {
   onTestFinished(() => { vi.unstubAllGlobals(); });
   expect(await medirUpload('https://srv.test', 0.1)).toBeNull();
 });
+
+test('a ticket goes as Bearer on every sample of the same test', async () => {
+  const auth: (string | null)[] = [];
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    auth.push(new Headers(init.headers).get('authorization'));
+    await new Promise((r) => setTimeout(r, 10));
+    return new Response(JSON.stringify({ bytes: 1, ms: 1 }), { status: 200 });
+  });
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  expect(await medirUpload('https://srv.test', 0.05, 'tk1')).toBeGreaterThan(0);
+  expect(auth.length).toBeGreaterThanOrEqual(2); // both connections, at least one sample each
+  expect(new Set(auth)).toEqual(new Set(['Bearer tk1']));
+});
+
+test('no ticket (older server): no Authorization header', async () => {
+  const auth: (string | null)[] = [];
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    auth.push(new Headers(init.headers).get('authorization'));
+    return new Response(null, { status: 204 });
+  });
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  await medirUpload('https://srv.test', 0.02, null);
+  expect(new Set(auth)).toEqual(new Set([null]));
+});
