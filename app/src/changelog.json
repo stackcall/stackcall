@@ -1,5 +1,89 @@
 [
   {
+    "version": "0.9.0",
+    "date": "2026-11-30",
+    "categories": [
+      {
+        "name": "Novidades",
+        "items": [
+          {
+            "message": "Configurações › Aparelhos mostra onde a sua conta está aberta e remove o que não é seu, como um QR enviado por engano",
+            "breaking": false
+          },
+          {
+            "message": "Primeiros passos no Saguão: testar o microfone, escolher o atalho e testar a placa antes da primeira noite",
+            "breaking": false
+          },
+          {
+            "message": "Cada qualidade de Entrar no ar mostra o codec (AV1 ou H.264), e um 1080p60 em H.264 não fica mais escondido",
+            "breaking": false
+          },
+          {
+            "message": "Diagnóstico da transmissão, no menu Mais de quem transmite, mostra FPS e bitrate por etapa para investigar travadas",
+            "breaking": false
+          },
+          {
+            "message": "Clipes e replay mostram a qualidade e a duração que estão sendo gravadas de verdade",
+            "breaking": false
+          },
+          {
+            "message": "O convite mostra o que já funciona no beta e o que ainda não",
+            "breaking": false
+          },
+          {
+            "message": "Links na conversa abrem no navegador, e a sua mensagem ganha o selo \"você\"",
+            "breaking": false
+          }
+        ]
+      },
+      {
+        "name": "Correções",
+        "items": [
+          {
+            "message": "A transmissão nunca troca sozinha para outro monitor: se a tela escolhida some, a imagem para e só volta com a mesma tela",
+            "breaking": false
+          },
+          {
+            "message": "Se o som do jogo falhar (por exemplo, no Windows 10), a transmissão continua sem o som e avisa",
+            "breaking": false
+          },
+          {
+            "message": "O replay grava o mesmo microfone que você usa na voz",
+            "breaking": false
+          },
+          {
+            "message": "A conversa da sala não some mais quando a conexão volta",
+            "breaking": false
+          },
+          {
+            "message": "Quem é removido do grupo não consegue mais voltar à voz nem à tela",
+            "breaking": false
+          },
+          {
+            "message": "A qualidade se ajusta mais rápido quando a internet de quem transmite cai",
+            "breaking": false
+          },
+          {
+            "message": "O processo de captura não fica rodando depois de fechar o app",
+            "breaking": false
+          },
+          {
+            "message": "A conversa só desce sozinha quando você já está no fim; senão aparece \"N novas\"",
+            "breaking": false
+          },
+          {
+            "message": "Abas navegáveis pelo teclado e leitor de tela, botões maiores no celular e texto de no mínimo 12 px",
+            "breaking": false
+          },
+          {
+            "message": "A atualização do app só é aceita com a versão assinada",
+            "breaking": false
+          }
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.8.0",
     "date": "2026-11-30",
     "categories": [

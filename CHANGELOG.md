@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.9.0
+
+### Novidades
+
+- Configurações › Aparelhos mostra onde a sua conta está aberta e remove o que não é seu, como um QR enviado por engano
+- Primeiros passos no Saguão: testar o microfone, escolher o atalho e testar a placa antes da primeira noite
+- Cada qualidade de Entrar no ar mostra o codec (AV1 ou H.264), e um 1080p60 em H.264 não fica mais escondido
+- Diagnóstico da transmissão, no menu Mais de quem transmite, mostra FPS e bitrate por etapa para investigar travadas
+- Clipes e replay mostram a qualidade e a duração que estão sendo gravadas de verdade
+- O convite mostra o que já funciona no beta e o que ainda não
+- Links na conversa abrem no navegador, e a sua mensagem ganha o selo "você"
+
+### Correções
+
+- A transmissão nunca troca sozinha para outro monitor: se a tela escolhida some, a imagem para e só volta com a mesma tela
+- Se o som do jogo falhar (por exemplo, no Windows 10), a transmissão continua sem o som e avisa
+- O replay grava o mesmo microfone que você usa na voz
+- A conversa da sala não some mais quando a conexão volta
+- Quem é removido do grupo não consegue mais voltar à voz nem à tela
+- A qualidade se ajusta mais rápido quando a internet de quem transmite cai
+- O processo de captura não fica rodando depois de fechar o app
+- A conversa só desce sozinha quando você já está no fim; senão aparece "N novas"
+- Abas navegáveis pelo teclado e leitor de tela, botões maiores no celular e texto de no mínimo 12 px
+- A atualização do app só é aceita com a versão assinada
+
 ## v0.8.0
 
 ### Novidades
