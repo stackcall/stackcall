@@ -196,6 +196,9 @@ pub fn check(code: i32) -> Result<()> {
 
 pub struct Frame(NonNull<AVFrame>);
 
+// The frame header is owned and its FFmpeg buffers are ref-counted across threads.
+unsafe impl Send for Frame {}
+
 impl Frame {
     pub fn empty() -> Result<Self> {
         Ok(Self(NonNull::new(unsafe { av_frame_alloc() }).ok_or_else(
