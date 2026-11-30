@@ -165,6 +165,12 @@ export interface Servidor {
   /** Both replace the old ways in and end the other sessions. `login` is required when the account has none. */
   recuperarPasskey(codigo: string, credencial: unknown): Promise<Usuario>;
   recuperarSenha(codigo: string, nova: string, login?: string): Promise<Usuario>;
+  /** My data as JSON (GET /api/eu/dados), for "Baixar meus dados". */
+  dados(): Promise<unknown>;
+  /** Options to confirm the deletion with one of my passkeys (ceremony in a cookie, like sign-in). */
+  opcoesExclusao(): Promise<unknown>;
+  /** DELETE /api/eu/conta: 204; 403 refused proof; 409 for the owner (transfer ownership first); 429. */
+  excluirConta(prova: { senha_atual: string } | { credencial: unknown }): Promise<void>;
   linkAparelho(): Promise<string>;
   entrarAparelho(codigo: string): Promise<Usuario>;
   /** My devices, most recently used first; the porteiro answers 409 for the current one on DELETE. */
@@ -412,6 +418,9 @@ export function servidorReal(url: string): Servidor {
     },
     opcoesRecuperacao: async (codigo) => opcoesDe(await chamar('POST', `/api/recuperacoes/${c(codigo)}/passkey/opcoes`, {})),
     recuperarPasskey: async (codigo, credencial) => usuarioDe(await chamar('POST', `/api/recuperacoes/${c(codigo)}/passkey`, { credencial, aparelho: nomeAparelho(), web: naWeb() })),
+    dados: async () => chamar('GET', '/api/eu/dados'),
+    opcoesExclusao: async () => opcoesDe(await chamar('POST', '/api/eu/exclusao/passkey/opcoes', {})),
+    excluirConta: async (prova) => void (await chamar('DELETE', '/api/eu/conta', prova)),
     recuperarSenha: async (codigo, nova, login) => usuarioDe(await chamar('POST', `/api/recuperacoes/${c(codigo)}/senha`, { ...(login ? { login } : {}), nova, aparelho: nomeAparelho(), web: naWeb() })),
     linkAparelho: async () => {
       const o = await chamar('POST', '/api/aparelhos/link');

@@ -5,7 +5,7 @@ import { Cabecalho } from '../../components/Controles';
 import { Faixa } from '../../components/Faixa';
 import { dataCurta, usadoEm } from '../../lib/aparelhos';
 import { LOGIN_PATTERN, SENHA_MIN, normalizarLogin } from '../../lib/conta';
-import { FalhaPasskey, criarPasskey, nomePasskey, passkeySuportada } from '../../lib/passkey';
+import { FalhaPasskey, criarPasskey, nomePasskey, passkeySuportada, usarPasskey } from '../../lib/passkey';
 import { ApiError, type PasskeyConta, type Servidor, type Usuario } from '../../lib/servidor';
 
 const textoDe = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -15,7 +15,7 @@ const textoDe = (e: unknown) => (e instanceof Error ? e.message : String(e));
  * WebView cannot use passkeys (it is not the server's origin), so it lists and removes them and
  * sends the person to the web app to create one.
  */
-export function PaginaSeguranca({ servidor, onEu, onSair }: { servidor: Servidor; onEu?(u: Usuario): void; onSair?(): void }) {
+export function PaginaSeguranca({ servidor, onEu, onSair, onExcluida }: { servidor: Servidor; onEu?(u: Usuario): void; onSair?(): void; onExcluida?(): void }) {
   const [eu, setEu] = useState<Usuario | null>(null);
   const [passkeys, setPasskeys] = useState<PasskeyConta[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -43,6 +43,7 @@ export function PaginaSeguranca({ servidor, onEu, onSair }: { servidor: Servidor
           <SecaoUsuario servidor={servidor} login={eu.login ?? null} onMudou={carregar} />
           <SecaoPasskeys servidor={servidor} lista={passkeys} temSenha={!!eu.temSenha} onMudou={carregar} />
           <SecaoSenha servidor={servidor} temSenha={!!eu.temSenha} temLogin={!!eu.login} temPasskey={passkeys.length > 0} onMudou={carregar} />
+          <SecaoDados servidor={servidor} />
           {/* The web has no Servidores page (where the PC signs out), so signing out lives here too. */}
           {onSair && (
             <section data-ajuste="seguranca-sair" className="janela flex flex-col" aria-labelledby="sair-titulo">
@@ -55,6 +56,7 @@ export function PaginaSeguranca({ servidor, onEu, onSair }: { servidor: Servidor
               </div>
             </section>
           )}
+          {onExcluida && <SecaoExcluir servidor={servidor} temSenha={!!eu.temSenha} temPasskey={passkeys.length > 0} onExcluida={onExcluida} />}
         </>
       )}
     </>
@@ -286,6 +288,138 @@ function SecaoSenha({ servidor, temSenha, temLogin, temPasskey, onMudou }: {
           </form>
         )}
         {feito && <p role="status" className="m-0 text-[14px]">{feito}</p>}
+      </div>
+    </section>
+  );
+}
+
+/** "Baixar meus dados": the server's JSON as a file on this device. */
+function SecaoDados({ servidor }: { servidor: Servidor }) {
+  const [estado, setEstado] = useState<'pronto' | 'baixando' | 'feito'>('pronto');
+  const [erro, setErro] = useState<string>();
+  async function baixar() {
+    setEstado('baixando');
+    setErro(undefined);
+    try {
+      const dados = await servidor.dados();
+      const url = URL.createObjectURL(new Blob([JSON.stringify(dados, null, 2)], { type: 'application/json' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'stackcall-dados.json';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      setEstado('feito');
+    } catch (e) {
+      setErro(textoDe(e));
+      setEstado('pronto');
+    }
+  }
+  return (
+    <section data-ajuste="seguranca-dados" className="janela flex flex-col" aria-labelledby="dados-titulo">
+      <h2 id="dados-titulo" className="barra m-0">Seus dados</h2>
+      <div className="flex flex-wrap items-center gap-3 p-4">
+        <span className="min-w-0 flex-1 basis-[240px] text-[14px] text-texto-fraco">Um arquivo com o seu perfil, aparelhos e o que este servidor guarda sobre você.</span>
+        <button type="button" className="btn" disabled={estado === 'baixando'} onClick={() => void baixar()}>
+          {estado === 'baixando' ? 'Preparando…' : 'Baixar meus dados'}
+        </button>
+        {estado === 'feito' && <p role="status" className="m-0 basis-full text-[14px]">Arquivo stackcall-dados.json salvo.</p>}
+        {erro && <p role="alert" className="m-0 basis-full text-perigo">{erro}</p>}
+      </div>
+    </section>
+  );
+}
+
+/**
+ * "Excluir minha conta" (PR #71): says what happens before the confirmation, then asks for the
+ * password or a passkey. The PC has no passkey (its WebView is not the server's origin), so it
+ * sends that confirmation to the web app.
+ */
+function SecaoExcluir({ servidor, temSenha, temPasskey, onExcluida }: { servidor: Servidor; temSenha: boolean; temPasskey: boolean; onExcluida(): void }) {
+  const [aberto, setAberto] = useState(false);
+  const [senha, setSenha] = useState('');
+  const [erro, setErro] = useState<string>();
+  const [dono, setDono] = useState(false);
+  const [ocupado, setOcupado] = useState(false);
+  const desktop = isTauri();
+  const web = `${servidor.url.replace(/\/+$/, '')}/app/`;
+
+  const falhou = (e: unknown) => {
+    setOcupado(false);
+    if (e instanceof FalhaPasskey && e.motivo === 'cancelada') return setErro(e.message);
+    if (e instanceof ApiError && e.status === 409) return setDono(true);
+    setErro(e instanceof ApiError && e.status === 403 ? 'A confirmação não conferiu. Confira a senha ou use a passkey certa.'
+      : e instanceof ApiError && e.status === 429 ? 'Muitas tentativas. Espere um pouco e tente de novo.' : textoDe(e));
+  };
+  async function comSenha(e: FormEvent) {
+    e.preventDefault();
+    setOcupado(true);
+    setErro(undefined);
+    try {
+      await servidor.excluirConta({ senha_atual: senha });
+      onExcluida();
+    } catch (err) {
+      setSenha('');
+      falhou(err);
+    }
+  }
+  async function comPasskey() {
+    setOcupado(true);
+    setErro(undefined);
+    try {
+      await servidor.excluirConta({ credencial: await usarPasskey(await servidor.opcoesExclusao()) });
+      onExcluida();
+    } catch (err) {
+      falhou(err);
+    }
+  }
+
+  return (
+    <section data-ajuste="seguranca-excluir" className="janela flex flex-col" aria-labelledby="excluir-titulo">
+      <h2 id="excluir-titulo" className="barra m-0">Excluir minha conta</h2>
+      <div className="flex flex-col gap-3 p-4">
+        {!aberto ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="min-w-0 flex-1 basis-[240px] text-[14px] text-texto-fraco">Apaga a sua conta neste servidor. Nos outros servidores, ela continua.</span>
+            <button type="button" className="btn border-perigo text-perigo" onClick={() => setAberto(true)}>Excluir minha conta…</button>
+          </div>
+        ) : dono ? (
+          <div role="alert" className="flex flex-col gap-2">
+            <b>Transfira a posse do servidor antes</b>
+            <p className="m-0 text-[14px]">
+              Você é o dono deste servidor. Quem cuida da VPS escolhe um sucessor (um membro fixo com senha ou passkey) e roda{' '}
+              <code className="font-mono">porteiro transferir-dono &lt;id do sucessor&gt;</code>. Depois disso, a exclusão funciona.
+            </p>
+            <button type="button" className="btn self-start" onClick={() => { setAberto(false); setDono(false); }}>Entendi</button>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <p className="m-0 border border-texto bg-superficie-alta px-3 py-2 text-[14px]">
+              <b>Isto não tem volta.</b> A sua conta, as passkeys, a senha e os aparelhos saem deste servidor, e todos os seus aparelhos são desconectados. As cópias de segurança antigas expiram em até 14 dias.
+            </p>
+            {temSenha && (
+              <form onSubmit={comSenha} className="flex flex-col gap-2" aria-label="Confirmar com a senha">
+                <label htmlFor="excluir-senha" className="font-bold">Confirme com a sua senha</label>
+                <div className="flex flex-wrap gap-2">
+                  <input id="excluir-senha" type="password" className="campo min-w-0 flex-1 basis-[200px]" value={senha} onChange={(e) => setSenha(e.target.value)} autoComplete="current-password" />
+                  <button type="submit" className="btn border-perigo text-perigo" disabled={ocupado || !senha}>{ocupado ? 'Excluindo…' : 'Excluir com a senha'}</button>
+                </div>
+              </form>
+            )}
+            {temPasskey && (desktop ? (
+              <div className="flex flex-col gap-1.5">
+                <button type="button" className="btn self-start" onClick={() => void openUrl(web).catch(() => undefined)}>Confirmar com passkey no navegador</button>
+                <span className="text-[13px] text-texto-fraco">O app do PC não usa passkey. No navegador, abra Configurações › Segurança › Excluir minha conta.</span>
+              </div>
+            ) : passkeySuportada() && (
+              <button type="button" className="btn self-start border-perigo text-perigo" disabled={ocupado} onClick={() => void comPasskey()}>
+                {ocupado ? 'Esperando a passkey…' : 'Excluir com a passkey'}
+              </button>
+            ))}
+            {!temSenha && !temPasskey && <p className="m-0 text-[14px]">Para confirmar, crie antes uma senha ou uma passkey acima.</p>}
+            {erro && <p role="alert" className="m-0 text-perigo">{erro}</p>}
+            <button type="button" className="btn btn-fant self-start" disabled={ocupado} onClick={() => { setAberto(false); setErro(undefined); setSenha(''); }}>Cancelar</button>
+          </div>
+        )}
       </div>
     </section>
   );

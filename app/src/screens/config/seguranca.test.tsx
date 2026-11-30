@@ -66,3 +66,57 @@ test('signing out is reachable here (the web has no Servidores page)', async () 
   await userEvent.click(await screen.findByRole('button', { name: 'Sair deste aparelho' }));
   expect(onSair).toHaveBeenCalled();
 });
+
+const membro = async () => {
+  // The fake's account is the owner; a member is who can delete (the owner must transfer ownership first).
+  history.replaceState(null, '', '/?papel=membro');
+  onTestFinished(() => history.replaceState(null, '', '/'));
+  const s = servidorFalso();
+  await s.definirSenha('senha-do-membro-1');
+  return s;
+};
+
+test('deleting the account warns first, refuses a wrong password, then leaves', async () => {
+  const s = await membro();
+  const onExcluida = vi.fn();
+  render(<PaginaSeguranca servidor={s} onExcluida={onExcluida} />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Excluir minha conta…' }));
+  expect(screen.getByText(/todos os seus aparelhos são desconectados/)).toHaveTextContent('expiram em até 14 dias');
+  await userEvent.type(screen.getByLabelText('Confirme com a sua senha'), 'errada-errada');
+  await userEvent.click(screen.getByRole('button', { name: 'Excluir com a senha' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('A confirmação não conferiu.');
+  expect(onExcluida).not.toHaveBeenCalled();
+  await userEvent.type(screen.getByLabelText('Confirme com a sua senha'), 'senha-do-membro-1');
+  await userEvent.click(screen.getByRole('button', { name: 'Excluir com a senha' }));
+  await vi.waitFor(() => expect(onExcluida).toHaveBeenCalled());
+});
+
+test('the owner is told to transfer ownership first', async () => {
+  const s = servidorFalso();
+  await s.definirSenha('senha-do-dono-12');
+  render(<PaginaSeguranca servidor={s} onExcluida={vi.fn()} />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Excluir minha conta…' }));
+  await userEvent.type(screen.getByLabelText('Confirme com a sua senha'), 'senha-do-dono-12');
+  await userEvent.click(screen.getByRole('button', { name: 'Excluir com a senha' }));
+  expect(await screen.findByText('Transfira a posse do servidor antes')).toBeInTheDocument();
+  expect(screen.getByText(/porteiro transferir-dono/)).toBeInTheDocument();
+});
+
+test('the desktop confirms a passkey deletion in the browser', async () => {
+  desktop = true;
+  const s = await membro();
+  await s.registrarPasskey({ id: 'pk-1' }, 'Windows · Chrome');
+  render(<PaginaSeguranca servidor={s} onExcluida={vi.fn()} />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Excluir minha conta…' }));
+  expect(screen.getByRole('button', { name: 'Confirmar com passkey no navegador' })).toBeInTheDocument();
+});
+
+test('"Baixar meus dados" saves the server JSON as a file', async () => {
+  const criar = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:dados');
+  const clique = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+  onTestFinished(() => { criar.mockRestore(); clique.mockRestore(); });
+  render(<PaginaSeguranca servidor={servidorFalso()} />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Baixar meus dados' }));
+  expect(await screen.findByText('Arquivo stackcall-dados.json salvo.')).toBeInTheDocument();
+  expect(clique).toHaveBeenCalled();
+});

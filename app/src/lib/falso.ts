@@ -28,7 +28,8 @@ export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
   const ate = () => Math.floor(Date.now() / 1000) + 86_400;
   let eu: Usuario = souConvidado
     ? { id: 'bronze', nome: 'bronze', papel: 'membro', avatar: null, banner: null, bio: '', tema: 'papel', cor: null, convidadoAte: ate() }
-    : { id: 'bronze', nome: 'bronze', papel: 'dono', avatar: null, banner: null, bio: 'entro de awp', tema: 'papel', cor: '#c8191f', convidadoAte: null };
+    // ?papel=membro: I am a plain member (who can delete the account; the owner must transfer first).
+    : { id: 'bronze', nome: 'bronze', papel: new URLSearchParams(location.search).get('papel') === 'membro' ? 'membro' : 'dono', avatar: null, banner: null, bio: 'entro de awp', tema: 'papel', cor: '#c8191f', convidadoAte: null };
   /** The porteiro answers 403 to a guest here (User::not_guest). */
   const convidadoPedido = (o?: { tipo?: string }) => o?.tipo === 'convidado';
   const naoConvidado = () => {
@@ -272,6 +273,24 @@ export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
       contas.set(id, c);
       recuperacoes.delete(codigo);
       return entrarComo(c);
+    },
+    dados: async () => (await espera(), exigeSessao(), { usuario: comConta(eu), aparelhos, exportado_em: agora() }),
+    opcoesExclusao: async () => {
+      await espera();
+      exigeSessao();
+      if (eu.papel === 'dono') throw new ApiError(409, 'Transfira a propriedade da instância antes de excluir a conta');
+      return opcoesFalsas(minha().passkeys[0]?.id);
+    },
+    excluirConta: async (prova) => {
+      await espera();
+      exigeSessao();
+      if (eu.papel === 'dono') throw new ApiError(409, 'Transfira a propriedade da instância antes de excluir a conta');
+      const c = minha();
+      const ok = 'senha_atual' in prova ? !!c.senha && prova.senha_atual === c.senha
+        : c.passkeys.some((p) => p.id === String((prova.credencial as { id?: unknown } | null)?.id ?? ''));
+      if (!ok) throw new ApiError(403, 'A confirmação não conferiu.');
+      contas.delete(eu.id);
+      sessao = false;
     },
     recuperarSenha: async (codigo, nova, login) => {
       await espera();
