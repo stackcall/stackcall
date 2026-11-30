@@ -11,7 +11,7 @@ pub struct Cli {
 pub enum Command {
     Probe(Probe),
     Sources,
-    Publish(Publish),
+    Publish(Box<Publish>),
     Clock,
 }
 

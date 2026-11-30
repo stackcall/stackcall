@@ -34,7 +34,7 @@ fn main() -> Result<()> {
         cli::Command::Publish(options) => {
             let controlled = options.control_stdin;
             let result = tokio::runtime::Runtime::new()?
-                .block_on(publish::run(options, sources::monitor_inventory));
+                .block_on(publish::run(*options, sources::monitor_inventory));
             match &result {
                 Ok(()) => eprintln!("Fim: transmissão encerrada."),
                 Err(error) => eprintln!("Fim com erro: {error:#}"),
