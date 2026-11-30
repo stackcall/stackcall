@@ -302,6 +302,62 @@ fn session(account: &Value) -> &str {
     account["sessao"].as_str().unwrap()
 }
 
+async fn assert_invite_redirect(app: &Router, code: &str, fragment_code: &str) {
+    let redirect = app
+        .clone()
+        .oneshot(request(
+            Method::GET,
+            &format!("/c/{code}"),
+            None,
+            Body::empty(),
+            "192.0.2.201:1234".parse().unwrap(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(redirect.status(), StatusCode::FOUND);
+    assert_eq!(
+        redirect.headers()[header::LOCATION].to_str().unwrap(),
+        format!("/app/#convite={fragment_code}")
+    );
+    assert_eq!(redirect.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(redirect.headers()[header::REFERRER_POLICY], "no-referrer");
+    assert!(
+        to_bytes(redirect.into_body(), 4096)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn unavailable_invite_links_redirect_to_the_existing_web_error_flow() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let missing = auth::id();
+    for (code, fragment_code) in [
+        (missing.as_str(), missing.as_str()),
+        ("abcDEF_123", "abcDEF_123"),
+        ("bad", "invalido"),
+        ("abcdef%26entrar%3Dabc123", "invalido"),
+    ] {
+        assert_invite_redirect(app, code, fragment_code).await;
+        assert_eq!(
+            send(
+                app,
+                Method::GET,
+                &format!("/api/convites/{fragment_code}"),
+                None,
+                Value::Null
+            )
+            .await,
+            (
+                StatusCode::NOT_FOUND,
+                json!({"erro":"Convite indisponível"})
+            )
+        );
+    }
+}
+
 #[tokio::test]
 async fn api_and_token_limits_are_independent_for_four_accounts_on_one_ip() {
     let fixture = fixture(false).await;
@@ -2583,28 +2639,7 @@ async fn joins_with_a_link_then_exchanges_one_device_code_and_logs_out() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(preview["servidor"], "Galera teste");
-    let html = app
-        .clone()
-        .oneshot(request(
-            Method::GET,
-            &format!("/c/{code}"),
-            None,
-            Body::empty(),
-            "192.0.2.200:80".parse().unwrap(),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(html.status(), StatusCode::OK);
-    assert_eq!(html.headers()[header::CACHE_CONTROL], "no-store");
-    let html = to_bytes(html.into_body(), 4096).await.unwrap();
-    let page = String::from_utf8_lossy(&html);
-    assert!(page.contains(&format!("/app/#convite={code}")));
-    assert!(page.find("Assistir no navegador").unwrap() < page.find("Abrir no app").unwrap());
-    assert!(!page.contains("<script"));
-    assert!(
-        String::from_utf8_lossy(&html)
-            .contains("stackcall://entrar?servidor=https%3A%2F%2Fexample.test")
-    );
+    assert_invite_redirect(app, code, code).await;
     let owner = join(app, code, "Dono").await;
     let token = session(&owner);
     assert_eq!(owner["usuario"]["papel"], "dono");

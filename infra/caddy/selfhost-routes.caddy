@@ -7,6 +7,10 @@ header {
 @livekit path /rtc /rtc/*
 @credenciais path /rtc /rtc/* /c/* /r/* /api/convites/* /api/recuperacoes/* /api/aparelhos/autorizar/*
 log_skip @credenciais
+handle_errors {
+	# Evita registrar a URI com credencial quando o upstream falha.
+	respond @credenciais "" {err.status_code}
+}
 handle @livekit {
 	@sdk path /rtc/rtc /rtc/rtc/*
 	route {
