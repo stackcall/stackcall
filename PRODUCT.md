@@ -6,11 +6,11 @@
 
 web
 
-Desktop app in Tauri 2. The interface runs in WebView2 (Chromium) on Windows; Linux and macOS are later. There is no mobile app in the first phases.
+Desktop app in Tauri 2. The interface runs in WebView2 (Chromium) on Windows; Linux and macOS are later. The same interface also runs as a web app on the phone (voice, chat, watching screens and Bora?), opened from a QR code or invite link, without an app store.
 
 ## Stack
 
-React + Vite + TypeScript + Tailwind, with Radix/shadcn components (decided in `docs/PLANO.md`). Design prototypes in `docs/design/` are static HTML/CSS so they can be opened without a build.
+React + Vite + TypeScript + Tailwind 4, with own components in the "Pôster" style (`app/src/index.css` utilities: janela, barra, btn, abas, campo) and Radix primitives only for behavior (slider, tabs). Design prototypes in `docs/design/` are static HTML/CSS so they can be opened without a build.
 
 ## Users
 
@@ -44,11 +44,11 @@ The streamer's own GPU encodes the video, so quality is limited only by their ha
 - Name: **Stackcall**.
 - Interface language: Brazilian Portuguese.
 - Voice: middle ground. Menus and settings are clear and direct; light humor only in empty states and notices.
-- Visual direction chosen by Filippe on 24/11/2026: dark neutral with a purple accent (references in `E:\Repo\Pessoal\Meu PC\stackcall-design\REFERENCIAS.md`, kept outside the repo because they are third-party work).
+- Visual direction: the "Pôster" design system shared by Filippe's personal projects (see `DESIGN.md`). Light paper with a grid by default, dark as an option; black ink, square corners, no shadows, red only for the main action and "live".
 
 ## Evidence on Hand
 
-No logo, icon, screenshots, users or testimonials exist yet. Do not invent them.
+The app icon exists (`app/src-tauri/icons`). There are no screenshots for marketing, testimonials or public users. Do not invent them.
 
 ## Product Principles
 
