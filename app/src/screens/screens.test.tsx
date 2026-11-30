@@ -405,3 +405,15 @@ test('a source the core refuses sends the person back to the list, without the c
   expect(screen.getByRole('radio', { name: /Counter-Strike 2/ })).toHaveAttribute('aria-checked', 'false');
   expect(screen.getByRole('button', { name: 'Entrar no ar' })).toBeDisabled();
 });
+
+test('a long go live error shows whole, not cut with a tooltip', async () => {
+  nativeSetup();
+  const longo = `Já existe uma transmissão em andamento neste aparelho ${'e o núcleo explicou o motivo inteiro '.repeat(5)}`;
+  renderNative(vi.fn().mockRejectedValueOnce(new Error(longo)));
+  await screen.findByRole('radio', { name: /Tela 1/ });
+  await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Entrar no ar' })).toBeEnabled());
+  await userEvent.click(screen.getByRole('button', { name: 'Entrar no ar' }));
+  const alerta = await screen.findByRole('alert');
+  expect(alerta).toHaveTextContent(longo.trim());
+  expect(alerta.querySelector('.truncate, [title]')).toBeNull();
+});
