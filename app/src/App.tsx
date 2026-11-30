@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { demoScreen, store } from './lib/config';
 import { modoFalso, servidorFalso } from './lib/falso';
 import { ApiError, aoPerderSessao, ehConvidado, servidorReal, type Pessoa, type Sala, type Servidor, type Usuario } from './lib/servidor';
-import { escolherServidor, esquecerServidor, ouvirDeepLinks, salvarServidor, servidorAtual } from './lib/servidores';
+import { codigoRecuperacao, escolherServidor, esquecerServidor, ouvirDeepLinks, salvarServidor, servidorAtual } from './lib/servidores';
+import { naWeb } from './lib/ambiente';
+import { Recuperar } from './screens/entrada/Recuperar';
 import type { LinkConvite } from './lib/convite';
 import { useUpdater } from './lib/updater';
 import { useJanelaVisivel } from './lib/leveza';
@@ -81,6 +83,9 @@ export function App() {
   const salaAtual = salas.find((s) => s.id === sala) ?? (subSalaAtual?.id === sala ? subSalaAtual : undefined);
   const [boraAberto, setBoraAberto] = useState(false);
   const [protejaAdiado, setProtejaAdiado] = useState(false);
+  // Recovery link (web): `/r/CODE` arrives as `#recuperar=CODE` and wins over any session in this browser.
+  const [recuperar, setRecuperar] = useState(() => (naWeb() ? codigoRecuperacao() : null));
+  const srvRecuperar = useMemo(() => (recuperar ? servidorDe(location.origin) : null), [recuperar, servidorDe]);
   const bora = useBoras(estado.fase === 'pronto' ? srv : null, eu?.id ?? null, pessoas, (id) => salas.find((s) => s.id === id)?.nome ?? null, visivel);
   const visiveis = salasVisiveis(salas, salaAtual);
 
@@ -267,7 +272,18 @@ export function App() {
   // A call survives the entry screen (invite opened, session over): the room stays mounted, hidden.
   const comSala = !!(srv && eu && (estado.fase === 'pronto' || (estado.fase === 'entrada' && sala)));
   let corpo = null;
-  if (estado.fase === 'carregando') {
+  if (recuperar && srvRecuperar) {
+    corpo = (
+      <Recuperar servidor={srvRecuperar} codigo={recuperar} onSair={() => { setRecuperar(null); setEstado({ fase: 'entrada' }); }}
+        onEntrou={(s) => {
+          setRecuperar(null);
+          setLink(null);
+          setSala(null);
+          setAviso({ tipo: 'aviso', texto: 'Acesso recuperado. Os outros aparelhos saíram da conta.' });
+          void carregar(s);
+        }} />
+    );
+  } else if (estado.fase === 'carregando') {
     corpo = (
       <div className="grid h-full grid-rows-[auto_minmax(0,1fr)] gap-4 px-5 pt-4 pb-5" aria-busy="true" aria-label="Carregando">
         <div className="flex gap-3">
