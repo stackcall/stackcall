@@ -577,7 +577,8 @@ function ControlesTela({ model, stream, videoRef, alvo, zoom, setZoom, mini = fa
     if (document.pictureInPictureElement) await document.exitPictureInPicture().catch(() => undefined);
     else await v.requestPictureInPicture?.().catch(() => undefined);
   };
-  const ctrl = `inline-flex ${mini ? 'h-[30px] min-w-[30px]' : 'h-9 min-w-9'} items-center justify-center gap-2 border border-[#4a4a50] bg-[#101012] px-2 text-[13px] text-[#f4f4f1] hover:border-[#f4f4f1]`;
+  // Phone (compacto): 44 px touch targets; desktop and the grid keep the mouse sizes.
+  const ctrl = `inline-flex ${mini ? 'h-[30px] min-w-[30px]' : compacto ? 'h-11 min-w-11' : 'h-9 min-w-9'} items-center justify-center gap-2 border border-[#4a4a50] bg-[#101012] px-2 text-[13px] text-[#f4f4f1] hover:border-[#f4f4f1]`;
   return (
     <div role="toolbar" aria-label={`Controles da tela de ${stream.owner.isLocal ? 'você' : stream.owner.name}`}
       className={`absolute ${mini ? 'inset-x-2 bottom-2' : 'inset-x-3 bottom-3'} z-10 flex items-center justify-end gap-1.5 opacity-100 transition-opacity [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100`}>
