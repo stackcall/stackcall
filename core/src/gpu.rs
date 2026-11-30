@@ -13,11 +13,24 @@ use std::{mem::ManuallyDrop, ptr};
 use windows::{
     Win32::{
         Foundation::RECT,
-        Graphics::{Direct3D11::*, Dxgi::Common::DXGI_RATIONAL},
+        Graphics::{
+            Direct3D11::*,
+            Dxgi::{Common::DXGI_RATIONAL, IDXGIDevice},
+        },
     },
     core::Interface,
 };
 use windows_capture::frame::Frame;
+
+pub fn capture_adapter(frame: &Frame) -> Option<String> {
+    let device: IDXGIDevice = frame.device().cast().ok()?;
+    let description = unsafe { device.GetAdapter().ok()?.GetDesc().ok()?.Description };
+    let end = description
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(description.len());
+    String::from_utf16(&description[..end]).ok()
+}
 
 pub struct Frames {
     buffer: Buffer,

@@ -3836,6 +3836,7 @@ dependencies = [
  "dunce",
  "keyring",
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tauri",

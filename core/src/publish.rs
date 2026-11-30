@@ -9,19 +9,21 @@ use livekit::{
     options::{TrackPublishOptions, VideoCodec, VideoEncoderBackend, VideoEncoding},
     prelude::*,
     webrtc::{
+        stats::RtcStats,
         video_frame::{EncodedFrameType, EncodedVideoCodec, EncodedVideoFrame},
         video_source::{RtcVideoSource, VideoResolution, native::NativeVideoSource},
     },
 };
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     io::{BufRead, Write},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use windows_capture::{
     capture::{CaptureControl, Context, GraphicsCaptureApiHandler},
@@ -56,6 +58,7 @@ struct Requests {
     kbps: AtomicU32,
     keyframe: AtomicBool,
     network: AtomicU8,
+    rtc_target_bps: AtomicU64,
 }
 
 const NETWORK_OFF: u8 = 0;
@@ -82,6 +85,9 @@ enum Command {
     Light {
         participante: String,
         assistir: bool,
+    },
+    Diagnostic {
+        pedido: String,
     },
     Clip,
 }
@@ -142,12 +148,136 @@ fn optional_game_audio_failure_is_a_warning() {
 struct Stats {
     captured: u64,
     encoded: u64,
+    accepted: u64,
     dropped: u64,
     bytes: u64,
     latency: Vec<f64>,
     nvenc: bool,
     encoder: Option<&'static str>,
     cpu_path: bool,
+    adapter: Option<String>,
+    applied_kbps: Option<u32>,
+}
+
+impl Stats {
+    fn take_window(&mut self) -> Self {
+        let window = std::mem::take(self);
+        self.nvenc = window.nvenc;
+        self.encoder = window.encoder;
+        self.cpu_path = window.cpu_path;
+        self.adapter.clone_from(&window.adapter);
+        self.applied_kbps = window.applied_kbps;
+        window
+    }
+}
+
+#[derive(Default)]
+struct Diagnostic {
+    pedido: String,
+    primed: bool,
+    last_rtp: Option<RtpCounter>,
+    samples: Vec<Value>,
+}
+
+struct RtpCounter {
+    sid: TrackSid,
+    stream: String,
+    bytes: u64,
+    at: Instant,
+}
+
+impl Diagnostic {
+    fn record(&mut self, mut sample: Value, rtp: Option<RtpCounter>) -> bool {
+        let previous = std::mem::replace(&mut self.last_rtp, rtp);
+        if !std::mem::replace(&mut self.primed, true) {
+            return false;
+        }
+        let kbps = previous
+            .as_ref()
+            .zip(self.last_rtp.as_ref())
+            .and_then(|(first, last)| {
+                let elapsed = last.at.saturating_duration_since(first.at).as_secs_f64();
+                if first.sid != last.sid || first.stream != last.stream || elapsed == 0.0 {
+                    return None;
+                }
+                Some(last.bytes.checked_sub(first.bytes)? as f64 * 0.008 / elapsed)
+            });
+        sample["kbps_rtp"] = json!(kbps);
+        self.samples.push(sample);
+        self.samples.len() == 5
+    }
+}
+
+async fn rtp_counter(track: &LocalVideoTrack) -> Option<RtpCounter> {
+    let sid = track.sid();
+    let stats = tokio::time::timeout(Duration::from_millis(250), track.get_stats())
+        .await
+        .ok()?
+        .ok()?;
+    if sid != track.sid() {
+        return None;
+    }
+    // The Original has one encoding. Keep its counter identity private to detect resets.
+    stats.into_iter().find_map(|stat| match stat {
+        RtcStats::OutboundRtp(out) if out.stream.kind == "video" => Some(RtpCounter {
+            sid: sid.clone(),
+            stream: out.rtc.id,
+            bytes: out.sent.bytes_sent,
+            at: Instant::now(),
+        }),
+        _ => None,
+    })
+}
+
+fn diagnostic_error(pedido: String, motivo: &'static str) {
+    emit(json!({"event":"diagnostico_erro", "pedido":pedido, "motivo":motivo}));
+}
+
+fn valid_diagnostic_id(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn utc_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+#[cfg(test)]
+#[test]
+fn diagnostic_collects_five_full_windows_and_skips_invalid_rtp_deltas() {
+    let mut report = Diagnostic::default();
+    let start = Instant::now();
+    let point = |sid: &str, stream: &str, bytes, seconds| RtpCounter {
+        sid: TrackSid::try_from(sid.to_owned()).unwrap(),
+        stream: stream.into(),
+        bytes,
+        at: start + Duration::from_secs(seconds),
+    };
+    assert!(!report.record(json!({}), Some(point("TR_1", "S1", 1000, 0))));
+    assert!(report.samples.is_empty());
+    assert!(!report.record(json!({"fps_sdk": 40}), Some(point("TR_1", "S1", 2000, 2))));
+    assert!(!report.record(json!({}), Some(point("TR_1", "S1", 1000, 4))));
+    assert!(!report.record(json!({}), Some(point("TR_2", "S2", 3000, 6))));
+    assert!(!report.record(json!({}), None));
+    assert!(report.record(json!({}), Some(point("TR_2", "S2", 3500, 10))));
+    assert_eq!(report.samples[0]["kbps_rtp"], 4.0);
+    assert_eq!(report.samples[0]["fps_sdk"], 40);
+    assert!(
+        report.samples[1..]
+            .iter()
+            .all(|row| row["kbps_rtp"].is_null())
+    );
+    assert!(valid_diagnostic_id("68bf57ee-44ac-47c0-a3ca-716bb4429670"));
+    assert!(!valid_diagnostic_id("https://stackcall.test/path"));
 }
 
 struct Capture {
@@ -167,6 +297,7 @@ struct Capture {
 struct Session {
     name: &'static str,
     encoder: encoder::Session,
+    kbps: u32,
     conversion: Conversion,
     input_size: (u32, u32),
     /// Fill the output (screens and fullscreen games) instead of keeping the aspect ratio.
@@ -818,9 +949,11 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
         let requests = Arc::new(Requests::default());
         if !local && !measure { requests.network.store(NETWORK_ACTIVE, Ordering::Relaxed); }
         let mut setup = Setup { args, window, monitor_inventory, source, size, stats: stats.clone(), requests: requests.clone(), tuning, recorder: Some(replay.recorder.clone()) };
-        if let Some(room) = &room {
-            publish_video(room, &setup, "screen").await.context("O servidor recusou a publicação da tela")?;
-        }
+        let original = if let Some(room) = &room {
+            Some(publish_video(room, &setup, "screen").await.context("O servidor recusou a publicação da tela")?)
+        } else {
+            None
+        };
         if let Err(error) = replay.configure(replay_seconds).await {
             if local { return Err(error); }
             replay::report_error(error);
@@ -833,6 +966,7 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
         let mut was_paused = false;
         let mut audio = None;
         let mut light = Light::default();
+        let mut diagnostic: Option<Diagnostic> = None;
         let result = async {
             let mut audio_pending = room.is_some() && published_audio.is_some();
             let audio_recorder = replay.recorder.clone();
@@ -846,6 +980,7 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
             tokio::pin!(audio_start);
             let start = Instant::now();
             let mut sample_start = start;
+            let mut sample_start_utc = utc_millis();
             let mut cpu_start = process_ticks();
             let nvml = nvml_wrapper::Nvml::init().ok();
             let logical_cpus = std::thread::available_parallelism().map_or(1, |count| count.get()) as f64;
@@ -887,6 +1022,16 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
                         }
                         Some(Command::Microphone { ativo, dispositivo }) => replay.microphone(ativo, dispositivo).await,
                         Some(Command::Light { participante, assistir }) => light.request(participante, assistir),
+                        Some(Command::Diagnostic { pedido }) if valid_diagnostic_id(&pedido) => {
+                            if original.is_none() || !started {
+                                diagnostic_error(pedido, "indisponivel");
+                            } else if diagnostic.is_some() {
+                                diagnostic_error(pedido, "ocupado");
+                            } else {
+                                diagnostic = Some(Diagnostic { pedido, ..Diagnostic::default() });
+                            }
+                        }
+                        Some(Command::Diagnostic { .. }) => {}
                         Some(Command::Clip) => { if let Err(error) = replay.save() { replay::report_error(error); } }
                         Some(Command::Bitrate { .. }) => eprintln!("Bitrate fora do intervalo de 1 a 100.000 kbps."),
                     },
@@ -906,8 +1051,15 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
                                 light.reconcile(room).await;
                                 if pause_when_alone { alone = room.remote_participants().is_empty(); }
                             }
-                            Some(RoomEvent::ParticipantConnected(_) |
-                                RoomEvent::Reconnecting) if pause_when_alone => {
+                            Some(RoomEvent::Reconnecting) => {
+                                if let Some(report) = &mut diagnostic { report.last_rtp = None; }
+                                requests.rtc_target_bps.store(0, Ordering::Relaxed);
+                                if pause_when_alone {
+                                    alone = room.connection_state() == ConnectionState::Connected
+                                        && room.remote_participants().is_empty();
+                                }
+                            }
+                            Some(RoomEvent::ParticipantConnected(_)) if pause_when_alone => {
                                 // The public SDK reports joins and leaves, but no last-subscriber event.
                                 alone = room.connection_state() == ConnectionState::Connected
                                     && room.remote_participants().is_empty();
@@ -970,9 +1122,10 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
                             let mut sample = stats.lock().unwrap();
                             if sample.encoded > 0 {
                                 emit(serde_json::json!({"event": "started", "encoder": sample.encoder, "cpu_path": sample.cpu_path}));
-                                *sample = Stats { encoder: sample.encoder, nvenc: sample.nvenc, cpu_path: sample.cpu_path, ..Stats::default() };
+                                sample.take_window();
                                 started = true;
                                 sample_start = Instant::now();
+                                sample_start_utc = utc_millis();
                                 cpu_start = process_ticks();
                             } else {
                                 // A minimized game (CS2 behind Alt+Tab) sends no frames: wait for it
@@ -986,14 +1139,10 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
                         }
                         let elapsed = sample_start.elapsed().as_secs_f64();
                         if !measure && started && elapsed >= if controlled { 2.0 } else { 5.0 } {
-                            let mut sample = {
-                                let mut guard = stats.lock().unwrap();
-                                let sample = std::mem::take(&mut *guard);
-                                guard.nvenc = sample.nvenc;
-                                guard.encoder = sample.encoder;
-                                guard.cpu_path = sample.cpu_path;
-                                sample
-                            };
+                            let mut sample = stats.lock().unwrap().take_window();
+                            let end_utc = utc_millis();
+                            let start_utc = std::mem::replace(&mut sample_start_utc, end_utc);
+                            sample_start = Instant::now();
                             let (p50, p95) = encoder::percentiles(&mut sample.latency);
                             let gpu = nvml.as_ref().filter(|_| sample.nvenc)
                                 .and_then(|nvml| nvml.device_by_index(0).ok())
@@ -1016,7 +1165,29 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
                             }
                             emit(event);
                             cpu_start = cpu;
-                            sample_start = Instant::now();
+                            if let (Some(report), Some(track)) = (&mut diagnostic, &original) {
+                                let target = requests.rtc_target_bps.load(Ordering::Relaxed);
+                                let ready = report.record(json!({
+                                    "inicio_utc_ms": start_utc, "fim_utc_ms": end_utc,
+                                    "sid": track.sid().to_string(),
+                                    "adaptador": sample.adapter,
+                                    "encoder": sample.encoder,
+                                    "caminho": sample.encoder.map(|_| if sample.cpu_path { "cpu" } else { "gpu" }),
+                                    "fps_captura": sample.captured as f64 / elapsed,
+                                    "fps_codificado": sample.encoded as f64 / elapsed,
+                                    "fps_sdk": sample.accepted as f64 / elapsed,
+                                    "descartados": sample.dropped,
+                                    "encode_p95_ms": p95,
+                                    "kbps_codificado": sample.bytes as f64 * 0.008 / elapsed,
+                                    "kbps_pedido": (target > 0).then_some(target as f64 / 1000.0),
+                                    "kbps_aplicado": sample.applied_kbps,
+                                    "pausado": was_paused,
+                                    "minimizado": minimized,
+                                }), rtp_counter(track).await);
+                                if ready && let Some(report) = diagnostic.take() {
+                                    emit(json!({"event":"diagnostico", "pedido": report.pedido, "amostras": report.samples}));
+                                }
+                            }
                         }
                     }
                 }
@@ -1045,6 +1216,9 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
             }
             Ok::<_, anyhow::Error>(())
         }.await;
+        if let Some(report) = diagnostic.take() {
+            diagnostic_error(report.pedido, "encerrado");
+        }
         let capture_result = control.map_or(Ok(()), stop_capture);
         if let Some(room) = &room { light.stop(room).await; }
         if let Some(mut worker) = audio
@@ -1162,6 +1336,10 @@ impl GraphicsCaptureApiHandler for Capture {
             .take_rate_control_request()
             .filter(|_| online)
             .map(|rate| {
+                self.setup
+                    .requests
+                    .rtc_target_bps
+                    .store(rate.target_bitrate_bps, Ordering::Relaxed);
                 (rate.target_bitrate_bps / 1000).clamp(1, u64::from(self.limit_kbps)) as u32
             });
         let update = if args.adaptive_bitrate {
@@ -1215,6 +1393,9 @@ impl GraphicsCaptureApiHandler for Capture {
             && session.name.ends_with("_qsv")
         {
             in_place = session.encoder.update_qsv_bitrate(self.kbps, args.cbr);
+            if in_place {
+                session.kbps = self.kbps;
+            }
         }
         if input_changed || (update.is_some() && !in_place) {
             let mut reusable = None;
@@ -1371,6 +1552,7 @@ impl Capture {
         reusable: Option<(&'static str, Conversion)>,
     ) -> Result<Session> {
         let args = &self.setup.args;
+        self.setup.stats.lock().unwrap().adapter = gpu::capture_adapter(frame);
         let fill = args.stretch || fills_screen(self.setup.window, (frame.width(), frame.height()));
         let open = |name, conversion: Conversion| {
             let encoder = encoder::open(
@@ -1384,6 +1566,7 @@ impl Capture {
             Ok::<_, anyhow::Error>(Session {
                 name,
                 encoder,
+                kbps: self.kbps,
                 conversion,
                 input_size: (frame.width(), frame.height()),
                 fill,
@@ -1487,6 +1670,8 @@ impl Capture {
             }
             let mut stats = setup.stats.lock().unwrap();
             stats.encoded += 1;
+            stats.accepted += u64::from(send);
+            stats.applied_kbps = Some(session.kbps);
             stats.bytes += payload.len() as u64;
             stats.latency.push(if setup.args.measure {
                 captured_at.map_or(encode_ms, |at| at.elapsed().as_secs_f64() * 1000.0)
