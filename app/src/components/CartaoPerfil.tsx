@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useMidia } from '../lib/midia';
 import type { Pessoa, Usuario } from '../lib/servidor';
 import { Avatar } from './Avatar';
 import { Icone } from './Icone';
@@ -16,6 +17,7 @@ type Props = {
 
 export function CartaoPerfil({ pessoa, souEu = false, podeRemover = false, onAmigo, onRemover, onEditar, onFechar, comoDialogo = true }: Props) {
   const [confirma, setConfirma] = useState(false);
+  const banner = useMidia(pessoa.banner);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (comoDialogo) ref.current?.focus();
@@ -29,7 +31,7 @@ export function CartaoPerfil({ pessoa, souEu = false, podeRemover = false, onAmi
   const cartao = (
     <div className={`janela w-[340px] max-w-full text-texto ${tema}`}>
       <div className="relative aspect-[3/1] border-b border-texto" style={{ background: cor }}>
-        {pessoa.banner && <img src={pessoa.banner} alt="" className="h-full w-full object-cover" />}
+        {banner && <img src={banner} alt="" className="h-full w-full object-cover" />}
         {comoDialogo && (
           <button type="button" aria-label="Fechar" onClick={onFechar} className="btn btn-icone absolute right-2 top-2">
             <Icone nome="fechar" />
