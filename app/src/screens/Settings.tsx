@@ -61,6 +61,8 @@ type Props = {
   onColarConvite(): void;
   /** Login, password or passkeys changed: App keeps the fresh `eu` (the "Proteja sua conta" strip reads it). */
   onEu?(u: Usuario): void;
+  /** The account was deleted on this server (204): back to the entry, without calling the server again. */
+  onContaExcluida?(): void;
 };
 
 /**
@@ -153,7 +155,7 @@ export function Settings(props: Props) {
               {atual === 'perfil' && <PaginaPerfil eu={props.eu} destaque={destaque} onEditar={props.onPerfil} />}
               {atual === 'voz' && <SecaoPreferencias servidorUrl={props.servidor?.url ?? null} destaque={destaque} />}
               {atual === 'celular' && <PaginaCelular servidor={props.servidor} onAparelhos={() => abrir('aparelhos')} />}
-              {atual === 'seguranca' && props.servidor && <PaginaSeguranca servidor={props.servidor} onEu={props.onEu} onSair={props.onSair} />}
+              {atual === 'seguranca' && props.servidor && <PaginaSeguranca servidor={props.servidor} onEu={props.onEu} onSair={props.onSair} onExcluida={props.onContaExcluida} />}
               {atual === 'aparelhos' && <PaginaAparelhos servidor={props.servidor} />}
               {atual === 'atalhos' && <SecaoAtalhos />}
               {atual === 'clipes' && <PaginaClipes destaque={destaque} />}

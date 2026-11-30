@@ -239,6 +239,16 @@ export function App() {
     store.set('versaoVista', updater.current);
   }, [updater.current]);
 
+  /** 204 from DELETE /api/eu/conta: the session is gone already (the Rust side dropped it too). */
+  function contaExcluida() {
+    if (srv && !falso) esquecerServidor(srv.url);
+    setSala(null);
+    setOverlay(null);
+    setSrv(null);
+    setEstado({ fase: 'entrada' });
+    setAviso({ tipo: 'aviso', texto: 'Conta excluída deste servidor. As cópias de segurança antigas expiram em até 14 dias.' });
+  }
+
   async function sairDoAparelho() {
     if (!srv) return;
     await srv.sair();
@@ -572,7 +582,7 @@ export function App() {
             updater={updater} inCall={!!sala} servidor={estado.fase === 'pronto' ? srv : null} eu={eu} salas={salas} pessoas={pessoas}
             onClose={() => { setOverlay(null); setPaginaConfig(undefined); }} onNotes={() => setOverlay({ novidades: null })} onPerfil={() => setOverlay('perfil')}
             pagina={paginaConfig ?? (falso ? (new URLSearchParams(location.search).get('pagina') as PaginaId | null) ?? undefined : undefined)}
-            onSalas={setSalas} onPessoas={setPessoas} onSair={() => void sairDoAparelho()} onTrocar={trocarServidor} onEu={setEu}
+            onSalas={setSalas} onPessoas={setPessoas} onSair={() => void sairDoAparelho()} onTrocar={trocarServidor} onEu={setEu} onContaExcluida={contaExcluida}
             onColarConvite={() => { setOverlay(null); setLink(null); setEstado({ fase: 'entrada', voltar: !!srv }); }}
           />
         )}
