@@ -153,18 +153,18 @@ function ResumoDaNoite({ clipes }: { clipes: Clipe[] }) {
   const desde = Date.now() - 12 * 3600_000;
   const lances = clipes.filter((c) => c.em >= desde && tipoDoClipe(c.nome));
   const conta = TIPOS_LANCE.map((t) => [t, lances.filter((c) => tipoDoClipe(c.nome) === t).length] as const).filter(([, n]) => n > 0);
+  // Nothing tonight: one quiet line, not a whole box with the Fivestack button (cleanup L5).
+  if (!conta.length) {
+    return <p className="m-0 shrink-0 text-[14px] text-texto-fraco">Nenhum lance automático hoje. Ligue em Configurações › Clipes e replay.</p>;
+  }
   return (
     <section aria-label="Resumo da noite" className="janela flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2.5">
       <span className="rotulo">Resumo da noite</span>
-      {conta.length ? (
-        <span className="flex flex-wrap gap-2">
-          {conta.map(([t, n]) => (
-            <b key={t} className="border border-texto px-2 py-0.5 font-mono text-[13px]">{n} {t}</b>
-          ))}
-        </span>
-      ) : (
-        <span className="text-[14px] text-texto-fraco">Nenhum lance automático hoje. Ligue em Configurações › Clipes e replay.</span>
-      )}
+      <span className="flex flex-wrap gap-2">
+        {conta.map(([t, n]) => (
+          <b key={t} className="border border-texto px-2 py-0.5 font-mono text-[13px]">{n} {t}</b>
+        ))}
+      </span>
       <button type="button" className="btn btn-sm ml-auto" onClick={() => void openUrl(FIVESTACK).catch(() => undefined)}>
         Ver partidas e estatísticas no Fivestack
       </button>
