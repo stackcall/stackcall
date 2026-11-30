@@ -22,7 +22,7 @@ export function PrimeirosPassos({ onAbrir }: { onAbrir(pagina: PaginaId): void }
               <b className={p.feito ? 'text-texto-fraco' : ''}>{p.titulo}{p.feito && <span className="sr-only"> (feito)</span>}</b>
               <span className="text-[13px] text-texto-fraco">{p.texto}</span>
             </div>
-            {!p.feito && <button type="button" className="btn" onClick={() => onAbrir(p.pagina)}>{p.acao}</button>}
+            {!p.feito && <button type="button" className="btn max-md:ml-11" onClick={() => onAbrir(p.pagina)}>{p.acao}</button>}
           </li>
         ))}
       </ol>
