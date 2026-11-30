@@ -210,7 +210,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     setError(undefined);
     setAutoRetry(true);
     setStreamError(undefined);
-    setChat([]);
+    // The chat stays across retries (same room, new session); another room remounts LiveRoom (key).
     legacyWatchers.current.clear();
     const viewers = new ScreenAudience();
     audience.current = viewers;
