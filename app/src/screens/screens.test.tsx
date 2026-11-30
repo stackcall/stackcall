@@ -284,6 +284,9 @@ test('friends: add and remove from the side panel', async () => {
 
 test('lobby, small group with nobody in voice: rooms, invite and the group list', async () => {
   history.replaceState(null, '', '/?demo=1&tela=saguao&grupo=pequeno');
+  // The group list stays on the phone layout; on the desktop the rooms column replaces it.
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width: 767px'), media: q, addEventListener() {}, removeEventListener() {} }));
+  onTestFinished(() => { vi.unstubAllGlobals(); });
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
   render(<App />);
@@ -337,6 +340,9 @@ test('settings > atalhos: record, conflict warning, clear; a global shortcut act
 
 test('lobby: detected game per person and the poke strip with its way into the room', async () => {
   history.replaceState(null, '', '/?demo=1&tela=saguao');
+  // The group list stays on the phone layout; on the desktop the rooms column replaces it.
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width: 767px'), media: q, addEventListener() {}, removeEventListener() {} }));
+  onTestFinished(() => { vi.unstubAllGlobals(); });
   render(<App />);
   const faixa = await screen.findByRole('alert', { name: 'Rafa te cutucou' });
   expect(within(faixa).getByText(/a sala tá pronta/)).toBeInTheDocument();

@@ -146,34 +146,37 @@ export function Saguao(props: Props) {
           </section>
         )}
 
-        <section aria-label="Galera" className="janela flex shrink-0 flex-col">
-          <div className="barra">{props.nomeServidor} · {plural(galera.filter((p) => p.online).length, 'online', 'online')}<span className="ml-auto font-medium">{plural(pessoas.length, 'membro', 'membros')}</span></div>
-          {galera.length === 0 ? (
-            <p className="m-0 p-4 text-[14px] text-texto-fraco">{props.convidar ? 'Só você por aqui. Gere um convite e mande no grupo.' : 'Só você por aqui.'}</p>
-          ) : (
-            <ul className="m-0 grid list-none grid-cols-2 content-start gap-x-6 p-0 px-3 py-1 max-[900px]:grid-cols-1">
-              {galera.map((p) => {
-                const local = p.online ? (p.sala ? `na sala ${nomeSala(p.sala) ?? ''}` : 'fora da voz') : '—';
-                return (
-                  <li key={p.id} className="border-b border-borda">
-                    <button type="button" onClick={() => onCartao(p.id)} aria-label={`Ver perfil de ${p.nome}`}
-                      className={`flex min-h-[52px] w-full items-center gap-2.5 border-0 bg-transparent px-1 text-left text-texto hover:bg-superficie-alta ${p.online ? '' : 'opacity-55'}`}>
-                      <Avatar pessoa={p} tamanho={28} />
-                      <b className="shrink-0 text-[14px]">{p.nome}</b>
-                      {p.convidadoAte != null && <SeloConvidado ate={p.convidadoAte} />}
-                      <span className="min-w-0 flex-1 truncate text-[13px] text-texto-fraco">
-                        {p.online && p.jogo ? (
-                          <><span aria-hidden="true" className="mr-1.5 inline-block size-[7px] bg-lima outline outline-1 outline-texto align-[1px]" />jogando {p.jogo} · {duracaoJogo(agora - desdeQuando(p.id, p.jogo, agora))}</>
-                        ) : p.online ? 'online' : 'offline'}
-                      </span>
-                      <span className="rotulo shrink-0">{local}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
+        {/* Desktop: the rooms column already lists who is in each room and who is outside (cleanup L6). */}
+        {compacto && (
+          <section aria-label="Galera" className="janela flex shrink-0 flex-col">
+            <div className="barra">{props.nomeServidor} · {plural(galera.filter((p) => p.online).length, 'online', 'online')}<span className="ml-auto font-medium">{plural(pessoas.length, 'membro', 'membros')}</span></div>
+            {galera.length === 0 ? (
+              <p className="m-0 p-4 text-[14px] text-texto-fraco">{props.convidar ? 'Só você por aqui. Gere um convite e mande no grupo.' : 'Só você por aqui.'}</p>
+            ) : (
+              <ul className="m-0 grid list-none grid-cols-2 content-start gap-x-6 p-0 px-3 py-1 max-[900px]:grid-cols-1">
+                {galera.map((p) => {
+                  const local = p.online ? (p.sala ? `na sala ${nomeSala(p.sala) ?? ''}` : 'fora da voz') : '—';
+                  return (
+                    <li key={p.id} className="border-b border-borda">
+                      <button type="button" onClick={() => onCartao(p.id)} aria-label={`Ver perfil de ${p.nome}`}
+                        className={`flex min-h-[52px] w-full items-center gap-2.5 border-0 bg-transparent px-1 text-left text-texto hover:bg-superficie-alta ${p.online ? '' : 'opacity-55'}`}>
+                        <Avatar pessoa={p} tamanho={28} />
+                        <b className="shrink-0 text-[14px]">{p.nome}</b>
+                        {p.convidadoAte != null && <SeloConvidado ate={p.convidadoAte} />}
+                        <span className="min-w-0 flex-1 truncate text-[13px] text-texto-fraco">
+                          {p.online && p.jogo ? (
+                            <><span aria-hidden="true" className="mr-1.5 inline-block size-[7px] bg-lima outline outline-1 outline-texto align-[1px]" />jogando {p.jogo} · {duracaoJogo(agora - desdeQuando(p.id, p.jogo, agora))}</>
+                          ) : p.online ? 'online' : 'offline'}
+                        </span>
+                        <span className="rotulo shrink-0">{local}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        )}
       </main>
     </div>
   );
