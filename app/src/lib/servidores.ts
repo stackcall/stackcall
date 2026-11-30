@@ -90,3 +90,10 @@ export function mesmaOrigem(a: string, b: string | null) {
     return false;
   }
 }
+
+/** Server square: "Galera" → "GA", "Fivestack CS" → "FC", "cs" → "CS". */
+export function iniciaisServidor(nome: string) {
+  const palavras = nome.trim().split(/\s+/).filter(Boolean);
+  const s = palavras.length > 1 ? palavras[0][0] + palavras[1][0] : (palavras[0] ?? '?').slice(0, 2);
+  return s.toUpperCase();
+}

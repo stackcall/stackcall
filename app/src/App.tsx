@@ -4,8 +4,8 @@ import { listen } from '@tauri-apps/api/event';
 import { demoScreen, store } from './lib/config';
 import { modoFalso, servidorFalso } from './lib/falso';
 import { ApiError, aoPerderSessao, ehConvidado, servidorReal, type Pessoa, type Sala, type Servidor, type Usuario } from './lib/servidor';
-import { codigoRecuperacao, escolherServidor, esquecerServidor, mesmaOrigem, ouvirDeepLinks, salvarServidor, servidorAtual } from './lib/servidores';
-import { naWeb } from './lib/ambiente';
+import { codigoRecuperacao, escolherServidor, esquecerServidor, lerServidores, mesmaOrigem, ouvirDeepLinks, salvarServidor, servidorAtual } from './lib/servidores';
+import { naWeb, temNucleo, useCompacto } from './lib/ambiente';
 import { Recuperar } from './screens/entrada/Recuperar';
 import type { LinkConvite } from './lib/convite';
 import { useUpdater } from './lib/updater';
@@ -23,6 +23,9 @@ import { Camada05 } from './components/Camada05';
 import type { CriarConvite } from './components/Convidar';
 import { FaixaConvidado } from './components/Convidado';
 import { Saguao } from './screens/Saguao';
+import { BarraServidores, type ItemServidor } from './components/BarraServidores';
+import { ColunaSalas } from './components/ColunaSalas';
+import { abrir as abrirCamada } from './lib/paleta';
 import { aoReceberCutucada, type Cutucada } from './lib/cutucar';
 import { iniciarDeteccaoJogo } from './lib/jogo';
 import type { PaginaId } from './lib/buscaConfig';
@@ -56,6 +59,7 @@ export function App() {
   const [pessoas, setPessoas] = useState<Pessoa[]>([]);
   const [sala, setSala] = useState<string | null>(() => (modoFalso() && demoScreen() !== 'saguao' ? 'cs' : null));
   const visivel = useJanelaVisivel();
+  const compacto = useCompacto();
   const visivelRef = useRef(visivel);
   visivelRef.current = visivel;
   const agendaPresenca = useRef<ReturnType<typeof agendarPresenca> | null>(null);
@@ -353,6 +357,52 @@ export function App() {
       .finally(() => (c.ocupado = false));
   }), [escolherSala]);
 
+  const casca = !compacto;
+  // Saved servers for the bar; the open one first if it is not saved yet (demo, or before salvarServidor).
+  const itensServidor: ItemServidor[] = srv ? [
+    ...(lerServidores().some((x) => mesmaOrigem(x.url, srv.url)) ? [] : [{ url: srv.url, nome: nomeServidor || new URL(srv.url).host }]),
+    ...(naWeb() ? [] : lerServidores()),
+  ].filter((x) => !naWeb() || mesmaOrigem(x.url, srv.url)).map((x) => ({ ...x, atual: mesmaOrigem(x.url, srv.url) })) : [];
+  const telaPrincipal = (
+    <>
+        {comSala && srv && eu && !sala && (
+          <div hidden={!!corpo && !casca} className="h-full">
+            <Saguao
+              nomeServidor={nomeServidor} eu={eu} salas={visiveis} pessoas={pessoas} cutucada={cutucada}
+              onSala={(id) => {
+                if (cutucada?.salaId === id) setCutucada(null);
+                escolherSala(id);
+              }}
+              onConfig={() => setOverlay('settings')}
+              onCriarSala={podeAdministrar ? () => { setPaginaConfig('salas'); setOverlay('settings'); } : undefined}
+              onPasso={(pagina) => { setPaginaConfig(pagina); setOverlay('settings'); }}
+              onPerfil={() => setOverlay('perfil')}
+              onCartao={(id) => setOverlay({ cartao: id })}
+              convidar={convidar} podeConvidado={podeAdministrar}
+              onFecharCutucada={() => setCutucada(null)}
+              onBora={convidado ? undefined : () => setBoraAberto(true)}
+            />
+          </div>
+        )}
+        {comSala && srv && eu && sala && (
+          <div hidden={!!corpo && !casca} className="h-full">
+            <RoomScreen
+              servidor={srv} nomeServidor={nomeServidor} eu={eu} salas={visiveis} pessoas={pessoas} sala={sala} demo={falso}
+              onSala={escolherSala}
+              onPresenceChange={avisarPresenca}
+              onConfig={() => setOverlay('settings')}
+              onPerfil={() => setOverlay('perfil')}
+              onCartao={(id) => setOverlay({ cartao: id })}
+              convidar={convidar} podeConvidado={podeAdministrar}
+              onAmigo={(id, sim) => void amigo(id, sim)}
+              cutucada={cutucada} onFecharCutucada={() => setCutucada(null)}
+              onBora={convidado ? undefined : () => setBoraAberto(true)}
+            />
+          </div>
+        )}
+    </>
+  );
+
   return (
     <div className="flex h-full flex-col overflow-clip">
       <UpdateBanner updater={updater} inCall={!!sala} room={salas.find((s) => s.id === sala)?.nome ?? ''} onNotes={() => setOverlay({ novidades: null })} />
@@ -379,41 +429,20 @@ export function App() {
         </div>
       )}
       <div className="relative min-h-0 flex-1">
-        {comSala && srv && eu && !sala && (
-          <div hidden={!!corpo} className="h-full">
-            <Saguao
-              nomeServidor={nomeServidor} eu={eu} salas={visiveis} pessoas={pessoas} cutucada={cutucada}
-              onSala={(id) => {
-                if (cutucada?.salaId === id) setCutucada(null);
-                escolherSala(id);
-              }}
-              onConfig={() => setOverlay('settings')}
-              onCriarSala={podeAdministrar ? () => { setPaginaConfig('salas'); setOverlay('settings'); } : undefined}
-              onPasso={(pagina) => { setPaginaConfig(pagina); setOverlay('settings'); }}
-              onPerfil={() => setOverlay('perfil')}
-              onCartao={(id) => setOverlay({ cartao: id })}
-              convidar={convidar} podeConvidado={podeAdministrar}
-              onFecharCutucada={() => setCutucada(null)}
-              onBora={convidado ? undefined : () => setBoraAberto(true)}
-            />
+        {comSala && srv && eu && (casca ? (
+          // Desktop shell (docs/specs/multiservidor.md): server bar, rooms column, then the lobby or the room.
+          <div hidden={!!corpo} className="grid h-full grid-cols-[64px_256px_minmax(0,1fr)] gap-x-4 pt-4 pb-5 pl-5 max-[1279px]:grid-cols-[64px_232px_minmax(0,1fr)]">
+            <BarraServidores servidores={itensServidor} web={naWeb()} onTrocar={trocarServidor}
+              onAdicionar={() => { setOverlay(null); setLink(null); setEstado({ fase: 'entrada', voltar: true }); }}
+              onAjuda={() => { setPaginaConfig('ajuda'); setOverlay('settings'); }} />
+            <ColunaSalas nomeServidor={nomeServidor} salas={visiveis} sala={sala} pessoas={pessoas} eu={eu}
+              onSala={(id) => { if (cutucada?.salaId === id) setCutucada(null); escolherSala(id); }}
+              onConfig={() => setOverlay('settings')} onPerfil={() => setOverlay('perfil')} onBusca={() => abrirCamada('paleta')}
+              onClipes={temNucleo() ? () => abrirCamada('clipes') : undefined}
+              onBora={convidado ? undefined : () => setBoraAberto(true)} onCartao={(id) => setOverlay({ cartao: id })} />
+            <div className="min-h-0 min-w-0">{telaPrincipal}</div>
           </div>
-        )}
-        {comSala && srv && eu && sala && (
-          <div hidden={!!corpo} className="h-full">
-            <RoomScreen
-              servidor={srv} nomeServidor={nomeServidor} eu={eu} salas={visiveis} pessoas={pessoas} sala={sala} demo={falso}
-              onSala={escolherSala}
-              onPresenceChange={avisarPresenca}
-              onConfig={() => setOverlay('settings')}
-              onPerfil={() => setOverlay('perfil')}
-              onCartao={(id) => setOverlay({ cartao: id })}
-              convidar={convidar} podeConvidado={podeAdministrar}
-              onAmigo={(id, sim) => void amigo(id, sim)}
-              cutucada={cutucada} onFecharCutucada={() => setCutucada(null)}
-              onBora={convidado ? undefined : () => setBoraAberto(true)}
-            />
-          </div>
-        )}
+        ) : telaPrincipal)}
         {corpo}
         {boraAberto && (
           <NovoBora salas={visiveis} salaPadrao={sala} onFechar={() => setBoraAberto(false)} onEnviar={(o) => bora.criar(o)} />
