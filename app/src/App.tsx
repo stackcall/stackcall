@@ -4,7 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { demoScreen, store } from './lib/config';
 import { modoFalso, servidorFalso } from './lib/falso';
 import { ApiError, aoPerderSessao, ehConvidado, servidorReal, type Pessoa, type Sala, type Servidor, type Usuario } from './lib/servidor';
-import { codigoRecuperacao, escolherServidor, esquecerServidor, ouvirDeepLinks, salvarServidor, servidorAtual } from './lib/servidores';
+import { codigoRecuperacao, escolherServidor, esquecerServidor, mesmaOrigem, ouvirDeepLinks, salvarServidor, servidorAtual } from './lib/servidores';
 import { naWeb } from './lib/ambiente';
 import { Recuperar } from './screens/entrada/Recuperar';
 import type { LinkConvite } from './lib/convite';
@@ -152,9 +152,13 @@ export function App() {
   }, []);
 
   // Session over (401 from any call, or the Rust event): back to the entry screen. A call in
-  // progress keeps running only if the person says so.
+  // progress keeps running only if the person says so. Only the open server counts: other saved
+  // servers are polled in the background (multi-server) and their 401 must not drop this one.
+  const srvRef = useRef(srv);
+  srvRef.current = srv;
   useEffect(() => {
-    const encerrar = () => {
+    const encerrar = (origemPerdida?: string) => {
+      if (origemPerdida && !mesmaOrigem(origemPerdida, srvRef.current?.url ?? servidorAtual())) return;
       setOverlay(null);
       setEstado({ fase: 'entrada' });
       const texto = 'Sua sessão neste aparelho acabou. Entre de novo com um convite.';
@@ -171,10 +175,10 @@ export function App() {
         ],
       });
     };
-    const parar = aoPerderSessao(encerrar);
+    const parar = aoPerderSessao((url) => encerrar(url));
     let pararEvento: (() => void) | undefined;
     let vivo = true;
-    if (isTauri()) void listen('sessao-encerrada', encerrar).then((f) => (vivo ? (pararEvento = f) : f()), () => undefined);
+    if (isTauri()) void listen<{ origem?: string }>('sessao-encerrada', (e) => encerrar(e.payload?.origem)).then((f) => (vivo ? (pararEvento = f) : f()), () => undefined);
     return () => {
       vivo = false;
       parar();
