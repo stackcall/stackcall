@@ -425,3 +425,10 @@ html[data-parado] .entra-corte {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Settings rows one after another read as one block: they touch and the divider is the thin line,
+   not another ink border (components/Controles.tsx, Linha). The parent gap is 0.75rem. */
+[data-linha] + [data-linha] {
+  margin-top: calc(-0.75rem - 1px);
+  border-top-color: var(--color-borda);
+}

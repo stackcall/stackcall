@@ -13,6 +13,7 @@ export function Cabecalho({ rotulo, titulo, children }: { rotulo?: string; titul
 
 /**
  * One setting as a window row: name, one sentence of what changes, the control on the right.
+ * Rows in a row join into one block with a thin divider (index.css, [data-linha]).
  * `ajuste` is the search id (lib/buscaConfig.ts); `destaque` outlines it after a search.
  */
 export function Linha({ ajuste, titulo, descricao, children, destaque, coluna = false }: {
@@ -20,7 +21,7 @@ export function Linha({ ajuste, titulo, descricao, children, destaque, coluna = 
 }) {
   const id = useId();
   return (
-    <section data-ajuste={ajuste} aria-labelledby={id}
+    <section data-ajuste={ajuste} data-linha aria-labelledby={id}
       className={`janela flex gap-x-6 gap-y-3 px-4 py-3.5 ${coluna ? 'flex-col' : 'flex-wrap items-center justify-between'} ${destaque ? 'outline-2 outline-offset-2 outline-destaque' : ''}`}>
       <span className="flex min-w-0 flex-1 basis-[240px] flex-col gap-0.5">
         <b id={id} className="text-[15px]">{titulo}</b>
