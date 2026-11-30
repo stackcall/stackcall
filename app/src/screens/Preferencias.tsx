@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { marcarMicTestado } from '../lib/passos';
 import { useTema } from '../lib/tema';
 import { Cabecalho, Linha, Segmento } from '../components/Controles';
 import { TesteRede } from './config/TesteRede';
@@ -184,6 +185,7 @@ function TesteMicrofone({ voz, onPermissao }: { voz: Voz; onPermissao(): void })
         void ctx.close();
       };
       setEstado('ouvindo');
+      marcarMicTestado(); // "Primeiros passos" in the lobby
       onPermissao();
     } catch {
       setEstado('erro');

@@ -24,3 +24,26 @@ test('member: no button, and who to ask', () => {
   expect(screen.queryByRole('button', { name: 'Criar sala' })).toBeNull();
   expect(screen.getByText('Peça ao dono ou a um admin para criar uma sala.')).toBeInTheDocument();
 });
+
+test('"Primeiros passos": counts what is done, opens the right page and hides for good', async () => {
+  localStorage.clear();
+  localStorage.setItem('stackcall.passos.mic', '1');
+  const abrir = vi.fn();
+  const { unmount } = render(
+    <Saguao nomeServidor="Galera" eu={eu} salas={[]} pessoas={[]} cutucada={null} onSala={vi.fn()} onConfig={vi.fn()}
+      onPasso={abrir} onPerfil={vi.fn()} onCartao={vi.fn()} onFecharCutucada={vi.fn()} />,
+  );
+  const passos = screen.getByRole('region', { name: 'Primeiros passos' });
+  expect(passos).toHaveTextContent('1 de 3');
+  expect(screen.getByText('Testar o microfone')).toHaveTextContent('(feito)');
+  await userEvent.click(screen.getByRole('button', { name: 'Escolher atalho' }));
+  expect(abrir).toHaveBeenCalledWith('atalhos');
+  await userEvent.click(screen.getByRole('button', { name: 'Testar a placa' }));
+  expect(abrir).toHaveBeenLastCalledWith('sobre');
+  await userEvent.click(screen.getByRole('button', { name: 'Esconder' }));
+  expect(screen.queryByRole('region', { name: 'Primeiros passos' })).toBeNull();
+  unmount();
+  render(<Saguao nomeServidor="Galera" eu={eu} salas={[]} pessoas={[]} cutucada={null} onSala={vi.fn()} onConfig={vi.fn()}
+    onPasso={abrir} onPerfil={vi.fn()} onCartao={vi.fn()} onFecharCutucada={vi.fn()} />);
+  expect(screen.queryByRole('region', { name: 'Primeiros passos' })).toBeNull();
+});
