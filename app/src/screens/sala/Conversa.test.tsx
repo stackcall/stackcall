@@ -72,3 +72,16 @@ test('the Conversa tab counts what arrived while it was closed, and opening it c
   rerender({ total: 9, aberta: false });
   expect(result.current).toBe(1);
 });
+
+test('links in a message open safely and my own message is marked "você"', () => {
+  render(<Conversa sala="CS" chat={[
+    { id: 'a', who: 'Ju', hora: '21:00', text: 'olha https://fivestack.gg/p/1. e javascript:alert(1)', mine: false },
+    { id: 'b', who: 'Eu', hora: '21:01', text: 'boa', mine: true },
+  ]} onSend={() => undefined} />);
+  const link = screen.getByRole('link', { name: 'https://fivestack.gg/p/1' });
+  expect(link).toHaveAttribute('href', 'https://fivestack.gg/p/1');
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  expect(link).toHaveAttribute('target', '_blank');
+  expect(screen.getAllByRole('link')).toHaveLength(1);
+  expect(screen.getAllByText('você')).toHaveLength(1);
+});
