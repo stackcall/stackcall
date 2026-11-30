@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { clearMocks, mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
@@ -113,4 +113,15 @@ test('switching server from the bar asks first in a call, then loads the other s
   expect(await screen.findByRole('complementary', { name: 'Servidor Fivestack' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Fivestack, aberto' })).toHaveAttribute('aria-current', 'true');
   expect(screen.queryByRole('button', { name: 'Sair da sala' })).toBeNull();
+});
+
+test('"+" on the server bar opens the invite field over the lobby and goes to the preview', async () => {
+  history.replaceState(null, '', '/?demo=1&tela=saguao');
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Escolha uma sala' });
+  await userEvent.click(screen.getByRole('button', { name: 'Entrar em outro servidor' }));
+  const dialogo = screen.getByRole('dialog', { name: 'Entrar em outro servidor' });
+  await userEvent.type(within(dialogo).getByLabelText('Colar link de convite'), 'https://outra.turma/c/abcdef1234');
+  await userEvent.click(within(dialogo).getByRole('button', { name: 'Continuar' }));
+  expect(await screen.findByRole('form', { name: 'Entrar no servidor' })).toBeInTheDocument();
 });
