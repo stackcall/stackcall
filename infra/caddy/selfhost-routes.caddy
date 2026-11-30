@@ -11,7 +11,10 @@ handle @livekit {
 	route {
 		uri @sdk strip_prefix /rtc
 		forward_auth porteiro:8100 {
-			uri /internal/livekit-join
+			# Limpa a query na subrequisição da guarda. A original segue em X-Forwarded-Uri.
+			uri /internal/livekit-join?
+			header_up -Connection
+			header_up -Upgrade
 			transport http {
 				dial_timeout 3s
 				response_header_timeout 5s
