@@ -384,7 +384,7 @@ export function servidorReal(url: string): Servidor {
     opcoesEntrarPasskey: async () => opcoesDe(await chamar('POST', '/api/entrar/passkey/opcoes', {})),
     entrarPasskey: async (credencial) => usuarioDe(await chamar('POST', '/api/entrar/passkey', { credencial, aparelho: nomeAparelho(), web: naWeb() })),
     pedirCodigo: async () => {
-      const o = await chamar('POST', '/api/entrar/codigo', {});
+      const o = await chamar('POST', '/api/entrar/codigo', { aparelho: nomeAparelho() });
       if (typeof o.codigo_curto !== 'string' || typeof o.consulta !== 'string') throw new ApiError(502, 'Resposta inesperada do servidor.');
       return { codigoCurto: o.codigo_curto, consulta: o.consulta, expiraEm: Number(o.expira_em) || 0 };
     },

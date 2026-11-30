@@ -58,3 +58,9 @@ test('recovery by password sends the login only when the screen asks for one', a
   expect(calls[0].corpo).not.toHaveProperty('login');
   expect(calls[1]).toMatchObject({ rota: '/api/recuperacoes/abc/senha', corpo: { login: 'caio', nova: 'nova-senha-123' } });
 });
+
+test('the PC asks for a short code with its device name, so the browser preview can show it', async () => {
+  const { s, calls } = await servidorCom(() => ({ status: 200, corpo: { codigo_curto: 'ABCD-1234', consulta: 'q', expira_em: 1 } }));
+  await s.pedirCodigo();
+  expect(calls[0]).toMatchObject({ metodo: 'POST', rota: '/api/entrar/codigo', corpo: { aparelho: expect.any(String) } });
+});
