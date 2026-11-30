@@ -59,3 +59,10 @@ test('a guest has no Segurança page', () => {
   expect(paginasVisiveis(true, false).map((p) => p.id)).toContain('seguranca');
   expect(paginasVisiveis(true, false, true).map((p) => p.id)).not.toContain('seguranca');
 });
+
+test('signing out is reachable here (the web has no Servidores page)', async () => {
+  const onSair = vi.fn();
+  render(<PaginaSeguranca servidor={servidorFalso()} onSair={onSair} />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Sair deste aparelho' }));
+  expect(onSair).toHaveBeenCalled();
+});

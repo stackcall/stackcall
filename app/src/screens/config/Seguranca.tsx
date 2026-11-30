@@ -15,7 +15,7 @@ const textoDe = (e: unknown) => (e instanceof Error ? e.message : String(e));
  * WebView cannot use passkeys (it is not the server's origin), so it lists and removes them and
  * sends the person to the web app to create one.
  */
-export function PaginaSeguranca({ servidor, onEu }: { servidor: Servidor; onEu?(u: Usuario): void }) {
+export function PaginaSeguranca({ servidor, onEu, onSair }: { servidor: Servidor; onEu?(u: Usuario): void; onSair?(): void }) {
   const [eu, setEu] = useState<Usuario | null>(null);
   const [passkeys, setPasskeys] = useState<PasskeyConta[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -43,6 +43,18 @@ export function PaginaSeguranca({ servidor, onEu }: { servidor: Servidor; onEu?(
           <SecaoUsuario servidor={servidor} login={eu.login ?? null} onMudou={carregar} />
           <SecaoPasskeys servidor={servidor} lista={passkeys} temSenha={!!eu.temSenha} onMudou={carregar} />
           <SecaoSenha servidor={servidor} temSenha={!!eu.temSenha} temLogin={!!eu.login} temPasskey={passkeys.length > 0} onMudou={carregar} />
+          {/* The web has no Servidores page (where the PC signs out), so signing out lives here too. */}
+          {onSair && (
+            <section data-ajuste="seguranca-sair" className="janela flex flex-col" aria-labelledby="sair-titulo">
+              <h2 id="sair-titulo" className="barra m-0">Este aparelho</h2>
+              <div className="flex flex-wrap items-center gap-3 p-4">
+                <span className="min-w-0 flex-1 basis-[220px] text-[14px] text-texto-fraco">
+                  {eu.login || passkeys.length ? 'Para voltar, entre com a passkey ou com usuário e senha.' : 'Sem passkey nem senha, você só volta com um convite novo ou pelo navegador de outro aparelho.'}
+                </span>
+                <button type="button" className="btn text-perigo" onClick={onSair}>Sair deste aparelho</button>
+              </div>
+            </section>
+          )}
         </>
       )}
     </>
