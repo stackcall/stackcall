@@ -1,0 +1,10 @@
+[Unit]
+Description=Backup diario do SQLite do Stackcall
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 UTC
+Persistent=true
+Unit=stackcall-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Backup do SQLite do Stackcall
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/stackcall/backup.conf
+UMask=0077
+TimeoutStartSec=5min
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
+ExecStart=/usr/bin/python3 /usr/local/lib/stackcall/sqlite-backup.py backup --db ${STACKCALL_DB_PATH} --backup-dir /var/backups/stackcall/porteiro
