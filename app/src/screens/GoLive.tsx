@@ -272,7 +272,7 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
             <button type="button" onClick={pickSource} disabled={busy} className="flex min-h-0 flex-1 flex-col border-0 bg-superficie p-0 text-left hover:bg-superficie-alta">
               <span className="relative flex min-h-0 w-full flex-1 items-center justify-center bg-palco">
                 {stream ? <video ref={video} autoPlay muted playsInline className="absolute inset-0 size-full object-contain" />
-                  : <span className="text-[13px] text-[#b3b3ab]">Abre o seletor do Windows</span>}
+                  : <span className="text-[13px] text-sobre-palco">Abre o seletor do Windows</span>}
               </span>
               <span className="flex w-full flex-col border-t border-texto px-3 py-2.5">
                 <b className="text-[14px]">{sourceName ?? 'Escolher tela ou janela'}</b>
@@ -293,7 +293,7 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
                 <div className="absolute inset-0 flex items-center justify-center [@container(max-height:72px)]:hidden">
                   {preview?.thumbnail && !preview.minimized
                     ? <img alt={`Prévia de ${preview.title}`} className="size-full object-contain" src={`data:image/png;base64,${preview.thumbnail}`} />
-                    : <span className="text-[13px] text-[#b3b3ab]">{preview?.minimized ? 'Janela minimizada: volte ao jogo antes de entrar no ar' : preview ? 'Sem prévia desta fonte' : 'Escolha uma fonte à esquerda'}</span>}
+                    : <span className="text-[13px] text-sobre-palco">{preview?.minimized ? 'Janela minimizada: volte ao jogo antes de entrar no ar' : preview ? 'Sem prévia desta fonte' : 'Escolha uma fonte à esquerda'}</span>}
                 </div>
               </div>
             </div>

@@ -32,6 +32,9 @@
   --color-palco: #101012;
   /* Texto sobre o palco (sempre escuro, nos dois temas). */
   --color-sobre-palco: #b3b3ab;
+  /* Texto principal e borda dos controles sobre o palco. */
+  --color-sobre-palco-forte: #f4f4f1;
+  --color-borda-palco: #4a4a50;
 
   --radius-pequeno: 2px;
 }
