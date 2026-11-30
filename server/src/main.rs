@@ -73,6 +73,7 @@ struct Config {
     public_url: Url,
     members_can_invite: bool,
     db: Mutex<rusqlite::Connection>,
+    erasure_log: std::path::PathBuf,
     trusted_proxy: Option<IpAddr>,
     invite_attempts: Mutex<Attempts>,
     api_attempts: Mutex<Attempts>,
@@ -337,6 +338,9 @@ async fn main() -> std::io::Result<()> {
     let public_url =
         origin(&env::var("SERVIDOR_URL").unwrap_or_else(|_| "http://localhost:8100".into()))?;
     let database = env::var("PORTEIRO_DB").unwrap_or_else(|_| "stackcall.sqlite3".into());
+    let erasure_log = env::var_os("PORTEIRO_EXCLUSOES_ARQUIVO")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(&database).with_file_name("exclusoes.jsonl"));
     let strict_lan = flag("PORTEIRO_EXIGIR_HTTPS_LAN")?;
     if !secure_public_url(&public_url, "https", "http", strict_lan) {
         return Err(std::io::Error::other(
@@ -347,10 +351,11 @@ async fn main() -> std::io::Result<()> {
     if let Some(command) = args.next() {
         let usage = || {
             std::io::Error::other(
-                "Uso: porteiro recuperar-aparelho <usuario_id> ou porteiro convite-inicial",
+                "Uso: porteiro recuperar-aparelho <usuario_id>, porteiro transferir-dono <usuario_id> ou porteiro convite-inicial",
             )
         };
-        let user_id = if command == "recuperar-aparelho" {
+        let transferring = command == "transferir-dono";
+        let user_id = if command == "recuperar-aparelho" || transferring {
             Some(
                 args.next()
                     .and_then(|value| value.into_string().ok())
@@ -372,6 +377,26 @@ async fn main() -> std::io::Result<()> {
         }
         let mut conn = db::open(&database).map_err(std::io::Error::other)?;
         if let Some(user_id) = user_id {
+            if transferring {
+                eprintln!(
+                    "Transferir a propriedade da instância para a conta indicada? Digite TRANSFERIR para confirmar."
+                );
+                let mut confirmation = String::new();
+                std::io::stdin().read_line(&mut confirmation)?;
+                if confirmation.trim() != "TRANSFERIR" {
+                    println!("Transferência cancelada.");
+                    return Ok(());
+                }
+                auth::transfer_owner(&mut conn, &user_id).map_err(|status| {
+                    if status == StatusCode::CONFLICT {
+                        std::io::Error::other("Escolha uma conta fixa ativa com senha ou passkey, diferente do dono atual.")
+                    } else {
+                        std::io::Error::other("Não foi possível transferir a propriedade.")
+                    }
+                })?;
+                println!("Propriedade transferida.");
+                return Ok(());
+            }
             let link = auth::recover_device(&mut conn, &public_url, &user_id)
                 .map_err(std::io::Error::other)?
                 .ok_or_else(|| std::io::Error::other("Conta fixa ativa não encontrada."))?;
@@ -405,6 +430,7 @@ async fn main() -> std::io::Result<()> {
     .map_err(std::io::Error::other)?;
     let sleep = sleep::Sleep::from_env()?;
     let mut conn = db::open(database).map_err(std::io::Error::other)?;
+    auth::replay_erasures(&mut conn, &erasure_log)?;
     let configured_name = env::var("SERVIDOR_NOME").ok();
     let configured_members = env::var("MEMBROS_CONVIDAM").ok();
     if configured_name
@@ -444,6 +470,7 @@ async fn main() -> std::io::Result<()> {
         members_can_invite,
         trusted_proxy,
         db: Mutex::new(conn),
+        erasure_log,
         invite_attempts: Mutex::default(),
         api_attempts: Mutex::default(),
         account_attempts: Mutex::default(),

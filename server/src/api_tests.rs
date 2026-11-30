@@ -26,6 +26,8 @@ struct Fixture {
 impl Drop for Fixture {
     fn drop(&mut self) {
         self.livekit.abort();
+        let _ = std::fs::remove_file(&self.config.erasure_log);
+        let _ = std::fs::remove_file(self.config.erasure_log.with_extension("sqlite3"));
     }
 }
 
@@ -210,6 +212,8 @@ async fn fixture_with_flags(
         members_can_invite,
         image_jobs: Arc::new(tokio::sync::Semaphore::new(1)),
         db: Mutex::new(db),
+        erasure_log: std::env::temp_dir()
+            .join(format!("stackcall-erasure-test-{}.jsonl", auth::id())),
         livekit: livekit::LiveKit::new(
             "test_key".into(),
             "test_secret".into(),
@@ -300,6 +304,358 @@ async fn join(app: &Router, code: &str, name: &str) -> Value {
 
 fn session(account: &Value) -> &str {
     account["sessao"].as_str().unwrap()
+}
+
+async fn enable_password(app: &Router, account: &Value, login: &str) {
+    let token = Some(session(account));
+    assert_eq!(
+        send(
+            app,
+            Method::PUT,
+            "/api/conta/login",
+            token,
+            json!({"login": login})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::PUT,
+            "/api/conta/senha",
+            token,
+            json!({"nova": "senha de teste longa"})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn data_export_contains_only_the_requesters_data() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let other = member(app, session(&owner)).await;
+    {
+        let db = fixture.config.db.lock().unwrap();
+        let room: String = db
+            .query_row("SELECT id FROM salas LIMIT 1", [], |row| row.get(0))
+            .unwrap();
+        for (account, text) in [(&owner, "Minha mensagem"), (&other, "Mensagem alheia")] {
+            db.execute(
+                "INSERT INTO mensagens VALUES (?1, ?2, ?3, ?4, 123)",
+                rusqlite::params![auth::id(), room, id(account), text],
+            )
+            .unwrap();
+        }
+        db.execute("INSERT INTO midias VALUES ('own', X'010203')", [])
+            .unwrap();
+        db.execute(
+            "UPDATE usuarios SET avatar = 'own' WHERE id = ?1",
+            [id(&owner)],
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        send(app, Method::GET, "/api/eu/dados", None, Value::Null)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let req = request(
+        Method::GET,
+        "/api/eu/dados",
+        Some(session(&owner)),
+        Body::empty(),
+        "192.0.2.11:1234".parse().unwrap(),
+    );
+    let response = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"stackcall-dados.json\""
+    );
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let data: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 65_536).await.unwrap()).unwrap();
+    assert_eq!(data["perfil"]["id"], id(&owner));
+    assert_eq!(data["perfil"]["avatar"], "data:image/webp;base64,AQID");
+    assert_eq!(data["mensagens"].as_array().unwrap().len(), 1);
+    assert_eq!(data["mensagens"][0]["texto"], "Minha mensagem");
+    assert_eq!(data["aparelhos"].as_array().unwrap().len(), 1);
+    assert_eq!(data["aparelhos"][0]["atual"], true);
+    for forbidden in ["senha_hash", "token_hash", "sessao", "Mensagem alheia"] {
+        assert!(!data.to_string().contains(forbidden));
+    }
+}
+
+#[tokio::test]
+async fn password_deletion_removes_credentials_and_replays_over_a_pre_deletion_snapshot() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let account = member(app, session(&owner)).await;
+    enable_password(app, &account, "conta.teste").await;
+    let token = Some(session(&account));
+    let route = "/api/eu/conta";
+    assert_eq!(
+        send(
+            app,
+            Method::DELETE,
+            route,
+            token,
+            json!({"senha_atual":"incorreta"})
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send(app, Method::GET, "/api/eu", token, Value::Null)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let snapshot = fixture.config.erasure_log.with_extension("sqlite3");
+    {
+        let db = fixture.config.db.lock().unwrap();
+        let room: String = db
+            .query_row("SELECT id FROM salas LIMIT 1", [], |row| row.get(0))
+            .unwrap();
+        db.execute(
+            "INSERT INTO mensagens VALUES ('m', ?1, ?2, 'mensagem', 0)",
+            rusqlite::params![room, id(&account)],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO midias VALUES ('shared', X'01'), ('orphan', X'02')",
+            [],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE usuarios SET avatar = 'shared', banner = 'orphan' WHERE id = ?1",
+            [id(&account)],
+        )
+        .unwrap();
+        db.execute(
+            "UPDATE usuarios SET avatar = 'shared' WHERE id = ?1",
+            [id(&owner)],
+        )
+        .unwrap();
+        db.execute("INSERT INTO moderacao_log (autor_id, acao, sala_id, usuario_id) VALUES (?1, 'mover', ?2, ?3)",
+            rusqlite::params![id(&account), room, id(&account)]).unwrap();
+        db.execute("VACUUM INTO ?1", [snapshot.to_str().unwrap()])
+            .unwrap();
+    }
+    let req = request(
+        Method::DELETE,
+        route,
+        token,
+        Body::from(json!({"senha_atual":"senha de teste longa"}).to_string()),
+        "192.0.2.11:1234".parse().unwrap(),
+    );
+    let response = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(
+        response.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    assert_eq!(
+        send(app, Method::GET, "/api/eu", token, Value::Null)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let line: Value = serde_json::from_str(
+        std::fs::read_to_string(&fixture.config.erasure_log)
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
+    assert_eq!(line["id"], id(&account));
+    assert_eq!(line.as_object().unwrap().len(), 2);
+    fn check_erasure(db: &rusqlite::Connection, id: &str) {
+        let state: (i64, i64, i64, i64, i64, i64) = db.query_row(
+            "SELECT (SELECT count(*) FROM usuarios WHERE id = ?1), (SELECT count(*) FROM sessoes WHERE usuario_id = ?1),
+                    (SELECT count(*) FROM mensagens WHERE usuario_id = ?1),
+                    (SELECT count(*) FROM livekit_desconexoes WHERE usuario_id = ?1),
+                    (SELECT count(*) FROM midias WHERE hash = 'shared'),
+                    (SELECT count(*) FROM moderacao_log WHERE autor_id IS NULL AND usuario_id IS NULL)", [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+        ).unwrap();
+        assert_eq!(state, (0, 0, 0, 1, 1, 1));
+        assert!(
+            !db.query_row(
+                "SELECT EXISTS (SELECT 1 FROM midias WHERE hash = 'orphan')",
+                [],
+                |row| row.get::<_, bool>(0)
+            )
+            .unwrap()
+        );
+        assert!(
+            db.prepare("PRAGMA foreign_key_check")
+                .unwrap()
+                .query([])
+                .unwrap()
+                .next()
+                .unwrap()
+                .is_none()
+        );
+    }
+    check_erasure(&fixture.config.db.lock().unwrap(), id(&account));
+    let mut restored = db::open(&snapshot).unwrap();
+    auth::replay_erasures(&mut restored, &fixture.config.erasure_log).unwrap();
+    auth::replay_erasures(&mut restored, &fixture.config.erasure_log).unwrap();
+    check_erasure(&restored, id(&account));
+}
+
+#[tokio::test]
+async fn account_deletion_protects_the_owner_and_rejects_a_login_ceremony() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let member = member(app, session(&owner)).await;
+    let route = "/api/eu/conta";
+    let (status, body) = send(
+        app,
+        Method::DELETE,
+        route,
+        Some(session(&member)),
+        json!({"senha_atual":123}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body["erro"].is_string());
+
+    let mut cross_origin = passkey_request(
+        route,
+        Some(session(&member)),
+        None,
+        json!({"senha_atual":"qualquer"}),
+    );
+    *cross_origin.method_mut() = Method::DELETE;
+    cross_origin
+        .headers_mut()
+        .insert(header::ORIGIN, "https://other.test".parse().unwrap());
+    assert_eq!(result(app, cross_origin).await.0, StatusCode::FORBIDDEN);
+
+    let (status, body) = send(
+        app,
+        Method::DELETE,
+        route,
+        Some(session(&owner)),
+        json!({"senha_atual":"qualquer"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["codigo"], "transferencia_dono_necessaria");
+
+    let (status, body) = result(
+        app,
+        passkey_request(
+            "/api/eu/exclusao/passkey/opcoes",
+            Some(session(&member)),
+            None,
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["codigo"], "passkey_indisponivel");
+    let (cookie, _) = passkey_options(app, "/api/entrar/passkey/opcoes", None).await;
+    let mut wrong_ceremony = passkey_request(
+        route,
+        Some(session(&member)),
+        Some(&cookie),
+        json!({"credencial":{}}),
+    );
+    *wrong_ceremony.method_mut() = Method::DELETE;
+    assert_eq!(result(app, wrong_ceremony).await.0, StatusCode::FORBIDDEN);
+
+    assert_eq!(
+        auth::transfer_owner(&mut fixture.config.db.lock().unwrap(), id(&member)),
+        Err(StatusCode::CONFLICT)
+    );
+    enable_password(app, &member, "sucessor.teste").await;
+    auth::transfer_owner(&mut fixture.config.db.lock().unwrap(), id(&member)).unwrap();
+    assert_eq!(
+        send(
+            app,
+            Method::DELETE,
+            route,
+            Some(session(&member)),
+            json!({"senha_atual":"senha de teste longa"})
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+    );
+    enable_password(app, &owner, "antigo.dono").await;
+    assert_eq!(
+        send(
+            app,
+            Method::DELETE,
+            route,
+            Some(session(&owner)),
+            json!({"senha_atual":"senha de teste longa"})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn guests_are_physically_removed_only_fourteen_days_after_expiration() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let recent = guest(app, &owner).await;
+    let old = guest(app, &owner).await;
+    {
+        let db = fixture.config.db.lock().unwrap();
+        for (account, days) in [(&recent, 13), (&old, 14)] {
+            db.execute(
+                "UPDATE usuarios SET convidado_ate = unixepoch() - ?1 * 86400 WHERE id = ?2",
+                rusqlite::params![days, id(account)],
+            )
+            .unwrap();
+        }
+    }
+    sleep::expire_guests(fixture.config.clone()).await.unwrap();
+    auth::purge_expired_guests(fixture.config.clone())
+        .await
+        .unwrap();
+    let db = fixture.config.db.lock().unwrap();
+    let recent_exists: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM usuarios WHERE id = ?1 AND removido_em IS NOT NULL)",
+            [id(&recent)],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let old_exists: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM usuarios WHERE id = ?1)",
+            [id(&old)],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(recent_exists);
+    assert!(!old_exists);
+    let line: Value = serde_json::from_str(
+        std::fs::read_to_string(&fixture.config.erasure_log)
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
+    assert_eq!(line["id"], id(&old));
 }
 
 async fn assert_invite_redirect(app: &Router, code: &str, fragment_code: &str) {

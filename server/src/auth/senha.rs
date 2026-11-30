@@ -44,7 +44,7 @@ pub(super) fn dummy_hash() -> &'static str {
     DUMMY.get_or_init(|| hash_password(&token()).expect("Argon2id with valid startup parameters"))
 }
 
-fn matches(password: &str, stored: Option<&str>) -> bool {
+pub(super) fn matches(password: &str, stored: Option<&str>) -> bool {
     let phc = stored.and_then(|stored| PasswordHash::new(stored).ok());
     let dummy = PasswordHash::new(dummy_hash()).expect("generated PHC");
     let supplied = if password.len() <= MAX_PASSWORD_BYTES {
@@ -66,7 +66,7 @@ pub(super) fn validate_new(password: &str) -> Result<(), StatusCode> {
     }
 }
 
-async fn work<T: Send + 'static>(
+pub(super) async fn work<T: Send + 'static>(
     config: &Config,
     job: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, Error> {

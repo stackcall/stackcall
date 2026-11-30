@@ -18,6 +18,7 @@ use std::{
 
 mod codigos;
 mod conta;
+mod dados;
 mod limites;
 mod passkeys;
 mod recuperacao;
@@ -25,6 +26,7 @@ mod senha;
 
 pub(crate) use codigos::expire_pending as expire_device_requests;
 pub(crate) use conta::{Accounts, login_conflict, valid_login};
+pub(crate) use dados::{purge_expired_guests, replay_erasures, transfer_owner};
 
 const SESSION_IDLE_AGE: i64 = 30 * 86_400;
 const SESSION_FRESH: &str = "s.ultimo_uso > unixepoch() - :idle_age";
@@ -177,6 +179,7 @@ pub fn routes() -> Router<Arc<Config>> {
         .merge(conta::routes())
         .merge(codigos::routes())
         .merge(passkeys::routes())
+        .merge(dados::routes())
         .merge(recuperacao::routes())
         .route("/api/eu", get(me))
         .route("/api/eu/aparelhos", get(list_devices))
@@ -401,12 +404,20 @@ async fn list_devices(
 ) -> Result<Json<Vec<Device>>, StatusCode> {
     db::run(config, move |conn| {
         user.ensure_active(conn)?;
-        let mut query = conn.prepare(&format!(
+        devices(conn, &user).map(Json)
+    })
+    .await
+}
+
+fn devices(conn: &Connection, user: &User) -> Result<Vec<Device>, StatusCode> {
+    let mut query = conn
+        .prepare(&format!(
             "SELECT s.id, s.nome_aparelho, s.criado_em, s.ultimo_uso, s.id = :current
              FROM sessoes s WHERE s.usuario_id = :user AND {SESSION_FRESH}
              ORDER BY s.ultimo_uso DESC, s.id",
-        )).map_err(db::internal)?;
-        let devices = query.query_map(
+        ))
+        .map_err(db::internal)?;
+    query.query_map(
             named_params! {":current": user.session_id, ":user": user.id, ":idle_age": SESSION_IDLE_AGE},
             |row| Ok(Device {
                 id: row.get(0)?,
@@ -415,9 +426,7 @@ async fn list_devices(
                 ultimo_uso: row.get(3)?,
                 atual: row.get(4)?,
             }),
-        ).map_err(db::internal)?.collect::<rusqlite::Result<Vec<_>>>().map_err(db::internal)?;
-        Ok(Json(devices))
-    }).await
+    ).map_err(db::internal)?.collect::<rusqlite::Result<Vec<_>>>().map_err(db::internal)
 }
 
 async fn remove_device(
@@ -458,10 +467,14 @@ async fn logout(State(config): State<Arc<Config>>, user: User) -> Result<Respons
             [user.token_hash],
         )
         .map_err(db::internal)?;
-        let clear = format!("{COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0");
-        Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response())
+        Ok(clear_session_cookie())
     })
     .await
+}
+
+fn clear_session_cookie() -> Response {
+    let clear = format!("{COOKIE}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0");
+    (StatusCode::NO_CONTENT, [(header::SET_COOKIE, clear)]).into_response()
 }
 
 #[derive(Serialize)]

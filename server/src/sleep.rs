@@ -161,6 +161,9 @@ pub fn monitor(config: Arc<Config>) {
             if let Err(status) = expire_guests(config.clone()).await {
                 eprintln!("Aviso: falha ao limpar contas de convidados vencidas ({status})");
             }
+            if let Err(status) = crate::auth::purge_expired_guests(config.clone()).await {
+                eprintln!("Aviso: falha ao apagar convidados vencidos há 14 dias ({status})");
+            }
             if let Err(status) = retry_livekit_disconnects(config.clone()).await {
                 eprintln!("Aviso: falha ao processar limpezas pendentes do LiveKit ({status})");
             }

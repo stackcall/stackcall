@@ -77,6 +77,8 @@ sudo systemctl enable --now stackcall-livekit-control.socket
 
 O serviço do host opera `stackcall-selfhost-livekit-1` por padrão. Para outro projeto, defina `STACKCALL_LIVEKIT_CONTAINER=<projeto>-livekit-1` em `/etc/stackcall/livekit-control`, gravável só por root, e reinicie o serviço se já estava ativo. O Caddy interno roda com UID/GID `65532` e recebe acesso ao socket restrito por grupo. Ele escuta em rede interna sem publicar portas. `POST /start` e `/stop` são as únicas operações, sempre para o contêiner fixado no host. O socket do Docker fica no host. Para desativar o serviço depois de remover o overlay, use `sudo systemctl disable --now stackcall-livekit-control.socket` e `sudo systemctl stop stackcall-livekit-control.service`.
 
+O porteiro consulta a ocupação do SFU a cada 5 s e só para após observar o período configurado sem participantes, incluindo as telas. A primeira entrada por token inicia o contêiner. Uma conexão com token já emitido pode concorrer com a parada e precisar voltar ao fluxo de entrada do app. O tempo de subida depende do host e aparece como espera de até 20 s no app.
+
 ## Sinalização e remoção de participantes
 
 Nos Caddyfiles fornecidos, as entradas `/rtc` passam pela guarda do porteiro antes do proxy WebSocket. Use Caddy 2.8 ou mais novo para omitir dos logs de acesso as URIs de sinalização, que podem conter JWTs. Mantenha `7880/tcp` restrita à rede interna ou ao loopback. Proxies próprios devem aplicar a mesma guarda na URL pública e manter essa porta privada.
@@ -127,4 +129,50 @@ O workflow do README usa `RELEASES_README_TOKEN`, com permissão `Contents: writ
 
 Em PR, Gitleaks bloqueia achados no range base..head. A varredura de histórico roda separadamente no agendamento. OSV lista advisories dos lockfiles e é informativo no PR. O job Linux também executa o teste WebSocket com a imagem Caddy fixada no selfhost.
 
-O porteiro consulta a ocupação do SFU a cada 5 s e só para após observar o período configurado sem participantes, incluindo as telas. A primeira entrada por token inicia o contêiner. Uma conexão com token já emitido pode concorrer com a parada e precisar voltar ao fluxo de entrada do app. O tempo de subida depende do host e aparece como espera de até 20 s no app.
+## Backup diário do porteiro
+
+No host Linux com Python 3 e systemd, rode os comandos a partir da raiz do repositório. Use o mesmo projeto e os mesmos argumentos do Compose que já opera o porteiro.
+
+```bash
+container=$(docker compose ps -q porteiro)
+volume=$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$container")
+if ! test -n "$volume" || ! sudo test -f "$volume/stackcall.sqlite3"; then
+  echo 'Volume do porteiro ou banco ausente.' >&2
+  exit 1
+fi
+sudo install -d -m 0700 /etc/stackcall /var/backups/stackcall/porteiro
+sudo install -d -o 65532 -g 65532 -m 0700 /var/backups/stackcall/exclusoes
+sudo install -D -m 0644 infra/sqlite-backup.py /usr/local/lib/stackcall/sqlite-backup.py
+sudo install -m 0644 infra/systemd/stackcall-backup.{service,timer} /etc/systemd/system/
+printf 'STACKCALL_DB_PATH="%s/stackcall.sqlite3"\n' "$volume" | sudo tee /etc/stackcall/backup.conf >/dev/null
+sudo chmod 0600 /etc/stackcall/backup.conf
+sudo systemctl daemon-reload
+sudo systemctl start stackcall-backup.service
+sudo systemctl enable --now stackcall-backup.timer
+systemctl list-timers stackcall-backup.timer
+```
+
+O serviço usa a API de backup on-line do SQLite e valida a cópia antes de publicá-la. A execução diária às 03:00 UTC mantém a janela de 14 dias em `/var/backups/stackcall/porteiro`. As cópias contêm os dados que já estão no SQLite, incluindo as mídias. O serviço registra o arquivo produzido e seu tamanho no journal, que também indica falhas. O diretório fica no mesmo host e cobre restauração local.
+
+Na configuração privada da VPS, defina `STACKCALL_EXCLUSOES_DIR=/var/backups/stackcall/exclusoes` e recrie o porteiro com o mesmo projeto Compose. O registro `exclusoes.jsonl` é criado no primeiro boot e contém apenas ID e horário das exclusões. Preserve esse arquivo separado quando restaurar o volume. Se a instalação já usava o volume `porteiro-exclusoes`, pare o porteiro e mova o arquivo existente para o diretório do host, com UID/GID `65532` e modo `0600`, antes de trocar a montagem.
+
+### Ensaiar a restauração
+
+Em uma instalação descartável, escolha uma cópia `porteiro-*.sqlite3` presente no diretório de backup e um banco de destino novo.
+
+```bash
+sudo python3 /usr/local/lib/stackcall/sqlite-backup.py restore \
+  --backup-dir /var/backups/stackcall/porteiro \
+  --snapshot "$copia" --db "$destino"
+sudo chown 65532:65532 "$destino"
+```
+
+Suba o porteiro de ensaio apontando `PORTEIRO_DB` para o destino. Confira saúde, salas e imagens e entre com uma sessão nova. A restauração invalida sessões e códigos pendentes do snapshot. Para restaurar no volume em uso, pare **só** o porteiro, confira que o banco está sem escritor e repita o comando com o caminho real de `/data`, `--db "$volume/stackcall.sqlite3"` e `--replace`. O script grava uma cópia `porteiro-resgate-*.sqlite3` antes de substituir o banco existente. Se o banco atual estiver corrompido, mantenha o serviço parado, preserve o banco e seus sidecars em diretório privado e restaure para um caminho vazio. Confirme proprietário, modo `0600` e saúde ao reabrir. Para reverter, mantenha o porteiro parado e use a cópia de resgate como origem do mesmo procedimento.
+
+Use a versão do porteiro que reaplica exclusões e aponte `PORTEIRO_EXCLUSOES_ARQUIVO` para o registro da mesma instância. O script exige a presença do registro irmão. O porteiro reaplica as linhas ao abrir o banco, antes de escutar a porta. Se a cópia trouxer uma conta já excluída como dona, o porteiro recusa a partida. Com o serviço parado, restaure a propriedade para um sucessor fixo ativo com senha ou passkey via `docker compose run --rm --no-deps porteiro transferir-dono <usuario_id>` em terminal interativo e tente abrir novamente. Na operação normal, `docker compose exec porteiro porteiro transferir-dono <usuario_id>` usa a mesma confirmação. Confira o ID do sucessor antes de confirmar.
+
+## Aviso de indisponibilidade
+
+No repositório público `stackcall/releases`, instale `infra/monitor/stackcall-health.yml` como `.github/workflows/stackcall-health.yml`. Configure o secret `STACKCALL_HEALTH_URL` com a origem HTTPS do Stackcall, sem caminho nem credencial. O runner Linux padrão verifica a API e espera que `/rtc` sem token seja recusado pela guarda. Isso funciona com o LiveKit em modo dormir e mede a disponibilidade pública da API e da guarda.
+
+O GitHub agendará o job a cada 15 min na branch padrão e enviará a notificação agendada a quem alterou o cron por último, conforme as preferências de notificação. Filippe deve instalar o cron pela própria conta e habilitar os avisos de falha. Use **Run workflow** para testar em uma origem de homologação saudável e depois em uma origem indisponível. Confira a falha do job, o recebimento do aviso e uma execução disparada pelo agendamento antes de confiar no monitor.
