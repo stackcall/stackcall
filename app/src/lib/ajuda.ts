@@ -1,6 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { ambiente, ehCelular } from './ambiente';
 import type { PaginaId } from './buscaConfig';
+import { store } from './config';
 
 /**
  * "Como usar" (Configurações › App): one entry per task, with the text for the platform in use.
@@ -130,3 +131,15 @@ export const TAREFAS: Tarefa[] = [
 ];
 
 export const linhasPara = (t: Tarefa, p: Plataforma) => t.linhas.filter((l) => l.quando === 'todos' || l.quando === p);
+
+const ADIAR_BAIXAR = 'baixarDepois';
+const MES_MS = 30 * 86_400_000;
+
+/**
+ * "Baixe o app" card in the lobby: only in a Windows computer's browser (the app is Windows-only;
+ * a Mac or phone browser has nothing to download). "Agora não" hides it for 30 days.
+ */
+export function mostrarBaixarApp(plataforma: Plataforma, ua = navigator.userAgent, agora = Date.now()) {
+  return plataforma === 'navegador' && /Windows/.test(ua) && agora >= Number(store.get(ADIAR_BAIXAR) ?? 0);
+}
+export const adiarBaixarApp = (agora = Date.now()) => store.set(ADIAR_BAIXAR, String(agora + MES_MS));
