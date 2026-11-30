@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import * as Slider from '@radix-ui/react-slider';
+import * as Tabs from '@radix-ui/react-tabs';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -1090,16 +1091,18 @@ function SalaCompacta({ sala, linha, model, stage, others, porId, pessoas, salas
           <Palco model={model} stage={stage} reconexao={reconexao} jogo={stage ? porId.get(stage.owner.id)?.jogo : null} onPick={() => undefined} onRetry={onRetry} compacto />
         </div>
       )}
+      {/* Radix Tabs: arrows between tabs, one Tab stop, and each tab tied to its panel (screen readers). */}
+      <Tabs.Root asChild value={aba} onValueChange={(v) => setAba(v as typeof aba)}>
       <section className="janela flex min-h-[220px] flex-1 flex-col" aria-label="Sala">
-        <div className="flex border-b border-texto" role="tablist" aria-label="Painéis da sala">
+        <Tabs.List className="flex border-b border-texto" aria-label="Painéis da sala">
           {abas.map((a) => (
-            <button key={a.id} type="button" role="tab" aria-selected={aba === a.id} onClick={() => setAba(a.id)}
+            <Tabs.Trigger key={a.id} value={a.id}
               className={`min-h-11 flex-1 border-0 px-1 font-mono text-[11px] font-bold tracking-[0.04em] uppercase [&+&]:border-l [&+&]:border-texto ${aba === a.id ? 'bg-texto text-superficie' : 'bg-transparent text-texto-fraco'}`}>
               {a.rotulo}{a.id === 'conversa' && <SeloNovas n={novas} />}
-            </button>
+            </Tabs.Trigger>
           ))}
-        </div>
-        {aba === 'sala' && (
+        </Tabs.List>
+        <Tabs.Content value="sala" className="flex min-h-0 flex-1 flex-col">
           <ul aria-label="Pessoas na sala" className="m-0 grid min-h-0 flex-1 list-none content-start gap-2 overflow-y-auto p-2">
             {others.map((p) => (
               <Canal key={p.id} person={p} perfil={porId.get(p.id)} onVolume={(v) => model.setVolume(p.id, v)} onCartao={() => onCartao(p.id)}
@@ -1107,10 +1110,11 @@ function SalaCompacta({ sala, linha, model, stage, others, porId, pessoas, salas
             ))}
             {others.length === 0 && <li className="px-2 py-3 text-[14px] text-texto-fraco">Só você na sala. Chame a galera com o Bora?.</li>}
           </ul>
-        )}
-        {aba === 'conversa' && <Conversa sala={sala} chat={model.chat} onSend={model.sendChat} />}
-        {aba === 'servidor' && <Pessoas pessoas={pessoas} salas={salas} eu={eu} onCartao={onCartao} onAmigo={onAmigo} />}
+        </Tabs.Content>
+        <Tabs.Content value="conversa" className="flex min-h-0 flex-1 flex-col"><Conversa sala={sala} chat={model.chat} onSend={model.sendChat} /></Tabs.Content>
+        <Tabs.Content value="servidor" className="flex min-h-0 flex-1 flex-col"><Pessoas pessoas={pessoas} salas={salas} eu={eu} onCartao={onCartao} onAmigo={onAmigo} /></Tabs.Content>
       </section>
+      </Tabs.Root>
       <div className="shrink-0 pb-[env(safe-area-inset-bottom)]">{voce}</div>
     </div>
   );
@@ -1122,19 +1126,20 @@ function Lateral({ sala, model, pessoas, salas, eu, onCartao, onAmigo }: {
   const [aba, setAba] = useState<'conversa' | 'pessoas'>('conversa');
   const novas = useNovas(model.chat.length, aba === 'conversa');
   return (
+    <Tabs.Root asChild value={aba} onValueChange={(v) => setAba(v as typeof aba)}>
     <aside className="janela flex min-h-0 flex-col" aria-label={aba === 'conversa' ? 'Conversa da sala' : 'Pessoas do servidor'}>
-      <div className="flex border-b border-texto" role="tablist" aria-label="Painel lateral">
+      <Tabs.List className="flex border-b border-texto" aria-label="Painel lateral">
         {(['conversa', 'pessoas'] as const).map((a) => (
-          <button key={a} type="button" role="tab" aria-selected={aba === a} onClick={() => setAba(a)}
+          <Tabs.Trigger key={a} value={a}
             className={`min-h-10 flex-1 border-0 font-mono text-[11px] font-bold tracking-[0.04em] uppercase [&+&]:border-l [&+&]:border-texto ${aba === a ? 'bg-texto text-superficie' : 'bg-transparent text-texto-fraco hover:bg-superficie-alta'}`}>
             {a === 'conversa' ? <>Conversa · {sala}<SeloNovas n={novas} /></> : `Pessoas · ${pessoas.filter((p) => p.online).length} on`}
-          </button>
+          </Tabs.Trigger>
         ))}
-      </div>
-      {aba === 'conversa'
-        ? <Conversa sala={sala} chat={model.chat} onSend={model.sendChat} />
-        : <Pessoas pessoas={pessoas} salas={salas} eu={eu} onCartao={onCartao} onAmigo={onAmigo} />}
+      </Tabs.List>
+      <Tabs.Content value="conversa" className="flex min-h-0 flex-1 flex-col"><Conversa sala={sala} chat={model.chat} onSend={model.sendChat} /></Tabs.Content>
+      <Tabs.Content value="pessoas" className="flex min-h-0 flex-1 flex-col"><Pessoas pessoas={pessoas} salas={salas} eu={eu} onCartao={onCartao} onAmigo={onAmigo} /></Tabs.Content>
     </aside>
+    </Tabs.Root>
   );
 }
 
