@@ -52,12 +52,13 @@ export type PresetInput = {
 };
 
 /** `short` is the reason in a few words, for a 44 px row; `reason` is the full sentence. */
-export type PresetCard = Preset & { locked: boolean; reason?: string; short?: string; recommended: boolean; trial?: Trial };
+/** `codec`: the one this preset streams in (native mode tries AV1, then H.264, per preset). */
+export type PresetCard = Preset & { codec: Codec; locked: boolean; reason?: string; short?: string; recommended: boolean; trial?: Trial };
 
 const fmt = (n: number) => n.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-export function evaluatePresets({ codec, uploadMbps, sourceHeight, sourceWidth, encoding, trials }: PresetInput): PresetCard[] {
-  const cards = PRESETS.map((p): PresetCard => {
+export function evaluatePresets({ codec: preferido, uploadMbps, sourceHeight, sourceWidth, encoding, trials }: PresetInput): PresetCard[] {
+  const avaliar = (p: Preset, codec: Codec): PresetCard => {
     const enc = encoding[p.id];
     let reason: string | undefined;
     let short: string | undefined;
@@ -90,7 +91,16 @@ export function evaluatePresets({ codec, uploadMbps, sourceHeight, sourceWidth, 
       lock(`Seu upload medido (${fmt(uploadMbps)} Mb/s) não sustenta este preset. Ele pede cerca de ${fmt(requiredMbps)} Mb/s com folga.`,
         `Pede ${fmt(requiredMbps / 0.8)} Mb/s · seu upload ${fmt(uploadMbps)}`);
     }
-    return { ...p, locked: !!reason, reason, short, recommended: false, trial };
+    return { ...p, codec, locked: !!reason, reason, short, recommended: false, trial };
+  };
+  const outro: Codec = preferido === 'av1' ? 'h264' : 'av1';
+  // Native: a GPU that passed AV1 only at 720p still streams 1080p60 in H.264. Locked in both: the
+  // reason of the codec the GPU did hold (only the upload stops it), else the preferred one's.
+  const cards = PRESETS.map((p) => {
+    const card = avaliar(p, preferido);
+    if (!card.locked || !trials) return card;
+    const alternativa = avaliar(p, outro);
+    return !alternativa.locked || (alternativa.trial && !card.trial) ? alternativa : card;
   });
   const best = cards.filter((c) => !c.locked && c.height <= 1080).at(-1);
   if (best) best.recommended = true;
