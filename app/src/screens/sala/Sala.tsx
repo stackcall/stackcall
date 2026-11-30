@@ -5,6 +5,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { partesComLinks } from '../../lib/links';
 import { MIC_BLOQUEADO } from '../../room/useLiveRoom';
 import { Avatar } from '../../components/Avatar';
 import { Faixa } from '../../components/Faixa';
@@ -1149,8 +1150,18 @@ const Mensagem = memo(function Mensagem({ m }: { m: ChatMessage }) {
     <>
       <Avatar pessoa={{ nome: m.who, avatar: null }} tamanho={30} />
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="flex items-baseline gap-2"><b className="text-[14px]">{m.who}</b><span className="rotulo text-[11px]">{m.hora}</span></span>
-        <span className="text-[14px] leading-[1.45] break-words">{m.text}</span>
+        <span className="flex items-baseline gap-2">
+          <b className="text-[14px]">{m.who}</b>
+          {m.mine && <span className="rotulo border border-texto px-1 text-[11px] text-texto">você</span>}
+          <span className="rotulo text-[11px]">{m.hora}</span>
+        </span>
+        <span className="text-[14px] leading-[1.45] break-words">
+          {partesComLinks(m.text).map((p, i) => p.link ? (
+            // The app opens the system browser (opener allows https only); the web opens a new tab.
+            <a key={i} href={p.link} target="_blank" rel="noopener noreferrer" className="font-bold underline break-all"
+              onClick={(e) => { if (isTauri()) { e.preventDefault(); void openUrl(p.link!).catch(() => undefined); } }}>{p.texto}</a>
+          ) : p.texto)}
+        </span>
       </div>
     </>
   );
