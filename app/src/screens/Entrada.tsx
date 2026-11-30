@@ -2,12 +2,14 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { BlocoBeta } from '../components/Beta';
 import { lerConvite, type LinkConvite } from '../lib/convite';
 import { NAME_PATTERN, store } from '../lib/config';
-import { type Previa, type Servidor, type Usuario } from '../lib/servidor';
+import { ApiError, ehConvidado, type Previa, type Servidor, type Usuario } from '../lib/servidor';
+import { LOGIN_PATTERN, normalizarLogin, sugerirLogin } from '../lib/conta';
 import { SERVIDOR_OFICIAL, lerServidores, servidorAtual } from '../lib/servidores';
 import { modoFalso } from '../lib/falso';
 import { naWeb } from '../lib/ambiente';
 import { EntrarWeb } from './entrada/Entrar';
 import { EntrarDesktop } from './entrada/EntrarDesktop';
+import { PassoConta } from './entrada/PassoConta';
 
 type Props = {
   /** Link that arrived by deep link or was pasted earlier. */
@@ -96,6 +98,11 @@ function ComLink({ link, servidor, onTrocar, onEntrou }: {
   // already in the server (the server list was lost, e.g. EBWebView deleted), reuse that account
   // instead of creating a second one with the invite.
   const [jaSou, setJaSou] = useState<Usuario | null>(null);
+  // Fixed member only: optional login in the invite, then one step to create a passkey or password.
+  const [login, setLogin] = useState('');
+  const [erroLogin, setErroLogin] = useState<string>();
+  const [passo, setPasso] = useState<{ eu: Usuario & { salaId?: string | null }; nomeServidor: string } | null>(null);
+  const fixo = !link.aparelho && !!previa && previa.tipo !== 'convidado';
 
   useEffect(() => {
     if (link.aparelho) return;
@@ -134,18 +141,25 @@ function ComLink({ link, servidor, onTrocar, onEntrou }: {
     );
   }
 
+  if (passo) return <PassoConta servidor={servidor} login={passo.eu.login ?? null} onFim={() => onEntrou(servidor, passo.nomeServidor, passo.eu)} />;
+
   async function entrar(e: FormEvent) {
     e.preventDefault();
     if (!link.aparelho && !NAME_PATTERN.test(nome.trim())) return setErro('O nome deve ter de 1 a 32 caracteres, sem dois-pontos.');
+    const l = normalizarLogin(login);
+    if (fixo && l && !LOGIN_PATTERN.test(l)) return setErroLogin('Use de 3 a 24 letras minúsculas, números, ponto, hífen ou sublinhado.');
     setOcupado(true);
     setErro(undefined);
+    setErroLogin(undefined);
     try {
-      const eu = link.aparelho ? await servidor.entrarAparelho(link.codigo) : await servidor.aceitar(link.codigo, nome.trim());
+      const eu = link.aparelho ? await servidor.entrarAparelho(link.codigo) : await servidor.aceitar(link.codigo, nome.trim(), fixo && l ? l : undefined);
       store.set('nome', eu.nome);
       const info = await servidor.info().catch(() => ({ nome: previa?.servidor || host, versao: '' }));
+      if (fixo && !ehConvidado(eu)) return setPasso({ eu, nomeServidor: info.nome });
       onEntrou(servidor, info.nome, eu);
     } catch (e) {
-      setErro(e instanceof Error ? e.message : String(e));
+      if (e instanceof ApiError && (e.status === 409 || e.status === 400) && l) setErroLogin(e.status === 409 ? 'Este usuário já existe. Escolha outro.' : e.message);
+      else setErro(e instanceof Error ? e.message : String(e));
       setOcupado(false);
     }
   }
@@ -193,6 +207,17 @@ function ComLink({ link, servidor, onTrocar, onEntrou }: {
             <input id="nome" className="campo" value={nome} onChange={(e) => setNome(e.target.value)} autoComplete="nickname" maxLength={32}
               aria-invalid={!!erro} aria-describedby="nome-ajuda" autoFocus />
             <span id="nome-ajuda" className="text-[13px] text-texto-fraco">É como a galera vê você.</span>
+          </div>
+        )}
+        {fixo && (
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="convite-login" className="font-bold">Usuário para entrar <span className="font-normal text-texto-fraco">(opcional)</span></label>
+            <input id="convite-login" className="campo" value={login} onChange={(e) => setLogin(e.target.value)} autoComplete="username"
+              autoCapitalize="none" spellCheck={false} maxLength={24} placeholder={sugerirLogin(nome) || 'seu.usuario'}
+              aria-invalid={!!erroLogin} aria-describedby="convite-login-ajuda" />
+            <span id="convite-login-ajuda" className={`text-[13px] ${erroLogin ? 'text-perigo' : 'text-texto-fraco'}`} role={erroLogin ? 'alert' : undefined}>
+              {erroLogin ?? 'Serve para entrar com senha em outro aparelho. Dá para criar depois.'}
+            </span>
           </div>
         )}
         {erro && <p role="alert" className="m-0 text-perigo">{erro}</p>}

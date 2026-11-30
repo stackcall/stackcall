@@ -60,7 +60,10 @@ test('entrada: pasted link shows the preview, asks only the name and enters', as
   await userEvent.clear(screen.getByLabelText('Seu nome'));
   await userEvent.type(screen.getByLabelText('Seu nome'), 'João');
   await userEvent.click(screen.getByRole('button', { name: 'Entrar em galera.test' }));
-  expect(aceitar).toHaveBeenCalledWith('abcdef1234', 'João');
+  expect(aceitar).toHaveBeenCalledWith('abcdef1234', 'João', undefined);
+  // A fixed member gets one step to protect the account (password here: jsdom has no passkey).
+  expect(onEntrou).not.toHaveBeenCalled();
+  await userEvent.click(await screen.findByRole('button', { name: 'Pular' }));
   expect(onEntrou).toHaveBeenCalledWith(servidor, 'Galera', expect.objectContaining({ nome: 'João' }));
   expect(JSON.stringify(localStorage)).not.toContain('abcdef1234');
 });
