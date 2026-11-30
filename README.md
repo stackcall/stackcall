@@ -10,14 +10,20 @@ O plano e as fases do projeto estão em [docs/PLANO.md](docs/PLANO.md). As refer
 
 ## Como entrar
 
-Entrada só por convite: alguém do grupo manda o link.
+A primeira entrada é por convite: alguém do grupo manda o link. Depois, a conta entra de novo de três jeitos:
+
+- **Passkey** (no navegador e no celular): a digital, o rosto ou o PIN do aparelho. Crie no passo depois do convite ou em Configurações › Segurança.
+- **Usuário e senha** (opcional): também em Configurações › Segurança.
+- **Entrar pelo navegador** (app do Windows): o app mostra um código curto, como `ABCD-1234`. No navegador onde você já entrou, abra Configurações › Aparelhos › Conectar um aparelho e digite o código.
+
+Perdeu todas as formas de entrar? Peça ao dono do servidor (ou a um admin) um link de recuperação em Membros. Ele vale 24 h e uma vez só, e troca as formas antigas de entrar.
 
 ### Transmitir e falar: Windows
 
 1. Baixe o instalador (`.exe`) da [última versão](https://github.com/stackcall/releases/releases/latest).
 2. O instalador ainda não é assinado. Se o Windows mostrar o aviso do SmartScreen, clique em **Mais informações** e depois em **Executar assim mesmo**.
 3. O PC com o **Smart App Control** ligado bloqueia o instalador. Nesse caso, use o celular ou o navegador para assistir e falar.
-4. Abra o Stackcall, cole o link em **Colar link de convite**, escreva o seu nome e entre.
+4. Abra o Stackcall, escolha **Tenho um link de convite**, cole o link, escreva o seu nome e entre. Quem já tem conta usa **Entrar pelo navegador** ou **Entrar com usuário e senha**.
 
 Para transmitir, a placa de vídeo precisa codificar por hardware (NVIDIA NVENC, AMD AMF ou Intel Quick Sync). Na primeira vez, o app testa a placa por 15 segundos e mostra as qualidades que o seu PC segura.
 

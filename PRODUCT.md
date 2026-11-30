@@ -29,7 +29,8 @@ The streamer's own GPU encodes the video, so quality is limited only by their ha
 - Long sessions with a game or a film running in full screen; the app sits on a second monitor or behind the game.
 - Typical group: a handful of people in one room, one or two streaming at a time.
 - The server is a VPS in the US East shared with other services; voice latency from Brazil is around 120 to 160 ms (not measured yet).
-- Entry is by invite only. There is no public sign-up.
+- Joining is by invite only. There is no public sign-up.
+- Signing in again: a passkey (preferred), an optional login and password, or, on the PC, "Entrar pelo navegador" with a short code typed in a browser that is already signed in. A person who loses every way in gets a one-time recovery link from the owner or an admin. The PC app has no passkey: its WebView is not the server's origin.
 
 ## Capabilities and Constraints
 
@@ -57,3 +58,4 @@ The app icon exists (`app/src-tauri/icons`). There are no screenshots for market
 3. Starting a stream takes a few clicks; advanced settings are optional.
 4. Private by default: invite-only, no public discovery.
 5. Free of paywalls: every quality the hardware supports is available to everyone.
+6. Sign-in never reveals whether an account exists: a wrong login and a wrong password read the same ("Usuário ou senha inválidos."), and repeated tries only say to wait. Closing the passkey prompt is a choice, not an error. A screen that replaces the ways in or ends other sessions says so before the button.
