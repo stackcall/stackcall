@@ -17,7 +17,7 @@ Entrada só por convite: alguém do grupo manda o link.
 1. Baixe o instalador (`.exe`) da [última versão](https://github.com/stackcall/releases/releases/latest).
 2. O instalador ainda não é assinado. Se o Windows mostrar o aviso do SmartScreen, clique em **Mais informações** e depois em **Executar assim mesmo**.
 3. O PC com o **Smart App Control** ligado bloqueia o instalador. Nesse caso, use o celular ou o navegador para assistir e falar.
-4. Abra o link do convite. Ele abre o Stackcall já no convite.
+4. Abra o Stackcall, cole o link em **Colar link de convite**, escreva o seu nome e entre.
 
 Para transmitir, a placa de vídeo precisa codificar por hardware (NVIDIA NVENC, AMD AMF ou Intel Quick Sync). Na primeira vez, o app testa a placa por 15 segundos e mostra as qualidades que o seu PC segura.
 
