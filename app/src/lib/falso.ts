@@ -182,7 +182,8 @@ export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
       await espera();
       exigeSessao();
       const c = minha();
-      if (c.passkeys.length === 1 && c.passkeys[0].id === id && !c.senha) throw new ApiError(409, 'Esta é a sua única forma de entrar.');
+      // The last passkey goes only when the account already has a login and a password.
+      if (c.passkeys.length === 1 && c.passkeys[0].id === id && !(c.login && c.senha)) throw new ApiError(409, 'Esta é a sua única passkey.');
       c.passkeys = c.passkeys.filter((p) => p.id !== id);
     },
     entrarSenha: async (login, senha) => {

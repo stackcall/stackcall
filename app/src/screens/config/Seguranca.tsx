@@ -118,6 +118,7 @@ function SecaoUsuario({ servidor, login, onMudou }: { servidor: Servidor; login:
 
 function SecaoPasskeys({ servidor, lista, temSenha, onMudou }: { servidor: Servidor; lista: PasskeyConta[]; temSenha: boolean; onMudou(): void }) {
   const [erro, setErro] = useState<string>();
+  const [aviso, setAviso] = useState<string>();
   const [ocupado, setOcupado] = useState(false);
   const [confirma, setConfirma] = useState<string | null>(null);
   const desktop = isTauri();
@@ -126,12 +127,14 @@ function SecaoPasskeys({ servidor, lista, temSenha, onMudou }: { servidor: Servi
   async function adicionar() {
     setOcupado(true);
     setErro(undefined);
+    setAviso(undefined);
     try {
       const credencial = await criarPasskey(await servidor.opcoesPasskey());
       await servidor.registrarPasskey(credencial, nomePasskey());
       onMudou();
     } catch (e) {
-      if (!(e instanceof FalhaPasskey && e.motivo === 'cancelada')) setErro(textoDe(e));
+      if (e instanceof FalhaPasskey && e.motivo === 'cancelada') setAviso(e.message);
+      else setErro(textoDe(e));
     } finally {
       setOcupado(false);
     }
@@ -145,7 +148,7 @@ function SecaoPasskeys({ servidor, lista, temSenha, onMudou }: { servidor: Servi
       setConfirma(null);
       onMudou();
     } catch (e) {
-      setErro(e instanceof ApiError && e.status === 409 ? 'Esta é a sua única forma de entrar. Crie uma senha ou outra passkey antes de remover.' : textoDe(e));
+      setErro(e instanceof ApiError && e.status === 409 ? 'Esta é a sua única passkey. Para remover, crie antes um usuário e uma senha, ou outra passkey.' : textoDe(e));
     } finally {
       setOcupado(false);
     }
@@ -178,6 +181,7 @@ function SecaoPasskeys({ servidor, lista, temSenha, onMudou }: { servidor: Servi
           <p className="m-0 text-[14px] text-texto-fraco">Nenhuma passkey ainda.{temSenha ? '' : ' Sem passkey nem senha, você só entra por este aparelho.'}</p>
         )}
         {erro && <p role="alert" className="m-0 text-perigo">{erro}</p>}
+        {aviso && <p role="status" className="m-0 text-[14px] text-texto-fraco">{aviso}</p>}
         {desktop ? (
           <div className="flex flex-col gap-1.5">
             <button type="button" className="btn self-start" onClick={() => void openUrl(web).catch(() => undefined)}>Criar passkey no navegador</button>

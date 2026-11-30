@@ -16,6 +16,7 @@ export function Recuperar({ servidor, codigo, onEntrou, onSair }: { servidor: Se
   const [erroPrevia, setErroPrevia] = useState<string>();
   const [comSenha, setComSenha] = useState(false);
   const [erro, setErro] = useState<string>();
+  const [aviso, setAviso] = useState<string>();
   const [ocupado, setOcupado] = useState(false);
   const suporta = passkeySuportada();
 
@@ -28,7 +29,7 @@ export function Recuperar({ servidor, codigo, onEntrou, onSair }: { servidor: Se
 
   const falhou = (e: unknown) => {
     setOcupado(false);
-    if (e instanceof FalhaPasskey && e.motivo === 'cancelada') return;
+    if (e instanceof FalhaPasskey && e.motivo === 'cancelada') return setAviso(e.message);
     if (e instanceof ApiError && e.status === 404) return setErroPrevia(VENCIDO);
     setErro(e instanceof Error ? e.message : String(e));
   };
@@ -36,6 +37,7 @@ export function Recuperar({ servidor, codigo, onEntrou, onSair }: { servidor: Se
   async function comPasskey() {
     setOcupado(true);
     setErro(undefined);
+    setAviso(undefined);
     try {
       const credencial = await criarPasskey(await servidor.opcoesRecuperacao(codigo));
       await concluir(servidor, await servidor.recuperarPasskey(codigo, credencial), onEntrou);
@@ -67,6 +69,7 @@ export function Recuperar({ servidor, codigo, onEntrou, onSair }: { servidor: Se
                 <b>Isto troca as formas de entrar desta conta.</b> As passkeys e a senha antigas deixam de valer, e os outros aparelhos saem da conta. O link vale uma vez só.
               </p>
               {erro && <p role="alert" className="m-0 text-perigo">{erro}</p>}
+              {aviso && !comSenha && <p role="status" className="m-0 text-[14px] text-texto-fraco">{aviso}</p>}
               {!comSenha && (
                 <div className="flex flex-col gap-2">
                   {suporta && (

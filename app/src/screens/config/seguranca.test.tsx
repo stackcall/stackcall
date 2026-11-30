@@ -45,7 +45,7 @@ test('removing the only way in is explained', async () => {
   render(<PaginaSeguranca servidor={s} />);
   await userEvent.click(await screen.findByRole('button', { name: 'Remover a passkey Windows · Chrome' }));
   await userEvent.click(screen.getByRole('button', { name: 'Confirmar remoção' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Esta é a sua única forma de entrar.');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Esta é a sua única passkey. Para remover, crie antes um usuário e uma senha');
 });
 
 test('the desktop sends passkey creation to the browser', async () => {

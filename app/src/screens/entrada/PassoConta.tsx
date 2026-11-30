@@ -16,17 +16,20 @@ export function PassoConta({ servidor, login, onFim }: { servidor: Servidor; log
 
 function PassoPasskey({ servidor, onFim }: { servidor: Servidor; onFim(): void }) {
   const [erro, setErro] = useState<string>();
+  const [aviso, setAviso] = useState<string>();
   const [ocupado, setOcupado] = useState(false);
 
   async function criar() {
     setOcupado(true);
     setErro(undefined);
+    setAviso(undefined);
     try {
       await servidor.registrarPasskey(await criarPasskey(await servidor.opcoesPasskey()), nomePasskey());
       onFim();
     } catch (e) {
       setOcupado(false);
-      if (!(e instanceof FalhaPasskey && e.motivo === 'cancelada')) setErro(e instanceof Error ? e.message : String(e));
+      if (e instanceof FalhaPasskey && e.motivo === 'cancelada') setAviso(e.message);
+      else setErro(e instanceof Error ? e.message : String(e));
     }
   }
 
@@ -39,6 +42,7 @@ function PassoPasskey({ servidor, onFim }: { servidor: Servidor; onFim(): void }
           <p className="m-0 text-[15px]">Da próxima vez, você entra com a digital, o rosto ou o PIN deste aparelho (Windows Hello, Touch ID ou Face ID). Sem senha para lembrar.</p>
         </div>
         {erro && <p role="alert" className="m-0 text-perigo">{erro}</p>}
+        {aviso && <p role="status" className="m-0 text-[14px] text-texto-fraco">{aviso}</p>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn btn-prim btn-lg flex-1" disabled={ocupado} onClick={() => void criar()}>
             {ocupado ? 'Esperando a passkey…' : 'Criar passkey'}
