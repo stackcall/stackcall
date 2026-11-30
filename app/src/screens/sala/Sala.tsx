@@ -279,7 +279,7 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
           onCartao={onCartao} onAmigo={props.onAmigo} onMenuSala={abrirMenuSala} voce={voce}
           onMenuPessoa={(id, ancora) => setPainel({ tipo: 'menu', id, ancora })} />
       ) : (
-      <div className={`grid min-h-0 gap-2.5 ${slotVoce ? 'grid-rows-[36px_minmax(0,1fr)_auto]' : 'grid-rows-[36px_minmax(0,1fr)_164px]'}`}>
+      <div className={`grid min-h-0 gap-2.5 ${slotVoce ? 'grid-rows-[36px_minmax(0,1fr)_132px]' : 'grid-rows-[36px_minmax(0,1fr)_164px]'}`}>
         <div className="flex min-w-0 items-center gap-3.5">
           <h1 className="text-[32px] leading-none">{sala.nome}</h1>
           <span className="rotulo truncate">{linha}</span>
@@ -912,8 +912,10 @@ function Voce({ model, nome, sala, imLive, replay, podeTransmitir, temClipe, onG
   return (
     <div className={`flex min-h-0 flex-col ${coluna ? 'border-t border-texto bg-superficie' : 'janela'}`}>
       <div className="barra">
-        <span className="truncate">Você · {nome}</span>
-        <span className="ml-auto inline-flex items-center gap-1.5 font-medium" role="status">{estado}</span>
+        {/* In the rooms column the name is already in the profile row below: only the call state. */}
+        {!coluna && <span className="truncate">Você · {nome}</span>}
+        <span className={`inline-flex min-w-0 items-center gap-1.5 truncate font-medium ${coluna ? '' : 'ml-auto'}`} role="status">{estado}</span>
+        {coluna && <span className="ml-auto" />}
         <BarrasRede rede={me?.rede ?? (ping !== null ? { qualidade: ping > 250 ? 'ruim' : ping > 150 ? 'media' : 'boa', ms: ping } : undefined)} />
         {ping !== null && (
           <span role="status" aria-label={`Ping ${ping} milissegundos, ${qualidadePing(ping)}`} title="Ida e volta até o servidor de voz"
@@ -921,7 +923,7 @@ function Voce({ model, nome, sala, imLive, replay, podeTransmitir, temClipe, onG
         )}
       </div>
       {/* In the rooms column (232-256 px), Transmitir takes its own row above the icons. */}
-      <div className={`flex items-center gap-1.5 px-2.5 pt-3 pb-2.5 ${coluna ? 'flex-wrap' : ''}`}>
+      <div className={`flex items-center gap-1.5 px-2.5 pt-3 pb-2.5 ${coluna ? 'flex-wrap [&>.btn-icone]:w-auto [&>.btn-icone]:min-w-0 [&>.btn-icone]:flex-1' : ''}`}>
         <button type="button" className={`btn btn-icone w-10 ${model.micOn ? '' : 'btn-off'}`} aria-pressed={!model.micOn}
           aria-label={model.micOn ? 'Desligar microfone' : 'Ligar microfone'} title={model.micOn ? 'Microfone ligado (M)' : 'Microfone desligado (M)'} onClick={model.toggleMic}>
           <Icone nome={model.micOn ? 'mic' : 'mic-off'} />
