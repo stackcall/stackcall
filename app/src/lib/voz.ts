@@ -17,7 +17,7 @@ export type Voz = {
 };
 
 const CHAVE = 'stackcall.voz';
-// Strong suppression (RNNoise) is on by default since 0.5.3, like Krisp in Discord: keyboard and
+// Strong suppression (RNNoise) is on by default since 0.5.3, as in other voice apps: keyboard and
 // fan noise reached the call with only the browser filter. Settings saved before that (no
 // `versao`) get it on once; after that the person's choice is kept.
 const VERSAO_VOZ = 2;
