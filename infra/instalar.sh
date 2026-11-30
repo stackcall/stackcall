@@ -16,18 +16,19 @@ valid_ip() {
 }
 
 main() {
-    local local_mode=false update=false simulate=false domain='' ip='' origin livekit_url
-    local bind_ip port site external_ip ports invite script infra temp_env key secret idle_minutes
+    local local_mode=false strict_lan=false requested_tls=false fresh=false update=false simulate=false domain='' ip='' origin livekit_url
+    local bind_ip port site external_ip ports script infra temp_env key secret idle_minutes ca_cert
     local -a compose curl_options up_options=(-d --build)
     while (( $# )); do
         case "$1" in
             --local) local_mode=true; shift ;;
+            --https-lan) local_mode=true; requested_tls=true; shift ;;
             --atualizar) update=true; shift ;;
             --simular) simulate=true; shift ;;
             --dominio) [[ $# -ge 2 ]] || die 'Falta o domínio.'; domain=$2; shift 2 ;;
             --ip) [[ $# -ge 2 ]] || die 'Falta o IPv4.'; ip=$2; shift 2 ;;
             -h|--help)
-                printf '%s\n' 'Uso: instalar.sh [--atualizar] [--simular] [--dominio domínio | --local [--ip IPv4]]'
+                printf '%s\n' 'Uso: instalar.sh [--atualizar] [--simular] [--dominio domínio | (--local | --https-lan) [--ip IPv4]]'
                 return ;;
             *) die "Opção desconhecida: $1. Veja --help." ;;
         esac
@@ -49,14 +50,21 @@ main() {
 
     if [[ -f "$env_file" ]] && ! $simulate; then
         origin=$(sed -n 's/^SERVIDOR_URL=//p' "$env_file")
+        strict_lan=$(sed -n 's/^PORTEIRO_EXIGIR_HTTPS_LAN=//p' "$env_file")
+        strict_lan=${strict_lan:-false}
+        [[ "$strict_lan" == true || "$strict_lan" == false ]] || die 'PORTEIRO_EXIGIR_HTTPS_LAN deve ser true ou false.'
         case "$origin" in
             http://*:8100) local_mode=true ;;
+            https://*:8100) local_mode=true ;;
             https://*) ! $local_mode || die 'Este servidor já está configurado para HTTPS.' ;;
             *) die 'Confira SERVIDOR_URL no arquivo de configuração existente.' ;;
         esac
         if [[ ( -n "$domain" && "$origin" != "https://${domain,,}" ) ||
-            ( -n "$ip" && "$origin" != "http://$ip:8100" ) ]]; then
+            ( -n "$ip" && "${origin#*://}" != "$ip:8100" ) ]]; then
             die 'O endereço já está salvo. Rode sem --dominio ou --ip para reutilizá-lo.'
+        fi
+        if $requested_tls && [[ "$origin" != https://*:8100 ]]; then
+            die 'Para migrar a instalação LAN existente, siga a seção HTTPS na LAN em infra/README.md.'
         fi
     elif $local_mode; then
         if [[ -z "$ip" ]]; then
@@ -68,7 +76,12 @@ main() {
             fi
         fi
         valid_ip "$ip" || die 'Informe um IPv4 válido da rede local.'
-        origin="http://$ip:8100"
+        if $requested_tls; then
+            strict_lan=true
+            origin="https://$ip:8100"
+        else
+            origin="http://$ip:8100"
+        fi
     else
         if [[ -z "$domain" ]] && ! $simulate && (: </dev/tty) 2>/dev/null; then
             read -r -p 'Domínio (Enter para usar sslip.io): ' domain </dev/tty || true
@@ -90,12 +103,23 @@ main() {
 
     curl_options=(--noproxy '*' -fsS --max-time 3)
     if $local_mode; then
-        bind_ip=${origin#http://}
+        bind_ip=${origin#*://}
         bind_ip=${bind_ip%:8100}
+        valid_ip "$bind_ip" || die 'Confira o IPv4 da rede local em SERVIDOR_URL.'
         port=8100
         site=selfhost-local.caddy
         external_ip=false
-        livekit_url="ws://${origin#http://}/rtc"
+        if [[ "$origin" == https://* ]]; then
+            site=selfhost-lan-tls.caddy
+            livekit_url="wss://${origin#https://}/rtc"
+            ca_cert="$config_dir/lan-ca.crt"
+            curl_options+=(--cacert "$ca_cert")
+        else
+            if $strict_lan && [[ "$bind_ip" != 127.* ]]; then
+                die 'A LAN exige HTTPS. Veja infra/README.md para migrar a instalação.'
+            fi
+            livekit_url="ws://${origin#http://}/rtc"
+        fi
         ports='Na rede local: 8100/tcp, 7881/tcp, 7882/udp.'
     else
         domain=${origin#https://}
@@ -114,7 +138,7 @@ main() {
             printf '%s\n' 'Atualizar o checkout, puxar imagens e usar up --force-recreate.'
         fi
         printf '%s\n' "Subir livekit, porteiro e caddy em $origin." "$ports" \
-            'Esperar /api/health e ler CONVITE_DONO no log do porteiro.'
+            'Esperar /api/health e emitir o convite inicial no terminal da primeira instalação.'
         return
     fi
 
@@ -142,6 +166,7 @@ main() {
     [[ -f "$infra/docker-compose.selfhost.yml" ]] || die 'A versão baixada ainda não inclui o Compose do instalador.'
 
     if [[ ! -f "$env_file" ]]; then
+        fresh=true
         command -v openssl >/dev/null || die 'Instale o OpenSSL para gerar as credenciais.'
         key=$(openssl rand -hex 16)
         secret=$(openssl rand -hex 32)
@@ -159,6 +184,7 @@ STACKCALL_BIND_IP=$bind_ip
 CADDY_PORT=$port
 CADDY_SITE=$site
 LIVEKIT_IDLE_MINUTES=0
+PORTEIRO_EXIGIR_HTTPS_LAN=$strict_lan
 EOF
         ln -- "$temp_env" "$env_file" || die 'Outro processo criou o .env. Rode o instalador novamente.'
         rm -- "$temp_env"
@@ -177,6 +203,8 @@ EOF
         die 'LIVEKIT_IDLE_MINUTES deve estar entre 0 e 10080.'
     if (( 10#$idle_minutes > 0 )); then
         [[ -f "$infra/docker-compose.sleep.yml" ]] || die 'O checkout não inclui o Compose de suspensão.'
+        [[ -S /run/stackcall-livekit/control.sock ]] ||
+            die 'Ative o socket restrito no host Linux antes de habilitar a suspensão. Veja infra/README.md.'
         compose+=(-f "$infra/docker-compose.sleep.yml")
     elif [[ -f "$infra/docker-compose.sleep.yml" ]]; then
         # Desativa um controlador criado numa instalação anterior.
@@ -191,14 +219,22 @@ EOF
 
     local deadline=$((SECONDS + 180))
     while (( SECONDS < deadline )); do
+        if [[ -n ${ca_cert:-} && ! -s "$ca_cert" ]]; then
+            local ca
+            if ca=$("${compose[@]}" exec -T caddy cat /data/caddy/pki/authorities/local/root.crt 2>/dev/null) &&
+                [[ "$ca" == '-----BEGIN CERTIFICATE-----'*'-----END CERTIFICATE-----' ]]; then
+                printf '%s\n' "$ca" > "$ca_cert"
+            fi
+        fi
         if curl "${curl_options[@]}" "$origin/api/health" >/dev/null 2>&1; then
             printf 'Porteiro pronto em %s\n' "$origin"
-            invite=$("${compose[@]}" logs --no-color --no-log-prefix porteiro |
-                sed -En 's#^(CONVITE_DONO=|Convite do dono: )(https?://[^[:space:]]+/c/[^[:space:]]+)$#\2#p' | tail -n 1)
-            if [[ -n "$invite" ]]; then
-                printf 'Convite do dono (uso privado): %s\n' "$invite"
-            else
-                printf '%s\n' 'O porteiro não publicou um novo convite do dono.'
+            if [[ -n ${ca_cert:-} ]]; then
+                printf 'Certificado público para os clientes LAN: %s\n' "$ca_cert"
+            fi
+            if $fresh && [[ -t 0 && -t 1 ]]; then
+                "${compose[@]}" exec porteiro porteiro convite-inicial
+            elif $fresh; then
+                printf '%s\n' 'Em um terminal interativo, execute compose exec porteiro porteiro convite-inicial com a configuração desta instalação.'
             fi
             return
         fi

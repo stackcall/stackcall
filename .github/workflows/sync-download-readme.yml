@@ -1,6 +1,7 @@
 name: Sincronizar README de downloads
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths: [releases-repo/README.md]
@@ -14,20 +15,21 @@ concurrency:
 
 jobs:
   sync:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Atualizar README no repositório público
         env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASES_README_TOKEN }}
         run: |
           if [[ -z "$GH_TOKEN" ]]; then
-            echo '::error::Cadastre o segredo RELEASES_TOKEN no GitHub Actions.'
-            exit 1
+            echo '::notice::Sincronização ignorada enquanto RELEASES_README_TOKEN não estiver configurado.'
+            exit 0
           fi
           readme=releases-repo/README.md
           current=$(gh api 'repos/stackcall/releases/contents?ref=main' \

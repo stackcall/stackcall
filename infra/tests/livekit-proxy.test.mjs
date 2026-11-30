@@ -68,8 +68,12 @@ for (const layout of ['stackcall', 'selfhost-routes']) {
     const authRequests = [];
     const upstreamPaths = [];
     const porteiro = createServer((req, res) => {
-      if (req.url === '/api/health') {
+      if (new URL(req.url, `http://${host}`).pathname === '/api/health') {
         res.writeHead(200).end();
+        return;
+      }
+      if (req.url.startsWith('/c/') || req.url.startsWith('/api/convites/')) {
+        res.writeHead(404).end();
         return;
       }
       const original = new URL(req.headers['x-forwarded-uri'] ?? '/', `http://${host}`);
@@ -107,7 +111,7 @@ for (const layout of ['stackcall', 'selfhost-routes']) {
     await new Promise((resolve) => reservation.close(resolve));
 
     const source = await readFile(new URL(`../caddy/${layout}.caddy`, import.meta.url), 'utf8');
-    const site = `http://${host}:${port} {`;
+    const site = `http://${host}:${port} {\n  log {\n    output stdout\n  }\n`;
     // Keep the production route blocks. Replace only TLS and the endpoints with local fixtures.
     const header = source.indexOf('\n\theader {');
     if (layout === 'stackcall') assert.ok(header >= 0, 'VPS site header block');
@@ -118,13 +122,15 @@ for (const layout of ['stackcall', 'selfhost-routes']) {
       .replace(/127\.0\.0\.1:7880|livekit:7880/g, `${host}:${sfuPort}`));
 
     const proxy = spawn(caddy, ['run', '--config', config, '--adapter', 'caddyfile'], {
-      stdio: ['ignore', 'ignore', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, XDG_DATA_HOME: directory, XDG_CONFIG_HOME: directory },
     });
     let startupError;
     let logs = '';
+    let accessLogs = '';
     proxy.on('error', (error) => { startupError = error; });
     proxy.stderr.on('data', (chunk) => { logs = (logs + chunk).slice(-3000); });
+    proxy.stdout.on('data', (chunk) => { accessLogs += chunk; });
     await new Promise((resolve) => proxy.once('spawn', resolve).once('error', resolve));
     if (startupError) throw startupError;
     const stopped = once(proxy, 'exit');
@@ -150,6 +156,15 @@ for (const layout of ['stackcall', 'selfhost-routes']) {
     assert.equal(await get(port, '/rtc/rtc/v1?access_token=fixture', websocket), 503);
     assert.equal(await get(port, '/api/health'), 200);
     assert.equal(await get(port, '/internal/livekit-join?access_token=fixture'), 404);
+    assert.equal(await get(port, '/c/fixture-convite'), 404);
+    assert.equal(await get(port, '/api/convites/fixture-convite/aceitar'), 404);
+    assert.equal(await get(port, '/api/health?log=sentinela'), 200);
+    const logDeadline = Date.now() + 3000;
+    while (!accessLogs.includes('log=sentinela')) {
+      if (Date.now() >= logDeadline) assert.fail('Caddy did not write the control access log');
+      await delay(20);
+    }
+    assert.ok(!accessLogs.includes('fixture-convite'), 'Invite codes must stay out of access logs');
     assert.deepEqual(upstreamPaths, [
       '/rtc?access_token=fixture', '/rtc?access_token=fixture', '/rtc/v1', '/rtc/v1/validate?access_token=fixture',
     ]);

@@ -115,7 +115,7 @@ impl LiveKit {
         })
     }
 
-    pub fn verify_join_token(&self, token: &str) -> Result<String, StatusCode> {
+    pub fn verify_join_token(&self, token: &str) -> Result<(String, String), StatusCode> {
         if token.len() > 16 * 1024 {
             return Err(StatusCode::UNAUTHORIZED);
         }
@@ -130,7 +130,7 @@ impl LiveKit {
         {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        Ok(claims.sub)
+        Ok((claims.sub, claims.video.room))
     }
 
     pub fn tokens(
@@ -217,6 +217,24 @@ impl LiveKit {
             .send()
             .await
             .map_err(|_| StatusCode::BAD_GATEWAY)
+    }
+
+    pub async fn delete_room(&self, room: &str) -> Result<(), StatusCode> {
+        let response = self
+            .call(
+                "DeleteRoom",
+                VideoGrants {
+                    room_create: true,
+                    ..Default::default()
+                },
+                json!({"room": room}),
+            )
+            .await?;
+        if response.status().is_success() || response.status() == StatusCode::NOT_FOUND {
+            Ok(())
+        } else {
+            Err(StatusCode::BAD_GATEWAY)
+        }
     }
 
     async fn active_rooms(&self) -> Result<Vec<ActiveRoom>, StatusCode> {

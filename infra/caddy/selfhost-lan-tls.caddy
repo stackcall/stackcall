@@ -1,0 +1,9 @@
+{
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+{$SERVIDOR_URL} {
+	tls internal
+	import /etc/caddy/selfhost-routes.caddy
+}

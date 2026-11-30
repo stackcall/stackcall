@@ -6,7 +6,7 @@ use crate::{
 use axum::{
     Json, Router,
     body::{Body, Bytes, to_bytes},
-    extract::{Path, Request, State},
+    extract::{FromRequestParts, Path, Request, State},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, patch, put},
@@ -212,16 +212,32 @@ fn encode(bytes: Bytes, banner: bool) -> Result<Vec<u8>, StatusCode> {
 async fn media(
     State(config): State<Arc<Config>>,
     Path(file): Path<String>,
+    request: Request,
 ) -> Result<Response, StatusCode> {
+    let user = if config.require_media_session {
+        let (mut parts, _) = request.into_parts();
+        Some(User::from_request_parts(&mut parts, &config).await?)
+    } else {
+        None
+    };
     let hash = file
         .strip_suffix(".webp")
         .filter(|hash| auth::is_hex(hash, 64))
         .ok_or(StatusCode::NOT_FOUND)?
         .to_owned();
+    let private = user.is_some();
     let bytes: Vec<u8> = db::run(config, move |conn| {
-        conn.query_row("SELECT webp FROM midias WHERE hash = ?1", [hash], |row| {
-            row.get(0)
-        })
+        if let Some(user) = user {
+            user.ensure_active(conn)?;
+        }
+        conn.query_row(
+            "SELECT webp FROM midias WHERE hash = ?1 AND (NOT ?2 OR EXISTS (
+            SELECT 1 FROM usuarios WHERE (avatar = ?1 OR banner = ?1) AND removido_em IS NULL
+            AND (convidado_ate IS NULL OR convidado_ate > unixepoch())
+        ))",
+            params![hash, private],
+            |row| row.get(0),
+        )
         .optional()
         .map_err(db::internal)?
         .ok_or(StatusCode::NOT_FOUND)
@@ -230,7 +246,14 @@ async fn media(
     Ok((
         [
             (header::CONTENT_TYPE, "image/webp"),
-            (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            (
+                header::CACHE_CONTROL,
+                if private {
+                    "private, no-store"
+                } else {
+                    "public, max-age=31536000, immutable"
+                },
+            ),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         Body::from(bytes),

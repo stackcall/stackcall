@@ -89,8 +89,9 @@ async fn moderate(
         }
         _ => return Err(StatusCode::NOT_FOUND),
     };
+    let author = user.clone();
     let (room, target, log_id) = db::run(config.clone(), move |conn| {
-        user.ensure_active(conn)?;
+        author.ensure_manager(conn)?;
         rooms::ensure_exists(conn, &room)?;
         if let Some(target) = &target {
             if let Some(destination) = &target.destino_id {
@@ -112,7 +113,7 @@ async fn moderate(
                 "INSERT INTO moderacao_log (autor_id, acao, sala_id, usuario_id, destino_id)
              VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id",
                 params![
-                    user.id,
+                    author.id,
                     action,
                     room,
                     target.as_ref().map(|t| &t.usuario_id),
@@ -125,9 +126,11 @@ async fn moderate(
     })
     .await?;
 
-    let result = match target {
-        None => config.livekit.mute_room(&room).await.map(|()| false),
-        Some(target) => match target.destino_id {
+    let current = db::run(config.clone(), move |conn| user.ensure_manager(conn)).await;
+    let result = match (current, target) {
+        (Err(status), _) => Err(status),
+        (Ok(_), None) => config.livekit.mute_room(&room).await.map(|()| false),
+        (Ok(_), Some(target)) => match target.destino_id {
             Some(destination) => {
                 config
                     .livekit

@@ -12,18 +12,17 @@ mod profile;
 mod push;
 mod rooms;
 mod sleep;
+mod upload;
 mod web;
 
 use axum::{
     Json, Router,
-    body::Body,
-    extract::{ConnectInfo, DefaultBodyLimit, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Request, State},
     http::{HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::Response,
-    routing::{get, post},
+    routing::get,
 };
-use futures_util::StreamExt;
 use serde_json::json;
 use std::{
     collections::{HashMap, VecDeque},
@@ -39,9 +38,6 @@ use url::Url;
 const MIN_APP_VERSION: &str = "0.3.0";
 const WINDOW: Duration = Duration::from_secs(60);
 const RATE_LIMIT_CAPACITY: usize = 4096;
-const UPLOAD_LIMIT: u8 = 60;
-const UPLOAD_MAX_BYTES: usize = 16 * 1024 * 1024;
-const UPLOAD_READ_TIMEOUT: Duration = Duration::from_secs(20);
 const APP_ORIGINS: [&str; 3] = [
     "http://tauri.localhost",
     "tauri://localhost",
@@ -50,8 +46,23 @@ const APP_ORIGINS: [&str; 3] = [
 
 #[derive(Default)]
 struct Attempts {
-    counts: HashMap<IpAddr, u8>,
-    oldest_first: VecDeque<(IpAddr, Instant)>,
+    counts: HashMap<RateKey, u8>,
+    oldest_first: VecDeque<(RateKey, Instant)>,
+}
+
+#[derive(Clone, Eq, Hash, PartialEq)]
+enum RateKey {
+    Ip(IpAddr),
+    Account(String),
+}
+
+impl From<IpAddr> for RateKey {
+    fn from(ip: IpAddr) -> Self {
+        Self::Ip(match ip.to_canonical() {
+            IpAddr::V6(ip) => IpAddr::V6((ip.to_bits() & (u128::MAX << 64)).into()),
+            ip => ip,
+        })
+    }
 }
 
 struct Config {
@@ -64,7 +75,11 @@ struct Config {
     trusted_proxy: Option<IpAddr>,
     invite_attempts: Mutex<Attempts>,
     api_attempts: Mutex<Attempts>,
-    uploads: Mutex<Attempts>,
+    account_attempts: Mutex<Attempts>,
+    token_requests: Mutex<Attempts>,
+    token_attempts: Mutex<Attempts>,
+    uploads: upload::Uploads,
+    require_media_session: bool,
     image_jobs: Arc<tokio::sync::Semaphore>,
 }
 
@@ -88,11 +103,7 @@ fn client_ip(config: &Config, peer: SocketAddr, request: &Request) -> Result<IpA
     Ok(ip)
 }
 
-fn allow(attempts: &Mutex<Attempts>, ip: IpAddr, max: u8) -> Result<(), StatusCode> {
-    let ip = match ip.to_canonical() {
-        IpAddr::V6(ip) => IpAddr::V6((ip.to_bits() & (u128::MAX << 64)).into()),
-        ip => ip,
-    };
+fn allow(attempts: &Mutex<Attempts>, key: RateKey, max: u8) -> Result<(), StatusCode> {
     let mut attempts = attempts.lock().expect("rate limiter lock");
     let now = Instant::now();
     while attempts
@@ -103,14 +114,14 @@ fn allow(attempts: &Mutex<Attempts>, ip: IpAddr, max: u8) -> Result<(), StatusCo
         let (expired, _) = attempts.oldest_first.pop_front().unwrap();
         attempts.counts.remove(&expired);
     }
-    if !attempts.counts.contains_key(&ip) {
+    if !attempts.counts.contains_key(&key) {
         if attempts.counts.len() == RATE_LIMIT_CAPACITY {
             let (oldest, _) = attempts.oldest_first.pop_front().unwrap();
             attempts.counts.remove(&oldest);
         }
-        attempts.oldest_first.push_back((ip, now));
+        attempts.oldest_first.push_back((key.clone(), now));
     }
-    let count = attempts.counts.entry(ip).or_default();
+    let count = attempts.counts.entry(key).or_default();
     if *count >= max {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -118,45 +129,9 @@ fn allow(attempts: &Mutex<Attempts>, ip: IpAddr, max: u8) -> Result<(), StatusCo
     Ok(())
 }
 
-async fn limit_upload(
-    State(config): State<Arc<Config>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    request: Request,
-    next: Next,
-) -> Result<Response, StatusCode> {
-    allow(
-        &config.uploads,
-        client_ip(&config, peer, &request)?,
-        UPLOAD_LIMIT,
-    )?;
-    Ok(next.run(request).await)
-}
-
-/// Reads and discards the body, so the app can measure its upload speed.
-/// Streams instead of buffering: avoid allocating the entire upload.
-async fn upload_test(body: Body) -> Result<Json<serde_json::Value>, StatusCode> {
-    let start = Instant::now();
-    let bytes = tokio::time::timeout(UPLOAD_READ_TIMEOUT, async {
-        let mut bytes = 0usize;
-        let mut stream = body.into_data_stream();
-        while let Some(chunk) = stream.next().await {
-            bytes += chunk.map_err(|_| StatusCode::BAD_REQUEST)?.len();
-            if bytes > UPLOAD_MAX_BYTES {
-                return Err(StatusCode::PAYLOAD_TOO_LARGE);
-            }
-        }
-        Ok(bytes)
-    })
-    .await
-    .map_err(|_| StatusCode::REQUEST_TIMEOUT)??;
-    Ok(Json(
-        json!({"bytes": bytes, "ms": start.elapsed().as_millis() as u64}),
-    ))
-}
-
 async fn api_policy(
     State(config): State<Arc<Config>>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
     let path = request.uri().path();
@@ -169,29 +144,46 @@ async fn api_policy(
             .and_then(|route| route.strip_suffix("/aceitar"))
             .is_some_and(|code| !code.is_empty() && !code.contains('/'));
     let device = method == Method::POST && path == "/api/aparelhos/entrar";
-    let bucket = if path.starts_with("/c/") || preview || accept || device {
-        Some((&config.invite_attempts, 10))
-    } else if path.starts_with("/api/")
+    let invite_limit = path.starts_with("/c/") || preview || accept || device;
+    let api_limit = path.starts_with("/api/")
         && !matches!(
             path,
             "/api/health" | "/api/rtt" | "/api/upload-test" | "/api/versao-minima-app"
-        )
-    {
-        Some((&config.api_attempts, 30))
-    } else {
-        None
-    };
-    if let Some((bucket, limit)) = bucket
-        && request.method() != Method::OPTIONS
-    {
+        );
+    let no_cache = path.starts_with("/api/") || path.starts_with("/c/");
+    let token_route = method == Method::POST
+        && path
+            .strip_prefix("/api/salas/")
+            .and_then(|route| route.split_once('/'))
+            .is_some_and(|(_, action)| matches!(action, "token" | "cs2/token"));
+    if (invite_limit || api_limit) && *method != Method::OPTIONS {
         let peer = request
             .extensions()
             .get::<ConnectInfo<SocketAddr>>()
             .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?
             .0;
-        allow(bucket, client_ip(&config, peer, &request)?, limit)?;
+        let ip = client_ip(&config, peer, &request)?;
+        if invite_limit {
+            allow(&config.invite_attempts, ip.into(), 10)?;
+        } else {
+            let (mut parts, body) = request.into_parts();
+            let user = auth::User::from_request_parts(&mut parts, &config).await;
+            match &user {
+                Ok(user) => {
+                    let key = RateKey::Account(user.id.clone());
+                    if token_route {
+                        allow(&config.token_requests, key, 60)?;
+                    } else {
+                        allow(&config.account_attempts, key, 60)?;
+                    }
+                }
+                Err(status) if status.is_server_error() => return Err(*status),
+                Err(_) => allow(&config.api_attempts, ip.into(), 30)?,
+            }
+            parts.extensions.insert(user);
+            request = Request::from_parts(parts, body);
+        }
     }
-    let no_cache = path.starts_with("/api/") || path.starts_with("/c/");
     let mut response = next.run(request).await;
     if no_cache {
         response
@@ -223,11 +215,7 @@ fn app(config: Arc<Config>) -> Router {
         .merge(push::routes())
         .merge(web::routes())
         .merge(profile::routes())
-        .route(
-            "/api/upload-test",
-            post(upload_test)
-                .route_layer(middleware::from_fn_with_state(config.clone(), limit_upload)),
-        )
+        .merge(upload::routes())
         .route("/api/servidor", get(server_info))
         .route("/api/rtt", get(|| async { StatusCode::NO_CONTENT }))
         .route(
@@ -273,11 +261,34 @@ fn origin(value: &str) -> std::io::Result<Url> {
     Ok(url)
 }
 
+fn loopback(url: &Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
+fn secure_public_url(url: &Url, secure_scheme: &str, insecure_scheme: &str, strict: bool) -> bool {
+    !strict || url.scheme() == secure_scheme || (url.scheme() == insecure_scheme && loopback(url))
+}
+
 fn required(name: &str) -> std::io::Result<String> {
     env::var(name)
         .ok()
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| std::io::Error::other(format!("configure {name}")))
+}
+
+fn flag(name: &str) -> std::io::Result<bool> {
+    match env::var(name).as_deref() {
+        Ok("true") => Ok(true),
+        Ok("false") | Err(env::VarError::NotPresent) => Ok(false),
+        _ => Err(std::io::Error::other(format!(
+            "configure {name} como true ou false"
+        ))),
+    }
 }
 
 #[tokio::main]
@@ -286,33 +297,67 @@ async fn main() -> std::io::Result<()> {
     let public_url =
         origin(&env::var("SERVIDOR_URL").unwrap_or_else(|_| "http://localhost:8100".into()))?;
     let database = env::var("PORTEIRO_DB").unwrap_or_else(|_| "stackcall.sqlite3".into());
+    let strict_lan = flag("PORTEIRO_EXIGIR_HTTPS_LAN")?;
+    if !secure_public_url(&public_url, "https", "http", strict_lan) {
+        return Err(std::io::Error::other(
+            "SERVIDOR_URL exige HTTPS fora do loopback",
+        ));
+    }
     let mut args = env::args_os().skip(1);
     if let Some(command) = args.next() {
-        let usage = || std::io::Error::other("Uso: porteiro recuperar-aparelho <usuario_id>");
-        let user_id = args
-            .next()
-            .and_then(|value| value.into_string().ok())
-            .filter(|id| auth::is_hex(id, 32))
-            .ok_or_else(usage)?;
-        if command != "recuperar-aparelho" || args.next().is_some() {
+        let usage = || {
+            std::io::Error::other(
+                "Uso: porteiro recuperar-aparelho <usuario_id> ou porteiro convite-inicial",
+            )
+        };
+        let user_id = if command == "recuperar-aparelho" {
+            Some(
+                args.next()
+                    .and_then(|value| value.into_string().ok())
+                    .filter(|id| auth::is_hex(id, 32))
+                    .ok_or_else(usage)?,
+            )
+        } else if command == "convite-inicial" {
+            None
+        } else {
+            return Err(usage());
+        };
+        if args.next().is_some() {
             return Err(usage());
         }
         if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
             return Err(std::io::Error::other(
-                "A recuperação exige um terminal interativo.",
+                "O comando exige um terminal interativo.",
             ));
         }
         let mut conn = db::open(&database).map_err(std::io::Error::other)?;
-        let link = auth::recover_device(&mut conn, &public_url, &user_id)
-            .map_err(std::io::Error::other)?
-            .ok_or_else(|| std::io::Error::other("Conta fixa ativa não encontrada."))?;
-        println!("{link}");
+        if let Some(user_id) = user_id {
+            let link = auth::recover_device(&mut conn, &public_url, &user_id)
+                .map_err(std::io::Error::other)?
+                .ok_or_else(|| std::io::Error::other("Conta fixa ativa não encontrada."))?;
+            println!("{link}");
+        } else if let Some(code) =
+            invites::bootstrap(&mut conn, true).map_err(std::io::Error::other)?
+        {
+            println!("{}", invites::invite_url(&public_url, &code));
+        } else {
+            println!("A instalação já tem uma conta.");
+        }
         return Ok(());
+    }
+    let livekit_public_url = required("LIVEKIT_PUBLIC_URL")?;
+    if strict_lan {
+        let media_url = Url::parse(&livekit_public_url).map_err(std::io::Error::other)?;
+        if !secure_public_url(&media_url, "wss", "ws", true) {
+            return Err(std::io::Error::other(
+                "LIVEKIT_PUBLIC_URL exige WSS fora do loopback",
+            ));
+        }
     }
     let livekit = livekit::LiveKit::new(
         required("LIVEKIT_API_KEY")?,
         required("LIVEKIT_API_SECRET")?,
-        required("LIVEKIT_PUBLIC_URL")?,
+        livekit_public_url,
         origin(
             &env::var("LIVEKIT_INTERNAL_URL").unwrap_or_else(|_| "http://127.0.0.1:7880".into()),
         )?,
@@ -339,17 +384,16 @@ async fn main() -> std::io::Result<()> {
         configured_members.as_deref(),
     )
     .map_err(std::io::Error::other)?;
-    let listener = tokio::net::TcpListener::bind(address).await?;
     let trusted_proxy = env::var("PORTEIRO_TRUSTED_PROXY")
         .ok()
         .map(|ip| ip.parse::<IpAddr>())
         .transpose()
         .map_err(std::io::Error::other)?;
-    if let Some(code) = invites::bootstrap(&mut conn).map_err(std::io::Error::other)? {
-        eprintln!(
-            "Convite do dono: {}",
-            invites::invite_url(&public_url, &code)
-        );
+    let listener = tokio::net::TcpListener::bind(address).await?;
+    if strict_lan && trusted_proxy.is_none() && !listener.local_addr()?.ip().is_loopback() {
+        return Err(std::io::Error::other(
+            "PORTEIRO_ADDR deve usar loopback ou um proxy TLS configurado",
+        ));
     }
     let config = Arc::new(Config {
         livekit,
@@ -361,7 +405,11 @@ async fn main() -> std::io::Result<()> {
         db: Mutex::new(conn),
         invite_attempts: Mutex::default(),
         api_attempts: Mutex::default(),
-        uploads: Mutex::default(),
+        account_attempts: Mutex::default(),
+        token_requests: Mutex::default(),
+        token_attempts: Mutex::default(),
+        uploads: upload::Uploads::new(flag("PORTEIRO_EXIGIR_AUTORIZACAO_UPLOAD")?),
+        require_media_session: flag("PORTEIRO_EXIGIR_SESSAO_MIDIA")?,
         image_jobs: Arc::new(tokio::sync::Semaphore::new(1)),
     });
     sleep::monitor(config.clone());

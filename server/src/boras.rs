@@ -248,12 +248,16 @@ async fn close(
         return Err(StatusCode::BAD_REQUEST);
     }
     db::run(config, move |conn| {
-        user.ensure_active(conn)?;
+        let role = user.current_role(conn)?;
         let changed = conn
             .execute(
                 "UPDATE boras SET expira_em = unixepoch()
                  WHERE id = ?1 AND expira_em > unixepoch() AND (autor_id = ?2 OR ?3)",
-                params![id, user.id, user.manager().is_ok()],
+                params![
+                    id,
+                    user.id,
+                    user.convidado_ate.is_none() && matches!(role.as_str(), "dono" | "admin")
+                ],
             )
             .map_err(db::internal)?;
         if changed == 0 {

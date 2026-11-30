@@ -12,14 +12,17 @@ services:
     # Caddy 2.11 Alpine, same pinned image as the public proxy.
     image: caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
-    environment:
-      LIVEKIT_CONTAINER: ${COMPOSE_PROJECT_NAME:?use um nome de projeto Compose}-livekit-1
     networks:
       - livekit-control
     volumes:
       - ./caddy/livekit-control.caddy:/etc/caddy/Caddyfile:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
-    user: "0:0"
+      - type: bind
+        source: /run/stackcall-livekit
+        target: /run/stackcall-livekit
+        read_only: true
+        bind:
+          create_host_path: false
+    user: "65532:65532"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     read_only: true
