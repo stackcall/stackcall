@@ -58,7 +58,7 @@ export function PainelConvidar({ ancora, sala, podeConvidado, criar, onFechar }:
   return (
     <Popover ancora={ancora} onFechar={onFechar} rotulo="Convidar" className="flex w-[400px] max-w-[calc(100vw-16px)] flex-col">
       <div className="barra">Convidar<span className="ml-auto truncate font-medium normal-case">{sala ? `cai em ${sala.nome}` : tipo === 'convidado' ? 'cai na primeira sala' : 'cai no saguão'}</span></div>
-      <div className="flex max-h-[calc(100vh-80px)] flex-col gap-3 overflow-y-auto p-4">
+      <div className="flex max-h-[calc(100dvh-80px)] flex-col gap-3 overflow-y-auto p-4">
         <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
           <legend className="mb-2 p-0 font-bold">Quem vai entrar</legend>
           {tipos.map((t) => (
