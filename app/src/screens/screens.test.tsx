@@ -36,10 +36,11 @@ test('entrada: pasted link shows the preview, asks only the name and enters', as
   const aceitar = vi.spyOn(servidor, 'aceitar');
   const onEntrou = vi.fn();
   const { rerender } = render(<Entrada link={null} servidorDe={() => servidor} onLink={() => undefined} onEntrou={onEntrou} onConfig={() => undefined} />);
-  expect(screen.queryByLabelText(/senha/i)).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Entrar pelo navegador' })).toBeInTheDocument();
 
   const onLink = vi.fn();
   rerender(<Entrada link={null} servidorDe={() => servidor} onLink={onLink} onEntrou={onEntrou} onConfig={() => undefined} />);
+  await userEvent.click(screen.getByRole('button', { name: 'Tenho um link de convite' }));
   await userEvent.type(screen.getByLabelText('Colar link de convite'), 'bora jogar');
   await userEvent.click(screen.getByRole('button', { name: 'Continuar' }));
   expect(screen.getByRole('alert')).toHaveTextContent('não parece um link de convite');
