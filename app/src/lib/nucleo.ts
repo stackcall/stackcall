@@ -12,6 +12,7 @@ import { aoPublicarQuemFala, linhasQuemFala, type EstadoQuemFala } from './quemf
 const falso = () => !isTauri() && !naWeb();
 /** Web app: no core. Every call answers "nothing here" instead of the demo's fake data. */
 const web = naWeb;
+let filaMicrofone: Promise<unknown> = Promise.resolve();
 
 /** Width of the "falantes" window per size (logical pixels); the core adds 26 + rows × 26/32/40 of height. */
 export const LARGURA_FALANTES: Record<TamanhoQuemFala, number> = { p: 260, m: 320, g: 400 };
@@ -82,8 +83,17 @@ export const replay = {
     if (!falsoAtivo) throw new Error('O replay está desligado.');
     emitirFalso({ event: 'saved', caminho: `C:\\Users\\voce\\Videos\\Stackcall\\clipe-${Date.now()}.mp4`, duracao: 60, tamanho: 40e6 });
   },
-  /** Whether my microphone is really open (mute, deafen, push to talk, leaving the room). */
-  microfone: (ativo: boolean) => (falso() || web() ? Promise.resolve() : invoke<void>('replay_microfone', { ativo })),
+  /**
+   * Whether my microphone is really open (mute, deafen, push to talk, leaving the room) and which one:
+   * `dispositivo` is the label of the track LiveKit publishes. Calls run in order, so an old open
+   * never lands after a newer close.
+   */
+  microfone: (ativo: boolean, dispositivo?: string) => {
+    if (falso() || web()) return Promise.resolve();
+    const vez = filaMicrofone.then(() => invoke<void>('replay_microfone', ativo ? { ativo, dispositivo: dispositivo ?? '' } : { ativo }));
+    filaMicrofone = vez.catch(() => undefined);
+    return vez;
+  },
   aoEvento: (f: (e: EventoReplay) => void) => {
     if (web()) return () => undefined;
     if (falso()) {
