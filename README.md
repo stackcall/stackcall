@@ -8,6 +8,27 @@ App de voz e transmissão de tela para um grupo de amigos. Cliente desktop em Ta
 
 O plano e as fases do projeto estão em [docs/PLANO.md](docs/PLANO.md). As referências ficam em [docs/pesquisa/](docs/pesquisa/).
 
+## Como entrar
+
+Entrada só por convite: alguém do grupo manda o link.
+
+### Transmitir e falar: Windows
+
+1. Baixe o instalador (`.exe`) da [última versão](https://github.com/stackcall/releases/releases/latest).
+2. O instalador ainda não é assinado. Se o Windows mostrar o aviso do SmartScreen, clique em **Mais informações** e depois em **Executar assim mesmo**.
+3. O PC com o **Smart App Control** ligado bloqueia o instalador. Nesse caso, use o celular ou o navegador para assistir e falar.
+4. Abra o link do convite. Ele abre o Stackcall já no convite.
+
+Para transmitir, a placa de vídeo precisa codificar por hardware (NVIDIA NVENC, AMD AMF ou Intel Quick Sync). Na primeira vez, o app testa a placa por 15 segundos e mostra as qualidades que o seu PC segura.
+
+### Assistir e falar: celular ou navegador
+
+1. Abra o link do convite no navegador. Não precisa instalar nada.
+2. No iPhone, use o Safari. Para receber os avisos do Bora? e das cutucadas, toque em **Compartilhar** › **Adicionar à Tela de Início** e abra pelo ícone.
+3. No Android, use o Chrome.
+
+O navegador e o celular assistem às telas, falam e conversam. Transmitir a tela é só pelo app do Windows.
+
 ## Estrutura
 
 | Pasta | Conteúdo |
