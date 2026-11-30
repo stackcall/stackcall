@@ -19,7 +19,7 @@ export const P6_1440P60_VALIDATED = false;
 
 export const PRESETS: Preset[] = [
   // Bitrates for fast games in fullscreen (25/11: 4.2 Mb/s at 1080p60 looked blocky full screen).
-  // In line with Twitch/Discord 1080p60 (6-8 Mb/s H.264); AV1 needs about a third less.
+  // In line with common 1080p60 streaming (6-8 Mb/s H.264); AV1 needs about a third less.
   { id: '720p30', width: 1280, height: 720, fps: 30, mbps: { h264: 3.5, av1: 2.4 }, note: 'leve, bom para internet fraca' },
   { id: '1080p30', width: 1920, height: 1080, fps: 30, mbps: { h264: 7, av1: 5 }, note: 'texto e área de trabalho' },
   { id: '1080p60', width: 1920, height: 1080, fps: 60, mbps: { h264: 12, av1: 8 }, note: 'jogo com movimento' },

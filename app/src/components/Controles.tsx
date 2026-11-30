@@ -66,10 +66,8 @@ export function Deslizante({ valor, min, max, passo = 1, rotulo, sufixo = '%', o
 }) {
   return (
     <span className="flex shrink-0 items-center gap-3">
-      <span className="rotulo tabular-nums">{min}{sufixo}</span>
       <input type="range" min={min} max={max} step={passo} value={valor} aria-label={rotulo} disabled={disabled}
         aria-valuetext={`${valor}${sufixo}`} onChange={(e) => onMudar(Number(e.target.value))} className="h-11 w-36 accent-texto" />
-      <span className="rotulo tabular-nums">{max}{sufixo}</span>
       <b className="w-12 text-right font-mono text-[13px] tabular-nums">{valor}{sufixo}</b>
     </span>
   );
