@@ -57,6 +57,7 @@ export const AJUSTES: Ajuste[] = [
   { id: 'voz-ganho', pagina: 'voz', titulo: 'Controle automático de ganho', descricao: 'Iguala o volume da sua voz.', apelidos: ['volume do microfone', 'agc'] },
   { id: 'voz-rede', pagina: 'voz', titulo: 'Teste de rede', descricao: 'Mede ping e perda até o servidor.', apelidos: ['ping', 'perda', 'latência', 'lag', 'internet', 'conexão'] },
   { id: 'aparelhos-lista', pagina: 'aparelhos', titulo: 'Aparelhos na sua conta', descricao: 'Veja onde sua conta está aberta e remova um aparelho.', apelidos: ['sessões', 'sair dos outros aparelhos', 'qr enviado por engano', 'celular perdido', 'dispositivos', 'segurança'] },
+  { id: 'aparelhos-conectar', pagina: 'aparelhos', titulo: 'Conectar um aparelho', descricao: 'Digite o código que o app do PC mostra em "Entrar pelo navegador".', apelidos: ['código', 'codigo curto', 'entrar pelo navegador', 'conectar pc', 'tv', 'autorizar aparelho'] },
   { id: 'atalhos-lista', pagina: 'atalhos', titulo: 'Atalhos', descricao: 'Teclas que funcionam com o jogo na frente. Nenhum vem pronto.', apelidos: ['tecla', 'mute', 'hotkey', 'ptt', 'janela quem fala'] },
   { id: 'atalhos-som', pagina: 'atalhos', titulo: 'Som de confirmação', descricao: 'Um bipe quando um atalho liga ou desliga algo.', apelidos: ['bipe'] },
   { id: 'replay-ligado', pagina: 'clipes', titulo: 'Replay sempre ligado', descricao: 'Guarda os últimos segundos da sala para salvar um clipe.', apelidos: ['gravação', 'gravar', 'clipe', 'replay'] },
