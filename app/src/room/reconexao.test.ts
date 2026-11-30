@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import type { RoomModel } from './model';
-import { useReconexao } from './reconexao';
+import { DisconnectReason } from 'livekit-client';
+import { telaPodeVoltar, useReconexao } from './reconexao';
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
@@ -64,4 +65,13 @@ test('a successful connection resets the count', () => {
   rerender({ state: 'error' });
   act(() => vi.advanceTimersByTime(2000));
   expect(tentar).toHaveBeenCalledTimes(2);
+});
+
+test('a dropped screen may come back; a stopped or removed one does not', () => {
+  expect(telaPodeVoltar(undefined)).toBe(true); // my own full reconnect unwinds everyone without a reason
+  expect(telaPodeVoltar(DisconnectReason.SIGNAL_CLOSE)).toBe(true);
+  expect(telaPodeVoltar(DisconnectReason.DUPLICATE_IDENTITY)).toBe(true);
+  expect(telaPodeVoltar(DisconnectReason.CLIENT_INITIATED)).toBe(false);
+  expect(telaPodeVoltar(DisconnectReason.PARTICIPANT_REMOVED)).toBe(false);
+  expect(telaPodeVoltar(DisconnectReason.ROOM_DELETED)).toBe(false);
 });

@@ -305,7 +305,7 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
             {model.avisoImagem && <Faixa tipo="aviso" onFechar={model.fecharAvisoImagem}>{model.avisoImagem}</Faixa>}
             {emGrade ? (
               <Grade model={model} streams={model.streams} />
-            ) : stage || !vivo ? (
+            ) : stage || !vivo || model.telaCaiu ? (
               <Palco model={model} stage={stage} reconexao={props.reconexao} jogo={stage ? porId.get(stage.owner.id)?.jogo : null} onPick={(id) => {
                 if (stage?.watching && !stage.owner.isLocal && stage.owner.id !== id) model.unwatch(stage.owner.id);
                 setStageId(id);
@@ -659,6 +659,23 @@ export function Palco({ model, stage, reconexao, jogo, onPick, onRetry, compacto
       </div>
     );
   }
+  if (!stage && model.telaCaiu) {
+    // The watched screen dropped: wait for it here instead of falling back to "Palco livre".
+    const caiu = model.telaCaiu;
+    const minha = model.state === 'reconnecting';
+    return (
+      <div className="janela flex min-h-0 flex-1 flex-col">
+        <div className="barra">Palco<span className="ml-auto font-medium">{minha ? 'reconectando' : 'esperando a tela'}</span></div>
+        <div role="status" className={`flex flex-1 flex-col items-center justify-center text-center ${compacto ? 'gap-2 p-3' : 'gap-3 p-6'}`}>
+          <b className={`font-display ${compacto ? 'text-[22px]' : 'text-[32px]'}`}>{minha ? 'Reconectando…' : `A tela de ${caiu.nome} caiu`}</b>
+          <p className="m-0 max-w-[480px] text-[14px]">
+            {minha ? `Sua conexão oscilou. A tela de ${caiu.nome} volta sozinha quando a sala reconectar.` : 'A imagem volta sozinha quando a transmissão voltar.'}
+          </p>
+          <button type="button" className={`btn ${compacto ? 'btn-sm' : ''}`} onClick={() => model.unwatch(caiu.id)}>Parar de assistir</button>
+        </div>
+      </div>
+    );
+  }
   if (model.state === 'connecting' || !stage) {
     return (
       <div className="janela flex min-h-0 flex-1 flex-col" aria-busy="true">
@@ -719,6 +736,11 @@ export function Palco({ model, stage, reconexao, jogo, onPick, onRetry, compacto
           </div>
         )}
         {model.redeRuim && !stage.owner.isLocal && <VozPrimeiro model={model} />}
+        {model.state === 'reconnecting' && (
+          <span role="status" className="absolute top-3 left-1/2 z-10 -translate-x-1/2 border border-[#4a4a50] bg-[#101012] px-2 py-1 font-mono text-[12px] text-[#f4f4f1]">
+            Reconectando…
+          </span>
+        )}
         {/* Before Assistir there is nothing to control, and a toolbar there covered the button on phones. */}
         {(stage.watching || stage.track) && (
           <ControlesTela model={model} stream={stage} videoRef={videoRef} alvo={ref} zoom={zoom} setZoom={setZoom} compacto={compacto} />
@@ -1027,7 +1049,7 @@ function SalaCompacta({ sala, linha, model, stage, others, porId, pessoas, salas
       </div>
       {aviso && <Faixa tipo={aviso.erro ? 'erro' : 'aviso'} onFechar={onFecharAviso}>{aviso.texto}</Faixa>}
       {model.avisoImagem && <Faixa tipo="aviso" onFechar={model.fecharAvisoImagem}>{model.avisoImagem}</Faixa>}
-      {(stage || model.state === 'error') && (
+      {(stage || model.state === 'error' || model.telaCaiu) && (
         <div className={telaInteira
           ? 'fixed inset-0 z-40 flex flex-col bg-palco pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)]'
           : 'flex aspect-video w-full shrink-0 flex-col'}>

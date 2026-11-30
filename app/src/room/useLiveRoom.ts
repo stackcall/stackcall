@@ -13,6 +13,7 @@ import { interfaceAtiva, useInterfaceAtiva } from '../lib/leveza';
 import { lerAmostra, linhaAssistir, type Amostra } from '../lib/qualidadeRecebida';
 import { ehCelular } from '../lib/ambiente';
 import { decodifica, vigiar } from './vigia';
+import { telaPodeVoltar, VOLTA_TELA_MS } from './reconexao';
 import type { Servidor } from '../lib/servidor';
 import { resolutionOf, type Codec, type Preset } from '../lib/presets';
 import { setTransmissionPaused, stopTransmission, type StreamEvent } from '../lib/sidecar';
@@ -84,6 +85,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
   const redeRuimRef = useRef(lerPreferencias().redeRuim);
   const qualidadeRef = useRef<Record<string, 'original' | 'leve'>>({});
   const somTelaRef = useRef<string | null>(null);
+  const nomeVendo = useRef<string | null>(null);
   const publicarOuveRef = useRef<() => void>(() => undefined);
   /** Video may come in: window visible and bad internet mode off. */
   const videoPermitido = () => watchedVideoEnabled.current && !redeRuimRef.current;
@@ -204,7 +206,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     legacyWatchers.current.clear();
     const viewers = new ScreenAudience();
     audience.current = viewers;
-    watchingRef.current = null;
+    // watchingRef survives a retry (same room, new Room): the screen plays again once it is back.
     announcedScreen.current = null;
     watchedVideoEnabled.current = interfaceAtiva();
 
@@ -272,11 +274,32 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
       watchingRef.current = null;
       void sendWatch(room, null);
       announceWatch(room);
+      rerender();
+    };
+    const temTela = (owner: string) => [owner + SCREEN_SUFFIX, owner].some((id) =>
+      room.remoteParticipants.get(id)?.getTrackPublication(Track.Source.ScreenShare));
+    // The watched screen went away. A drop (sender's network, my full reconnect) keeps the watch for
+    // VOLTA_TELA_MS; a final leave ends it now.
+    let voltaTimer: ReturnType<typeof setTimeout> | undefined;
+    const telaSumiu = (owner: string, reason?: DisconnectReason) => {
+      if (closed || watchingRef.current !== owner || temTela(owner)) return;
+      if (!telaPodeVoltar(reason)) return clearWatch(owner);
+      esperaRef.current = null; // no frame is due while it is gone: the gap must not end in Leve or "falhou"
+      clearTimeout(voltaTimer);
+      voltaTimer = setTimeout(() => { if (!temTela(owner)) clearWatch(owner); }, VOLTA_TELA_MS);
+      rerender();
+    };
+    const telaVoltou = (owner: string) => {
+      clearTimeout(voltaTimer);
+      esperaRef.current = performance.now();
+      if (qualidadeRef.current[owner] === 'leve') pedirLeve(owner, true);
     };
 
     room
       .on(RoomEvent.TrackPublished, (pub, p) => {
         subscribeDefault(pub, p);
+        const owner = screenOwner(p.identity);
+        if (pub.source === Track.Source.ScreenShare && pub.trackName !== FAIXA_LEVE && watchingRef.current === owner) telaVoltou(owner);
         if (pub.source === Track.Source.ScreenShare) {
           announceWatch(room);
           if (!closed) onPresenceChange?.();
@@ -288,7 +311,8 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
         if (pub.trackName === FAIXA_LEVE) {
           if (watchingRef.current === screenOwner(p.identity)) escolherFaixa(p, true);
         } else if (pub.source === Track.Source.ScreenShare) {
-          clearWatch(screenOwner(p.identity));
+          // Still in the room: the sender stopped this screen. Leaving: ParticipantDisconnected decides.
+          if (room.remoteParticipants.get(p.identity) === p) clearWatch(screenOwner(p.identity));
           if (!closed) onPresenceChange?.();
         }
         rerender();
@@ -330,7 +354,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
         else if (ATRIBUTO_OUVE in changed || ATRIBUTO_REPLAY in changed || ATRIBUTO_REDE in changed) rerender();
         checkPause();
       })
-      .on(RoomEvent.ParticipantDisconnected, (p) => {
+      .on(RoomEvent.ParticipantDisconnected, (p, reason?: DisconnectReason) => {
         if (closed) return;
         onPresenceChange?.();
         if (!screenParticipant(p.identity)) {
@@ -340,7 +364,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
         legacyWatchers.current.delete(p.identity);
         viewers.leave(p.identity);
         if (screenParticipant(p.identity) || !room.remoteParticipants.has(p.identity + SCREEN_SUFFIX)) {
-          clearWatch(screenOwner(p.identity));
+          telaSumiu(screenOwner(p.identity), reason);
         }
         checkPause();
         rerender();
@@ -430,6 +454,13 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
           applyVolume(p);
           p.trackPublications.forEach((pub) => subscribeDefault(pub, p));
         });
+        const vendo = watchingRef.current;
+        if (vendo) {
+          if (temTela(vendo)) telaVoltou(vendo);
+          else telaSumiu(vendo);
+          void sendWatch(room, vendo);
+          announceWatch(room);
+        }
         setState('connected');
         await room.startAudio().catch(() => undefined);
         try {
@@ -590,6 +621,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
       clearInterval(heartbeat);
       clearTimeout(timer);
       clearTimeout(retryControl);
+      clearTimeout(voltaTimer);
       checkPauseRef.current = null;
       live.current?.track.stop();
       live.current = null;
@@ -662,6 +694,12 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
   const receptores = room && lp ? quemRecebe([...room.remoteParticipants.values()].filter((p) => !screenParticipant(p.identity)).map((p) => ({
     id: p.identity, nome: p.name || p.identity, attributes: p.attributes, conectado: true,
   })), lp.identity, meVeem) : [];
+
+  // Watched screen gone for a moment (see telaSumiu): the stage says so and waits.
+  const vendo = watchingRef.current;
+  if (vendo && screenByOwner.has(vendo)) nomeVendo.current = people.find((p) => p.id === vendo)?.name ?? nomeVendo.current;
+  const telaCaiu = vendo && !screenByOwner.has(vendo)
+    ? { id: vendo, nome: people.find((p) => p.id === vendo)?.name ?? nomeVendo.current ?? vendo } : null;
 
   const streams: Stream[] = [...screenByOwner].map(([id, p]) => {
     const owner = people.find((p) => p.id === id) ?? {
@@ -860,7 +898,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     videoPaused: native.current?.paused,
     gameMinimized: native.current?.minimized,
     receptores, redeRuim: redeRuimRef.current, qualidade: qualidadeRef.current, somTela: somTelaRef.current,
-    imagemFalhou, avisoImagem,
+    imagemFalhou, avisoImagem, telaCaiu,
     micOn: !!lp?.isMicrophoneEnabled,
     cameraOn: !!lp?.isCameraEnabled,
     ...actions,

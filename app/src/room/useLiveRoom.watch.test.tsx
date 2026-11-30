@@ -1,11 +1,12 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RoomEvent, Track } from 'livekit-client';
+import { DisconnectReason, RoomEvent, Track } from 'livekit-client';
 import { servidorFalso } from '../lib/falso';
 import type { CaptureSource } from '../lib/sidecar';
 import type { PresetCard } from '../lib/presets';
 import { WATCH_ATTRIBUTE, WATCH_EXPIRY_MS, WATCH_GRACE_MS, WATCH_HEARTBEAT_MS, WATCH_TOPIC } from './screenAudience';
 import { useLiveRoom, type Session } from './useLiveRoom';
+import { VOLTA_TELA_MS } from './reconexao';
 
 type TestParticipant = ReturnType<typeof participant>;
 type TestRoom = {
@@ -143,5 +144,66 @@ describe('LiveKit screen watching in the room', () => {
     act(() => result.current.unwatch('remote'));
     expect(watchPackets()).toEqual([watching, watching, { ...watching, watching: false }]);
     unmount();
+  });
+  describe('watched screen that drops', () => {
+    const montar = async () => {
+      const hook = renderHook(() => useLiveRoom(session, 'room'));
+      await tick(0);
+      const room = mock.room!;
+      const entra = () => {
+        const s = participant('remote:tela', false, true);
+        act(() => {
+          room.remoteParticipants.set(s.identity, s);
+          room.emit(RoomEvent.ParticipantConnected, s);
+          room.emit(RoomEvent.TrackPublished, s.getTrackPublication(Track.Source.ScreenShare), s);
+        });
+        return s.getTrackPublication(Track.Source.ScreenShare)!;
+      };
+      // LiveKit unpublishes the tracks, then removes the participant (handleParticipantDisconnected).
+      const sai = (reason?: DisconnectReason) => act(() => {
+        const s = room.remoteParticipants.get('remote:tela')!;
+        room.remoteParticipants.delete(s.identity);
+        room.emit(RoomEvent.TrackUnpublished, s.getTrackPublication(Track.Source.ScreenShare), s);
+        room.emit(RoomEvent.ParticipantDisconnected, s, reason);
+      });
+      entra();
+      act(() => hook.result.current.watch('remote'));
+      return { ...hook, entra, sai };
+    };
+
+    it('keeps watching through a drop and plays the screen again when it comes back', async () => {
+      const { result, unmount, entra, sai } = await montar();
+      sai(); // the sender's network, or my own full reconnect: no final reason
+      expect(result.current.telaCaiu).toEqual({ id: 'remote', nome: 'remote' });
+      await tick(VOLTA_TELA_MS - 2000);
+      const volta = entra();
+      expect(volta.setSubscribed).toHaveBeenLastCalledWith(true);
+      expect(result.current.telaCaiu).toBeNull();
+      expect(result.current.streams[0]?.watching).toBe(true);
+      // The gap is not a codec failure: no switch to Leve.
+      expect(result.current.qualidade?.remote).toBeUndefined();
+      await tick(VOLTA_TELA_MS);
+      expect(result.current.streams[0]?.watching).toBe(true);
+      unmount();
+    });
+
+    it('stops watching when the sender ends the stream', async () => {
+      const { result, unmount, entra, sai } = await montar();
+      sai(DisconnectReason.CLIENT_INITIATED);
+      expect(result.current.telaCaiu).toBeNull();
+      const nova = entra();
+      expect(nova.setSubscribed).not.toHaveBeenCalledWith(true);
+      unmount();
+    });
+
+    it('gives up waiting after a while', async () => {
+      const { result, unmount, entra, sai } = await montar();
+      sai();
+      await tick(VOLTA_TELA_MS);
+      expect(result.current.telaCaiu).toBeNull();
+      const nova = entra();
+      expect(nova.setSubscribed).not.toHaveBeenCalledWith(true);
+      unmount();
+    });
   });
 });

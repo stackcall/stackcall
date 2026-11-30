@@ -77,6 +77,8 @@ export type RoomModel = {
   imagemFalhou?: boolean;
   /** Why the quality changed on its own (codec this device cannot open, Original that never came). */
   avisoImagem?: string | null;
+  /** The watched screen dropped (sender's network or my reconnect) and plays again if it is back soon. */
+  telaCaiu?: { id: string; nome: string } | null;
 };
 
 export type RoomActions = {
