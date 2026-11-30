@@ -35,8 +35,9 @@ export const podeTransmitirNoNavegador = () =>
 const ESTREITA = '(max-width: 767px), (pointer: coarse) and (max-height: 500px)';
 const DEITADO = '(pointer: coarse) and (orientation: landscape) and (max-height: 500px)';
 
-function useMedia(query: string) {
-  const [sim, setSim] = useState(() => typeof matchMedia !== 'undefined' && matchMedia(query).matches);
+/** `semMedia`: the answer when the engine has no matchMedia (tests, very old WebViews). */
+function useMedia(query: string, semMedia = false) {
+  const [sim, setSim] = useState(() => (typeof matchMedia === 'undefined' ? semMedia : matchMedia(query).matches));
   useEffect(() => {
     if (typeof matchMedia === 'undefined') return;
     const mq = matchMedia(query);
@@ -52,3 +53,5 @@ function useMedia(query: string) {
 export const useCompacto = () => useMedia(ESTREITA);
 /** Phone on its side: the watched screen takes the whole display. */
 export const useDeitado = () => useMedia(DEITADO);
+/** Wide desktop (≥ 1280 px): the room keeps the conversation as a fixed column. */
+export const useLargo = () => useMedia('(min-width: 1280px)', true);
