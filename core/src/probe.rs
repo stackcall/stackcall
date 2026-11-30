@@ -6,7 +6,7 @@ use std::{
 
 use crate::media::{Frame, Pixel};
 use anyhow::{Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use windows::{
     Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ERROR_NOT_FOUND, IDXGIDevice, IDXGIFactory1},
     core::Interface,
@@ -39,9 +39,56 @@ struct Trial {
     encoder: &'static str,
     resolution: Resolution,
     target_fps: u32,
+    target_kbps: u32,
     ok: bool,
     #[serde(flatten)]
     outcome: Outcome,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+struct Preset {
+    resolution: Resolution,
+    fps: u32,
+    h264_kbps: u32,
+    av1_kbps: u32,
+}
+
+fn presets(input: Option<&str>) -> Result<Vec<Preset>> {
+    let Some(input) = input else {
+        return Ok([
+            (Resolution::P720, 30, 3500, 2400),
+            (Resolution::P1080, 30, 7000, 5000),
+            (Resolution::P1080, 60, 12000, 8000),
+            (Resolution::P1440, 60, 18000, 12000),
+            (Resolution::P4k, 30, 25000, 16000),
+            (Resolution::P4k, 60, 40000, 25000),
+        ]
+        .map(|(resolution, fps, h264_kbps, av1_kbps)| Preset {
+            resolution,
+            fps,
+            h264_kbps,
+            av1_kbps,
+        })
+        .to_vec());
+    };
+    let presets: Vec<Preset> = serde_json::from_str(input).context("Presets da sonda inválidos")?;
+    anyhow::ensure!(
+        (1..=6).contains(&presets.len()),
+        "A sonda exige de um a seis presets"
+    );
+    for (index, preset) in presets.iter().enumerate() {
+        anyhow::ensure!(
+            matches!(preset.fps, 30 | 60)
+                && [preset.h264_kbps, preset.av1_kbps]
+                    .iter()
+                    .all(|kbps| (1..=100_000).contains(kbps))
+                && !presets[..index]
+                    .iter()
+                    .any(|prior| prior.resolution == preset.resolution && prior.fps == preset.fps),
+            "Preset duplicado ou fora dos limites da transmissão"
+        );
+    }
+    Ok(presets)
 }
 
 #[derive(Serialize)]
@@ -64,6 +111,7 @@ enum Outcome {
 }
 
 pub fn run(options: Probe) -> Result<Report> {
+    let presets = presets(options.presets_json.as_deref())?;
     crate::media::init()?;
     let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1()? };
     let mut adapters = Vec::new();
@@ -97,14 +145,6 @@ pub fn run(options: Probe) -> Result<Report> {
         });
     }
 
-    let presets = [
-        (Resolution::P720, 30, 2000, 1400),
-        (Resolution::P1080, 30, 4500, 3200),
-        (Resolution::P1080, 60, 7000, 4200),
-        (Resolution::P1440, 60, 10000, 7000),
-        (Resolution::P4k, 30, 15000, 10500),
-        (Resolution::P4k, 60, 25000, 18000),
-    ];
     let tuning = Tuning {
         cbr: options.cbr,
         high_profile: options.hardware_quality,
@@ -113,10 +153,18 @@ pub fn run(options: Probe) -> Result<Report> {
     let trials = encoder::CANDIDATES
         .into_iter()
         .flat_map(|name| {
-            presets
-                .into_iter()
-                .map(move |(resolution, target_fps, h264, av1)| {
-                    let kbps = if name.starts_with("av1_") { av1 } else { h264 };
+            presets.iter().map(
+                move |&Preset {
+                          resolution,
+                          fps: target_fps,
+                          h264_kbps,
+                          av1_kbps,
+                      }| {
+                    let kbps = if name.starts_with("av1_") {
+                        av1_kbps
+                    } else {
+                        h264_kbps
+                    };
                     let best = if options.hardware_quality && name.ends_with("_nvenc") {
                         [NvencPreset::P4, NvencPreset::P3]
                             .into_iter()
@@ -161,12 +209,14 @@ pub fn run(options: Probe) -> Result<Report> {
                         encoder: name,
                         resolution,
                         target_fps,
+                        target_kbps: kbps,
                         ok: result.is_ok(),
                         outcome: result.unwrap_or_else(|error| Outcome::Failure {
                             error: format!("{error:#}"),
                         }),
                     }
-                })
+                },
+            )
         })
         .collect();
     Ok(Report {
@@ -185,6 +235,8 @@ pub fn nvenc_recommendation(
     codec: Codec,
     res: Resolution,
     fps: u32,
+    kbps: u32,
+    high_profile: bool,
     cbr: bool,
 ) -> Result<NvencPreset> {
     #[derive(serde::Deserialize)]
@@ -198,6 +250,8 @@ pub fn nvenc_recommendation(
         encoder: String,
         resolution: Resolution,
         target_fps: u32,
+        target_kbps: Option<u32>,
+        h264_high: Option<bool>,
         ok: bool,
         nvenc_preset: Option<NvencPreset>,
         encoder_load_percent: Option<f64>,
@@ -219,6 +273,8 @@ pub fn nvenc_recommendation(
                     && trial.encoder == name
                     && trial.resolution == res
                     && trial.target_fps == fps
+                    && trial.target_kbps == Some(kbps)
+                    && (codec != Codec::H264 || trial.h264_high == Some(high_profile))
                     && trial
                         .encoder_load_percent
                         .is_some_and(|load| has_headroom(load, trial.encode_ms_p95, fps))
@@ -342,6 +398,7 @@ mod tests {
             encoder: "av1_qsv",
             resolution: Resolution::P4k,
             target_fps: 60,
+            target_kbps: 25000,
             ok: false,
             outcome: Outcome::Failure {
                 error: "unavailable".into(),
@@ -350,8 +407,48 @@ mod tests {
         assert_eq!(
             serde_json::to_value(row).unwrap(),
             serde_json::json!({
-                "encoder":"av1_qsv", "resolution":"4k", "target_fps":60, "ok":false, "error":"unavailable"
+                "encoder":"av1_qsv", "resolution":"4k", "target_fps":60, "target_kbps":25000, "ok":false, "error":"unavailable"
             })
         );
+    }
+
+    #[test]
+    fn uses_live_targets_and_accepts_an_explicit_preset_matrix() -> Result<()> {
+        let stock = presets(None)?;
+        let mode = stock
+            .iter()
+            .find(|mode| mode.resolution == Resolution::P1080 && mode.fps == 60)
+            .unwrap();
+        assert_eq!((mode.h264_kbps, mode.av1_kbps), (12_000, 8000));
+        let input = r#"[{"resolution":"720p","fps":30,"h264_kbps":5500,"av1_kbps":4300}]"#;
+        let custom = presets(Some(input))?;
+        assert_eq!((custom[0].h264_kbps, custom[0].av1_kbps), (5500, 4300));
+        assert!(presets(Some(&input.replace("5500", "0"))).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn ignores_nvenc_results_measured_for_another_bitrate_or_profile() -> Result<()> {
+        let path =
+            std::env::temp_dir().join(format!("stackcall-probe-{}.json", std::process::id()));
+        let report = serde_json::json!({ "cbr": true, "trials": [{
+            "encoder":"h264_nvenc", "resolution":"1080p", "target_fps":60, "target_kbps":12000,
+            "h264_high":false, "nvenc_preset":"p4", "ok":true,
+            "encoder_load_percent":50.0, "encode_ms_p95":8.0
+        }]});
+        std::fs::write(&path, report.to_string())?;
+        let recommendation = |kbps, high| {
+            nvenc_recommendation(&path, Codec::H264, Resolution::P1080, 60, kbps, high, true)
+        };
+        let results = (
+            recommendation(12000, false),
+            recommendation(7000, false),
+            recommendation(12000, true),
+        );
+        std::fs::remove_file(&path)?;
+        assert!(results.0? == NvencPreset::P4);
+        assert!(results.1? == NvencPreset::P1);
+        assert!(results.2? == NvencPreset::P1);
+        Ok(())
     }
 }

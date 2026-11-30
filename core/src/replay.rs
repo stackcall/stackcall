@@ -27,6 +27,17 @@ pub struct VideoFormat {
     pub fps: u32,
 }
 
+pub(crate) fn video_duration_us(first: Instant, last: Instant, fps: u32) -> i64 {
+    last.saturating_duration_since(first).as_micros() as i64 + 1_000_000 / i64::from(fps)
+}
+
+fn effective(format: VideoFormat, seconds: f64) -> serde_json::Value {
+    serde_json::json!({
+        "codec": match format.codec { Codec::H264 => "h264", Codec::Av1 => "av1" },
+        "largura": format.width, "altura": format.height, "fps": format.fps, "duracao": seconds,
+    })
+}
+
 // Export holds references to the same buffers. Their bytes remain charged until both
 // the circular buffer and the exporter have released them.
 pub struct Samples<T> {
@@ -183,6 +194,14 @@ impl Buffer {
             let payload = self.allocate(data.into_boxed_slice());
             self.audio[track].push_back(Audio { at, payload });
         }
+    }
+
+    fn effective(&self) -> Option<serde_json::Value> {
+        let first = self.video.front()?;
+        first.headers.as_ref()?;
+        let format = self.format?;
+        let micros = video_duration_us(first.at, self.video.back()?.at, format.fps);
+        Some(effective(format, micros as f64 / 1_000_000.0))
     }
 
     fn snapshot(&self) -> Option<Clip> {
@@ -408,9 +427,18 @@ impl Replay {
             }
         }
         if was != seconds.is_some() {
-            emit(serde_json::json!({"event":"replay_state", "ativo": seconds.is_some()}));
+            self.emit_state();
         }
         Ok(())
+    }
+
+    pub fn emit_state(&self) {
+        let buffer = self.recorder.buffer.lock().unwrap();
+        let event = serde_json::json!({
+            "event": "replay_state", "ativo": buffer.seconds.is_some(), "efetivo": buffer.effective(),
+        });
+        drop(buffer);
+        emit(event);
     }
 
     pub async fn microphone(&mut self, open: bool, device: Option<String>) {
@@ -469,10 +497,12 @@ impl Replay {
             .snapshot()
             .context("O replay ainda não tem vídeo. Aguarde o primeiro quadro-chave.")?;
         self.saving = Some(tokio::task::spawn_blocking(move || {
+            let format = clip.format;
             match mux::save(&dir, clip) {
-                Ok(saved) => emit(
-                    serde_json::json!({"event":"replay_saved", "caminho": saved.path, "duracao": saved.seconds, "tamanho": saved.bytes}),
-                ),
+                Ok(saved) => emit(serde_json::json!({
+                    "event":"replay_saved", "caminho": saved.path, "duracao": saved.seconds,
+                    "tamanho": saved.bytes, "efetivo": effective(format, saved.seconds),
+                })),
                 Err(error) => report_error(format!("Não foi possível salvar o clipe: {error:#}")),
             }
         }));
@@ -626,6 +656,7 @@ mod tests {
         let start = Instant::now();
         buffer.video(format, start, false, &[0]);
         assert!(buffer.snapshot().is_none());
+        assert!(buffer.effective().is_none());
         for t in 0..=40 {
             let payload: &[u8] = if t == 0 {
                 &[0, 0, 1, 0x67, 1, 0, 0, 1, 0x68, 2, 0, 0, 1, 0x65, 3]
@@ -641,10 +672,52 @@ mod tests {
             [0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2]
         );
         assert_eq!(clip.video[0].at, start + Duration::from_secs(10));
+        let effective = buffer.effective().unwrap();
+        assert_eq!(effective["largura"], 1280);
+        assert_eq!(effective["altura"], 720);
+        assert_eq!(effective["codec"], "h264");
+        assert_eq!(effective["fps"], 30);
+        assert_eq!(effective["duracao"], 30_033_333.0 / 1_000_000.0);
+        buffer.video(
+            VideoFormat {
+                width: 1920,
+                height: 1080,
+                ..format
+            },
+            start + Duration::from_secs(41),
+            false,
+            &[0],
+        );
+        assert!(buffer.effective().is_none());
         buffer.clear();
         assert_eq!(buffer.used.load(Ordering::Relaxed), 31);
         drop(clip);
         assert_eq!(buffer.used.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn reports_only_the_video_left_after_memory_eviction() {
+        let mut buffer = Buffer {
+            seconds: Some(120),
+            ..Default::default()
+        };
+        let format = VideoFormat {
+            codec: Codec::H264,
+            width: 3840,
+            height: 2160,
+            fps: 30,
+        };
+        let start = Instant::now();
+        let key = [0, 0, 1, 0x67, 1, 0, 0, 1, 0x68, 2, 0, 0, 1, 0x65, 3];
+        buffer.video(format, start, true, &key);
+        buffer.video(format, start + Duration::from_secs(1), false, &[42]);
+        let pinned_bytes = MAX_BYTES - key.len();
+        buffer.used.fetch_add(pinned_bytes, Ordering::Relaxed);
+        buffer.video(format, start + Duration::from_secs(2), true, &key);
+        buffer.used.fetch_sub(pinned_bytes, Ordering::Relaxed);
+        let status = buffer.effective().unwrap();
+        assert_eq!(status["largura"], 3840);
+        assert_eq!(status["duracao"], 33_333.0 / 1_000_000.0);
     }
 
     #[test]

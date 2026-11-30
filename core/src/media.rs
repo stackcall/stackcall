@@ -2,16 +2,54 @@ use anyhow::{Context, Result, ensure};
 use ffmpeg_sys_next::*;
 use std::{
     ffi::{CStr, c_char, c_int},
+    os::windows::ffi::OsStrExt,
+    path::{Path, PathBuf},
     ptr::{self, NonNull},
+    sync::{Mutex, OnceLock},
 };
 
 pub use ffmpeg_sys_next::{AVPictureType as Picture, AVPixelFormat as Pixel};
 
-use std::sync::OnceLock;
 use windows::{
-    Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW},
-    core::{PCSTR, w},
+    Win32::{
+        Foundation::HMODULE,
+        System::LibraryLoader::{
+            GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+            LoadLibraryExW,
+        },
+    },
+    core::{PCSTR, PCWSTR},
 };
+
+static FFMPEG_LOADING: Mutex<()> = Mutex::new(());
+
+fn ffmpeg_dir() -> Result<PathBuf> {
+    let executable = std::env::current_exe().context("Locating the Stackcall core executable")?;
+    let dir = executable
+        .parent()
+        .context("Locating the Stackcall core directory")?;
+    #[cfg(test)]
+    if !dir.join("avutil-61.dll").is_file()
+        && let Some(ffmpeg) = std::env::var_os("FFMPEG_DIR")
+    {
+        return Ok(PathBuf::from(ffmpeg).join("bin"));
+    }
+    Ok(dir.to_owned())
+}
+
+fn load_dll(dir: &Path, name: &str) -> Result<HMODULE> {
+    let path = dir.join(name);
+    ensure!(path.is_absolute(), "FFmpeg DLL path must be absolute");
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    unsafe {
+        LoadLibraryExW(
+            PCWSTR(wide.as_ptr()),
+            None,
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+        )
+    }
+    .with_context(|| format!("loading {}", path.display()))
+}
 
 // WebRTC embeds FFmpeg symbols of its own. Resolve each call in the LGPL DLL
 // to keep the two ABIs separate even when their exported names are identical.
@@ -27,12 +65,11 @@ macro_rules! dll {
 
             static API: OnceLock<Api> = OnceLock::new();
 
-            pub fn init() -> Result<()> {
+            pub fn init(dir: &Path) -> Result<()> {
                 if API.get().is_some() {
                     return Ok(());
                 }
-                let library = unsafe { LoadLibraryW(w!($dll)) }
-                    .map_err(|error| anyhow::anyhow!("loading {}: {error}", $dll))?;
+                let library = load_dll(dir, $dll)?;
                 let api = Api {
                     $($name: {
                         let symbol = PCSTR(concat!(stringify!($name), "\0").as_ptr());
@@ -61,13 +98,22 @@ macro_rules! dll {
 }
 
 pub fn init() -> Result<()> {
-    avcodec::init()?;
-    avutil::init()?;
-    swscale::init()
+    static RESAMPLER: OnceLock<()> = OnceLock::new();
+    let _loading = FFMPEG_LOADING.lock().unwrap();
+    let dir = ffmpeg_dir()?;
+    avutil::init(&dir)?;
+    if RESAMPLER.get().is_none() {
+        load_dll(&dir, "swresample-7.dll")?;
+        let _ = RESAMPLER.set(());
+    }
+    avcodec::init(&dir)?;
+    swscale::init(&dir)
 }
 
 pub fn init_muxer() -> Result<()> {
-    avformat::init()
+    init()?;
+    let _loading = FFMPEG_LOADING.lock().unwrap();
+    avformat::init(&ffmpeg_dir()?)
 }
 dll!(avcodec, "avcodec-63.dll", {
     fn avcodec_find_encoder_by_name(name: *const c_char) -> *const AVCodec;
@@ -118,6 +164,7 @@ dll!(avutil, "avutil-61.dll", {
     fn av_frame_free(frame: *mut *mut AVFrame);
     fn av_frame_get_buffer(frame: *mut AVFrame, align: c_int) -> c_int;
     fn av_frame_make_writable(frame: *mut AVFrame) -> c_int;
+    fn av_frame_is_writable(frame: *mut AVFrame) -> c_int;
     fn av_hwdevice_ctx_alloc(kind: AVHWDeviceType) -> *mut AVBufferRef;
     fn av_hwdevice_ctx_init(device: *mut AVBufferRef) -> c_int;
     fn av_hwdevice_ctx_create_derived(
@@ -265,7 +312,8 @@ pub fn fit_rect(source: (u32, u32), canvas: (u32, u32), stretch: bool) -> (u32, 
 
 pub struct Scaler {
     context: NonNull<SwsContext>,
-    input: Frame,
+    input: Option<Frame>,
+    input_size: (u32, u32),
     size: (u32, u32),
     rect: (u32, u32, u32, u32),
 }
@@ -277,7 +325,6 @@ impl Scaler {
     pub fn new((input_w, input_h): (u32, u32), size: (u32, u32), stretch: bool) -> Result<Self> {
         let rect = fit_rect((input_w, input_h), size, stretch);
         let (_, _, width, height) = rect;
-        let input = Frame::new(Pixel::AV_PIX_FMT_BGRA, input_w, input_h)?;
         let context = unsafe {
             sws_getContext(
                 input_w as i32,
@@ -296,37 +343,66 @@ impl Scaler {
             NonNull::new(context).context("could not initialize BGRA to NV12 conversion")?;
         Ok(Self {
             context,
-            input,
+            input: None,
+            input_size: (input_w, input_h),
             size,
             rect,
         })
     }
 
-    pub fn copy_bgra(&mut self, bytes: &[u8], pitch: usize) {
-        let input = &mut self.input;
-        let rows = input.raw_mut().height as usize;
-        let row_len = input.raw_mut().width as usize * 4;
-        let stride = input.stride(0);
-        for (dst, src) in input
-            .plane_mut(0, rows)
-            .chunks_mut(stride)
-            .zip(bytes.chunks(pitch))
-        {
-            dst[..row_len].copy_from_slice(&src[..row_len]);
-        }
-    }
-
-    pub fn scale_nv12(&mut self) -> Result<Frame> {
+    pub fn scale_nv12(
+        &mut self,
+        bytes: &[u8],
+        pitch: usize,
+        recycled: Option<Frame>,
+    ) -> Result<Frame> {
+        let (input_w, input_h) = self.input_size;
+        let row_len = input_w as usize * 4;
+        let rows = input_h as usize;
+        let stride = i32::try_from(pitch).context("BGRA stride exceeds FFmpeg limits")?;
+        let last_pixel = pitch
+            .checked_mul(rows.saturating_sub(1))
+            .and_then(|offset| offset.checked_add(row_len))
+            .context("BGRA layout exceeds address space")?;
+        ensure!(
+            rows > 0 && pitch >= row_len && last_pixel <= bytes.len(),
+            "Incomplete BGRA texture"
+        );
+        let (source, source_stride) = if bytes.len() - last_pixel >= 16 {
+            (bytes.as_ptr(), stride)
+        } else {
+            // libswscale can read 16 bytes beyond the visible plane.
+            let input = match self.input.as_mut() {
+                Some(input) => input,
+                None => self
+                    .input
+                    .insert(Frame::new(Pixel::AV_PIX_FMT_BGRA, input_w, input_h)?),
+            };
+            let stride = input.stride(0);
+            for (dst, src) in input
+                .plane_mut(0, rows)
+                .chunks_mut(stride)
+                .zip(bytes.chunks(pitch))
+            {
+                dst[..row_len].copy_from_slice(&src[..row_len]);
+            }
+            (
+                unsafe { (*input.as_ptr()).data[0].cast_const() },
+                stride as i32,
+            )
+        };
         let (width, height) = self.size;
         let (x, y, _, rect_h) = self.rect;
-        let mut output = Frame::new(Pixel::AV_PIX_FMT_NV12, width, height)?;
+        let mut output = match recycled {
+            Some(frame) if unsafe { av_frame_is_writable(frame.as_ptr().cast_mut()) > 0 } => frame,
+            _ => Frame::new(Pixel::AV_PIX_FMT_NV12, width, height)?,
+        };
         if (rect_h, self.rect.2) != (height, width) {
             // Black bars: Y = 16 and neutral chroma (128) in limited range.
             output.plane_mut(0, height as usize).fill(16);
             output.plane_mut(1, height as usize / 2).fill(128);
         }
         let rows = unsafe {
-            let src = &*self.input.as_ptr();
             let dst = output.raw_mut();
             let (luma, chroma) = (dst.linesize[0] as usize, dst.linesize[1] as usize);
             let planes = [
@@ -337,10 +413,10 @@ impl Scaler {
             ];
             sws_scale(
                 self.context.as_ptr(),
-                src.data.as_ptr().cast(),
-                src.linesize.as_ptr(),
+                [source, ptr::null(), ptr::null(), ptr::null()].as_ptr(),
+                [source_stride, 0, 0, 0].as_ptr(),
                 0,
-                src.height,
+                input_h as i32,
                 planes.as_ptr(),
                 dst.linesize.as_ptr(),
             )
@@ -365,13 +441,14 @@ mod tests {
     fn converts_bgra_to_nv12_with_lgpl_dlls() -> Result<()> {
         init()?;
         let mut scaler = Scaler::new((16, 16), (16, 16), false)?;
-        scaler.copy_bgra(&[0; 16 * 16 * 4], 16 * 4);
-        let mut output = scaler.scale_nv12()?;
+        let mut output = scaler.scale_nv12(&[0; 16 * 16 * 4], 16 * 4, None)?;
         assert_eq!(output.raw_mut().format, Pixel::AV_PIX_FMT_NV12 as i32);
         assert_eq!(output.plane_mut(0, 16)[0], 16);
         assert_eq!(output.plane_mut(1, 8)[0], 128);
-        scaler.copy_bgra(&[255; 16 * 16 * 4], 16 * 4);
-        assert_eq!(scaler.scale_nv12()?.plane_mut(0, 16)[0], 235);
+        let buffer = output.raw_mut().data[0];
+        let mut white = scaler.scale_nv12(&[255; 16 * 16 * 4 + 16], 16 * 4, Some(output))?;
+        assert_eq!(white.raw_mut().data[0], buffer);
+        assert_eq!(white.plane_mut(0, 16)[0], 235);
         Ok(())
     }
 
@@ -406,11 +483,28 @@ mod tests {
     fn letterboxes_on_the_cpu_path() -> Result<()> {
         init()?;
         let mut scaler = Scaler::new((12, 16), (32, 16), false)?;
-        scaler.copy_bgra(&[255; 12 * 16 * 4], 12 * 4);
-        let mut output = scaler.scale_nv12()?;
+        let mut output = scaler.scale_nv12(&[255; 12 * 16 * 4], 12 * 4, None)?;
         let row = output.plane_mut(0, 16)[..32].to_vec();
         assert_eq!(row[0], 16, "bar stays black");
         assert_eq!(row[16], 235, "center has the source");
+        let mut direct = Scaler::new((12, 16), (32, 16), false)?;
+        let padded = [255; 68 * 16];
+        let mut retained = unsafe { av_buffer_ref(output.raw_mut().buf[0]) };
+        assert!(!retained.is_null());
+        let result = direct.scale_nv12(&padded, 68, Some(output));
+        let retained_pixels = unsafe { (*retained).data };
+        let mut output = match result {
+            Ok(output) => output,
+            Err(error) => {
+                unsafe { av_buffer_unref(&mut retained) };
+                return Err(error);
+            }
+        };
+        assert_ne!(output.raw_mut().data[0], retained_pixels);
+        unsafe { av_buffer_unref(&mut retained) };
+        assert!(direct.input.is_none());
+        assert_eq!(output.plane_mut(0, 16)[..32], row);
+        assert!(direct.scale_nv12(&padded[..650], 68, None).is_err());
         Ok(())
     }
 }

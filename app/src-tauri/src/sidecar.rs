@@ -5,13 +5,13 @@ use std::{
     process::Stdio,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex as StdMutex,
     },
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader},
     process::{Child, Command},
     sync::{mpsc, oneshot, watch, Mutex},
     time::{timeout, Instant},
@@ -23,7 +23,7 @@ const EVENT: &str = "stackcall-stream";
 const UNAVAILABLE: &str = "O núcleo de transmissão não está disponível nesta máquina.";
 const DISPLAY_SOURCE_RESELECT: &str =
     "DISPLAY_SOURCE_RESELECT: Atualize a lista de fontes e escolha a tela novamente.";
-const CACHE_VERSION: u32 = 4;
+const CACHE_VERSION: u32 = 5;
 
 #[derive(Default)]
 pub struct Sidecar {
@@ -35,7 +35,130 @@ pub struct Sidecar {
 struct Hub {
     active: Arc<Mutex<Option<Running>>>,
     settings: Arc<Mutex<Preferences>>,
-    replay_active: Arc<AtomicBool>,
+    replay: Arc<StdMutex<ReplayStatus>>,
+    closing: Arc<AtomicBool>,
+    #[cfg(windows)]
+    job: Arc<StdMutex<Option<CoreJob>>>,
+}
+
+impl Sidecar {
+    pub(crate) async fn stop_for_exit(&self) {
+        self.hub.closing.store(true, Ordering::Relaxed);
+        let running = self.hub.active.lock().await.clone();
+        if let Some(running) = running {
+            let _ = timeout(Duration::from_secs(2), end(running)).await;
+        }
+    }
+}
+
+impl Hub {
+    fn spawn_core(&self, command: &mut Command) -> Result<Child, String> {
+        if self.closing.load(Ordering::Relaxed) {
+            return Err(UNAVAILABLE.into());
+        }
+        #[cfg(windows)]
+        let mut job = self.job.lock().unwrap();
+        #[cfg(windows)]
+        if job.is_none() {
+            *job = Some(CoreJob::new().map_err(job_error)?);
+        }
+        let mut child = command.spawn().map_err(|_| UNAVAILABLE.to_string())?;
+        #[cfg(windows)]
+        if let Some(job) = job.as_ref() {
+            match job.assign(&child) {
+                Err(error) if child.try_wait().ok().flatten().is_none() => {
+                    let _ = child.start_kill();
+                    return Err(job_error(error));
+                }
+                _ => {}
+            }
+        }
+        Ok(child)
+    }
+}
+
+#[cfg(windows)]
+fn job_error(error: std::io::Error) -> String {
+    format!("Não foi possível proteger o processo do núcleo: {error}")
+}
+
+#[cfg(windows)]
+struct CoreJob(std::os::windows::io::OwnedHandle);
+
+#[cfg(windows)]
+impl CoreJob {
+    fn new() -> std::io::Result<Self> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::JobObjects::*;
+        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if handle.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let job = unsafe { OwnedHandle::from_raw_handle(handle) };
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let configured = unsafe {
+            SetInformationJobObject(
+                job.as_raw_handle(),
+                JobObjectExtendedLimitInformation,
+                std::ptr::from_ref(&limits).cast(),
+                std::mem::size_of_val(&limits) as u32,
+            )
+        };
+        if configured == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Self(job))
+    }
+
+    fn assign(&self, child: &Child) -> std::io::Result<()> {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+        let handle = child
+            .raw_handle()
+            .ok_or_else(|| std::io::Error::other("sidecar sem handle"))?;
+        if unsafe { AssignProcessToJobObject(self.0.as_raw_handle(), handle) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Default, PartialEq, serde::Serialize)]
+struct ReplayStatus {
+    ativo: bool,
+    efetivo: Option<Value>,
+}
+
+impl ReplayStatus {
+    fn from_event(event: &mut Value, live: bool) -> Self {
+        let ativo = event["ativo"].as_bool().unwrap_or(false);
+        Self {
+            ativo,
+            efetivo: if ativo {
+                replay_origin(event, live)
+            } else {
+                None
+            },
+        }
+    }
+
+    fn response(&self, detalhado: bool) -> Value {
+        if detalhado {
+            json!(self)
+        } else {
+            self.ativo.into()
+        }
+    }
+}
+
+fn replay_origin(event: &mut Value, live: bool) -> Option<Value> {
+    let mut efetivo = event["efetivo"].take();
+    efetivo.as_object_mut()?.insert(
+        "origem".into(),
+        Value::from(if live { "transmissao" } else { "local" }),
+    );
+    Some(efetivo)
 }
 
 #[derive(Default)]
@@ -97,26 +220,35 @@ fn core() -> Result<Command, String> {
     Ok(command(executable.with_file_name("stackcall-core.exe")))
 }
 
-async fn query(args: &[&str], seconds: u64) -> Result<Value, String> {
-    let output = timeout(
-        Duration::from_secs(seconds),
-        core()?
-            .args(args)
-            .env("STACKCALL_APP_PID", std::process::id().to_string())
-            .output(),
-    )
-    .await
-    .map_err(|_| "O núcleo demorou para responder.")?
-    .map_err(|_| UNAVAILABLE)?;
+async fn query(hub: &Hub, args: &[&str], seconds: u64) -> Result<Value, String> {
+    let mut command = core()?;
+    command.args(args);
+    query_command(hub, command, seconds).await
+}
+
+async fn query_command(hub: &Hub, mut command: Command, seconds: u64) -> Result<Value, String> {
+    command
+        .env("STACKCALL_APP_PID", std::process::id().to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped());
+    let child = hub.spawn_core(&mut command)?;
+    let output = timeout(Duration::from_secs(seconds), child.wait_with_output())
+        .await
+        .map_err(|_| "O núcleo demorou para responder.")?
+        .map_err(|_| UNAVAILABLE)?;
+    let response = serde_json::from_slice::<Value>(&output.stdout);
     if !output.status.success() {
-        return Err(UNAVAILABLE.into());
+        return Err(response
+            .ok()
+            .and_then(|value| value["reason"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| UNAVAILABLE.into()));
     }
-    serde_json::from_slice(&output.stdout).map_err(|_| UNAVAILABLE.into())
+    response.map_err(|_| UNAVAILABLE.into())
 }
 
 #[tauri::command]
-pub async fn listar_fontes() -> Result<Value, String> {
-    query(&["sources"], 30).await
+pub async fn listar_fontes(sidecar: State<'_, Sidecar>) -> Result<Value, String> {
+    query(&sidecar.hub, &["sources"], 30).await
 }
 
 async fn driver_signature() -> Option<String> {
@@ -151,15 +283,67 @@ pub async fn testar_maquina(
     app: AppHandle,
     sidecar: State<'_, Sidecar>,
     force: Option<bool>,
+    presets: Option<Value>,
+    fonte: Option<ProbeSource>,
 ) -> Result<Value, String> {
     let _guard = sidecar.probe.lock().await;
-    let driver = driver_signature().await;
     let path = cache_path(&app);
+    if let Some(fonte) = fonte {
+        validate_capture_source(&fonte.source)?;
+        validate_encoding(
+            &fonte.resolution,
+            fonte.fps,
+            &fonte.codec,
+            &fonte.encoder,
+            fonte.kbps,
+        )?;
+        if sidecar
+            .hub
+            .active
+            .lock()
+            .await
+            .as_ref()
+            .is_some_and(|run| run.id.is_some())
+        {
+            return Err("Encerre a transmissão antes de medir esta fonte.".into());
+        }
+        let mut command = core()?;
+        command.args(["publish", "--measure"]);
+        command.args(VIDEO_FLAGS);
+        command.arg(format!("--source={}", fonte.source));
+        encoding_arguments(
+            &mut command,
+            &fonte.resolution,
+            fonte.fps,
+            &fonte.codec,
+            &fonte.encoder,
+            fonte.kbps,
+        );
+        if let Some(report) = path
+            .as_deref()
+            .map(report_path)
+            .filter(|path| path.is_file())
+        {
+            command.arg("--nvenc-probe").arg(report);
+        }
+        return query_command(&sidecar.hub, command, 15).await;
+    }
+
+    let presets = presets.unwrap_or(Value::Null);
+    let presets_json = presets.to_string();
+    if !presets.is_null() && (!presets.is_array() || presets_json.len() > 4096) {
+        return Err("Presets da sonda inválidos.".into());
+    }
+    let driver = driver_signature().await;
     if let (false, Some(driver), Some(path)) = (force.unwrap_or(false), &driver, &path) {
         if let Some(cache) = std::fs::read(path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .filter(|cache| cache["version"] == CACHE_VERSION && cache["driver"] == *driver)
+            .filter(|cache| {
+                cache["version"] == CACHE_VERSION
+                    && cache["driver"] == *driver
+                    && cache["presets"] == presets
+            })
         {
             if let Some(report) = cache.get("report") {
                 if !report_path(path).is_file() {
@@ -169,7 +353,12 @@ pub async fn testar_maquina(
             }
         }
     }
-    let report = query(&["probe", "--cbr", "--hardware-quality"], 120).await?;
+    let mut command = core()?;
+    command.args(["probe", "--cbr", "--hardware-quality"]);
+    if !presets.is_null() {
+        command.arg("--presets-json").arg(presets_json);
+    }
+    let report = query_command(&sidecar.hub, command, 120).await?;
     if let Some(path) = path {
         if path
             .parent()
@@ -177,12 +366,40 @@ pub async fn testar_maquina(
         {
             save_report(&path, &report);
             if let Some(driver) = driver {
-                let cache = json!({ "version": CACHE_VERSION, "driver": driver, "report": report });
+                let cache = json!({ "version": CACHE_VERSION, "driver": driver, "presets": presets, "report": report });
                 let _ = std::fs::write(path, cache.to_string());
             }
         }
     }
     Ok(report)
+}
+
+#[derive(Deserialize)]
+pub struct ProbeSource {
+    source: String,
+    resolution: String,
+    fps: u32,
+    codec: String,
+    encoder: String,
+    kbps: u32,
+}
+
+fn validate_encoding(
+    resolution: &str,
+    fps: u32,
+    codec: &str,
+    encoder: &str,
+    kbps: u32,
+) -> Result<(), &'static str> {
+    if !matches!(resolution, "720p" | "1080p" | "1440p" | "4k")
+        || !matches!(fps, 30 | 60)
+        || !matches!(codec, "h264" | "av1")
+        || !matches!(encoder, "nvenc" | "amf" | "qsv")
+        || !(1..=100_000).contains(&kbps)
+    {
+        return Err("Parâmetros da transmissão inválidos.");
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -223,31 +440,50 @@ fn validate_capture_source(value: &str) -> Result<(), &'static str> {
         .ok_or("Fonte de captura inválida. Escolha uma tela ou janela na lista.")
 }
 
+const VIDEO_FLAGS: [&str; 5] = [
+    "--limit-capture-fps",
+    "--cbr",
+    "--adaptive-bitrate",
+    "--hardware-quality",
+    "--cache-cpu-scaler",
+];
+
+fn encoding_arguments(
+    command: &mut Command,
+    resolution: &str,
+    fps: u32,
+    codec: &str,
+    encoder: &str,
+    kbps: u32,
+) {
+    command.args([
+        "--res",
+        resolution,
+        "--fps",
+        &fps.to_string(),
+        "--codec",
+        codec,
+        "--encoder",
+        encoder,
+        "--bitrate",
+        &kbps.to_string(),
+    ]);
+}
+
 fn publish_arguments(command: &mut Command, args: &Publish, report: Option<&Path>) {
     command
-        .args([
-            "publish",
-            "--control-stdin",
-            "--limit-capture-fps",
-            "--cbr",
-            "--adaptive-bitrate",
-            "--hardware-quality",
-            "--cache-cpu-scaler",
-        ])
+        .args(["publish", "--control-stdin"])
+        .args(VIDEO_FLAGS)
         .arg(format!("--source={}", args.source))
-        .arg(format!("--url={}", args.url))
-        .args([
-            "--res",
-            &args.resolution,
-            "--fps",
-            &args.fps.to_string(),
-            "--codec",
-            &args.codec,
-            "--encoder",
-            &args.encoder,
-            "--bitrate",
-            &args.kbps.to_string(),
-        ]);
+        .arg(format!("--url={}", args.url));
+    encoding_arguments(
+        command,
+        &args.resolution,
+        args.fps,
+        &args.codec,
+        &args.encoder,
+        args.kbps,
+    );
     if args.game_audio == Some(true) && args.source.starts_with("hmonitor:") {
         // Whole screen: with a known game open, only its sound (no Discord, no music);
         // otherwise everything on the PC except Stackcall itself.
@@ -282,12 +518,14 @@ pub async fn iniciar_transmissao(
     sidecar: State<'_, Sidecar>,
     args: Publish,
 ) -> Result<(), String> {
-    if !matches!(args.resolution.as_str(), "720p" | "1080p" | "1440p" | "4k")
-        || !matches!(args.fps, 30 | 60)
-        || !matches!(args.codec.as_str(), "h264" | "av1")
-        || !matches!(args.encoder.as_str(), "nvenc" | "amf" | "qsv")
-        || !(1..=100_000).contains(&args.kbps)
-        || !accounts.valid_livekit_url(&args.url, &args.token)
+    validate_encoding(
+        &args.resolution,
+        args.fps,
+        &args.codec,
+        &args.encoder,
+        args.kbps,
+    )?;
+    if !accounts.valid_livekit_url(&args.url, &args.token)
         || args.audio_pid == Some(0)
         || args.token.is_empty()
         || args.token.contains(['\r', '\n'])
@@ -345,19 +583,40 @@ pub async fn iniciar_transmissao(
 /// The core's stderr (why a stream dropped, capture rebuilt, encoder errors) goes to
 /// `%LOCALAPPDATA%\io.github.stackcall\logs\nucleo.log`, kept under 2 MB with one old copy.
 fn guardar_log(app: &AppHandle, stderr: tokio::process::ChildStderr) {
-    let Ok(dir) = app.path().app_local_data_dir().map(|dir| dir.join("logs")) else {
-        return;
-    };
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .ok()
+        .map(|dir| dir.join("logs"));
     tauri::async_runtime::spawn(async move {
-        let Ok(mut file) = abrir_log(&dir, "nucleo") else {
-            return;
-        };
-        let mut lines = BufReader::new(stderr).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            use std::io::Write;
-            let _ = writeln!(file, "{} {line}", agora_epoch());
-        }
+        let file = dir.and_then(|dir| abrir_log(&dir, "nucleo").ok());
+        drain_log(stderr, file).await;
     });
+}
+
+async fn drain_log(stderr: impl AsyncRead + Unpin, mut file: Option<impl std::io::Write>) {
+    let mut stderr = BufReader::new(stderr);
+    let mut line = Vec::new();
+    while let Some(file) = file.as_mut() {
+        match stderr.read_until(b'\n', &mut line).await {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let message = String::from_utf8_lossy(&line);
+        if writeln!(
+            file,
+            "{} {}",
+            agora_epoch(),
+            message.trim_end_matches(['\r', '\n'])
+        )
+        .is_err()
+        {
+            break;
+        }
+        line.clear();
+    }
+    // Closing the pipe early can make eprintln! panic in the core.
+    let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
 }
 
 /// `logs/<name>.log` for appending, rotated to `<name>.1.log` above 2 MB.
@@ -410,7 +669,7 @@ fn launch(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|_| UNAVAILABLE)?;
+    let mut child = hub.spawn_core(&mut command)?;
     if let Some(stderr) = child.stderr.take() {
         guardar_log(app, stderr);
     }
@@ -450,7 +709,7 @@ fn launch(
         }
         let mut active = hub.active.lock().await;
         *active = None;
-        replay_state(&app, &hub, false);
+        replay_state(&app, &hub, ReplayStatus::default());
         drop(active);
         let _ = ended_tx.send(true);
         if let Some((id, _)) = live {
@@ -534,7 +793,7 @@ async fn supervise(
                 let Ok(Some(line)) = line else {
                     break if stopping { Ok(()) } else { Err("O núcleo de transmissão foi encerrado inesperadamente.".into()) };
                 };
-                let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
+                let Ok(mut event) = serde_json::from_str::<Value>(&line) else { continue };
                 match event["event"].as_str() {
                     Some("started") if !stopping => {
                         if let Some(started) = started.take() {
@@ -554,9 +813,10 @@ async fn supervise(
                         }
                         if let Some((id, _)) = live { emit(app, id, event); }
                     }
-                    Some("replay_state") => replay_state(app, hub, event["ativo"].as_bool().unwrap_or(false)),
+                    Some("replay_state") => replay_state(app, hub, ReplayStatus::from_event(&mut event, live.is_some())),
                     Some("replay_saved") => {
-                        let mut event = event;
+                        let efetivo = replay_origin(&mut event, live.is_some());
+                        event["efetivo"] = json!(efetivo);
                         event["event"] = "saved".into();
                         let _ = app.emit("stackcall-replay", event);
                     }
@@ -682,9 +942,14 @@ pub(crate) fn replay_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|_| "Não foi possível localizar a pasta Vídeos do Windows.".into())
 }
 
-fn replay_state(app: &AppHandle, hub: &Hub, ativo: bool) {
-    if hub.replay_active.swap(ativo, Ordering::Relaxed) != ativo {
-        let _ = app.emit("stackcall-replay", json!({"event":"state", "ativo":ativo}));
+fn replay_state(app: &AppHandle, hub: &Hub, status: ReplayStatus) {
+    let mut current = hub.replay.lock().unwrap();
+    if *current != status {
+        *current = status.clone();
+        drop(current);
+        let mut event = status.response(true);
+        event["event"] = "state".into();
+        let _ = app.emit("stackcall-replay", event);
     }
 }
 
@@ -732,6 +997,9 @@ fn local_command(app: &AppHandle, config: &ReplayConfig) -> Result<Command, Stri
 }
 
 fn resume_local(app: &AppHandle, hub: &Hub, active: &mut Option<Running>, prefs: &Preferences) {
+    if hub.closing.load(Ordering::Relaxed) {
+        return;
+    }
     if active.is_none() {
         if let Some(config) = prefs.config.as_ref().filter(|config| config.sempre) {
             if let Err(error) = local_command(app, config)
@@ -767,8 +1035,13 @@ fn validate_replay(config: &ReplayConfig) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn replay_atual(sidecar: State<'_, Sidecar>) -> bool {
-    sidecar.hub.replay_active.load(Ordering::Relaxed)
+pub fn replay_atual(sidecar: State<'_, Sidecar>, detalhado: Option<bool>) -> Value {
+    sidecar
+        .hub
+        .replay
+        .lock()
+        .unwrap()
+        .response(detalhado.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -853,7 +1126,7 @@ pub async fn replay_microfone(
 
 #[tauri::command]
 pub async fn replay_salvar(sidecar: State<'_, Sidecar>) -> Result<(), String> {
-    if !sidecar.hub.replay_active.load(Ordering::Relaxed) {
+    if !sidecar.hub.replay.lock().unwrap().ativo {
         return Err("Ligue o replay antes de salvar um clipe.".into());
     }
     let running = sidecar
@@ -873,6 +1146,87 @@ pub async fn replay_salvar(sidecar: State<'_, Sidecar>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn closing_the_job_ends_a_sidecar_that_ignores_stdin() {
+        let hub = Hub::default();
+        let mut command = command("powershell.exe");
+        command.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Start-Sleep -Seconds 20",
+        ]);
+        command.stdin(Stdio::piped());
+        let mut child = hub.spawn_core(&mut command).unwrap();
+        let input = child.stdin.take().unwrap();
+        drop(hub);
+        let result = timeout(Duration::from_secs(5), child.wait()).await;
+        drop(input);
+        assert!(result.unwrap().is_ok());
+    }
+
+    #[test]
+    fn replay_details_preserve_the_old_boolean_contract() {
+        let mut event = json!({"ativo": true, "efetivo": {"largura": 3840, "duracao": 17.4}});
+        let live = ReplayStatus::from_event(&mut event, true);
+        assert_eq!(live.response(false), json!(true));
+        assert_eq!(
+            live.response(true),
+            json!({"ativo":true, "efetivo": {
+                "origem":"transmissao", "largura":3840, "duracao":17.4
+            }})
+        );
+        let local = ReplayStatus::from_event(&mut json!({"ativo":true}), false);
+        assert_eq!(local.response(true), json!({"ativo":true, "efetivo":null}));
+        let stopped = ReplayStatus::default();
+        assert_eq!(stopped.response(false), json!(false));
+        assert_eq!(
+            stopped.response(true),
+            json!({"ativo":false, "efetivo":null})
+        );
+    }
+
+    #[tokio::test]
+    async fn drains_stderr_when_opening_or_writing_the_log_fails() {
+        #[derive(Default)]
+        struct FailsAfterFirstLine(Vec<u8>);
+
+        impl std::io::Write for FailsAfterFirstLine {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                if self.0.ends_with(b"\n") {
+                    return Err(std::io::Error::other("log is full"));
+                }
+                self.0.extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut log = FailsAfterFirstLine::default();
+        for log in [None, Some(&mut log)] {
+            let (mut writer, reader) = tokio::io::duplex(64);
+            timeout(Duration::from_secs(5), async move {
+                let (result, ()) = tokio::join!(
+                    async move {
+                        writer.write_all(b"primeira linha com byte \xff\n").await?;
+                        writer.write_all(b"segunda linha\n").await?;
+                        writer.write_all(&[b'x'; 8192]).await?;
+                        writer.shutdown().await
+                    },
+                    drain_log(reader, log),
+                );
+                result.expect("the sidecar must be able to write to stderr");
+            })
+            .await
+            .expect("the reader must drain stderr through EOF");
+        }
+        assert!(String::from_utf8_lossy(&log.0).contains("primeira linha com byte �\n"));
+    }
 
     #[test]
     fn enables_publish_improvements_and_passes_the_probe_only_when_available() {
