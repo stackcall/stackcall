@@ -41,6 +41,7 @@ export function EntrarDesktop({ servidor, onEntrou, colarLink }: { servidor: Ser
       </div>
       {painel === 'inicio' && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-borda px-5 py-3 text-[14px]">
+          <span className="basis-full text-[13px] text-texto-fraco">Recebeu um link de convite? Abra o link neste PC que o app entra sozinho, ou cole aqui.</span>
           <span className="text-texto-fraco">Ainda não tem conta?</span>
           <button type="button" className="btn btn-fant -ml-3" onClick={() => setPainel('convite')}>Tenho um link de convite</button>
         </div>
