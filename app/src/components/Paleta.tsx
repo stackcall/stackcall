@@ -63,7 +63,7 @@ export function Paleta({ itens, onFechar, onConfiguracoes, inicial = '' }: {
     <>
       <div className="fixed inset-0 z-50 bg-black/45" aria-hidden="true" onMouseDown={onFechar} />
       <div role="dialog" aria-modal="true" aria-label="Comandos" onKeyDown={tecla}
-        className="janela fixed top-[88px] left-1/2 z-50 flex max-h-[min(560px,calc(100vh-120px))] w-[660px] max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col">
+        className="janela fixed top-[88px] left-1/2 z-50 flex max-h-[min(560px,calc(100dvh-120px))] w-[660px] max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col">
         <label className="flex h-14 shrink-0 items-center gap-3 border-b border-texto px-4">
           <Icone nome="busca" tamanho={20} />
           <span className="sr-only">Buscar sala, pessoa, ação ou ajuste</span>
