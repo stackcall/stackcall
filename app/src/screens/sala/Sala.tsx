@@ -714,7 +714,8 @@ export function Palco({ model, stage, reconexao, jogo, onPick, onRetry, compacto
   };
   return (
     <div ref={ref} className="janela flex min-h-0 flex-1 flex-col">
-      <div className="barra barra-ar">
+      {/* key: a new stream on the stage cuts in again. */}
+      <div key={stage.owner.id} className="barra barra-ar entra-corte">
         <span aria-hidden="true" className="size-[7px] bg-sobre-destaque" /><span className="truncate">No ar · {nome}{jogo ? ` · ${jogo}` : ''}</span>
         <span className="ml-auto truncate font-medium normal-case">{[numeros, `${stage.watchers} assistindo`].filter(Boolean).join(' · ')}</span>
       </div>
@@ -1020,8 +1021,9 @@ function CanalView({ person, perfil, onVolume, onCartao, onMenu, onAssistir }: C
     <li data-canal={person.id} tabIndex={0} aria-label={`${person.name}, ${status}${ruim ? `, ${ruim}` : ''}. Menu com botão direito ou Shift+F10`}
       onContextMenu={abrirMenu} onDoubleClick={() => person.live && onAssistir()}
       onKeyDown={(e) => { if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) abrirMenu(e); }}
-      className={`flex min-w-0 flex-col border border-texto ${fundo}`}>
-      <div className={`barra ${person.live ? 'barra-ar' : fala ? 'barra-lima' : ''}`}>
+      className={`entra-sobe flex min-w-0 flex-col border border-texto ${fundo}`}>
+      {/* Going live cuts the red bar in (key remounts it); speaking is not animated, it changes too often. */}
+      <div key={person.live ? 'ar' : 'voz'} className={`barra ${person.live ? 'barra-ar entra-corte' : fala ? 'barra-lima' : ''}`}>
         <span className="truncate">{person.name}</span>
         <span className="ml-auto inline-flex items-center gap-2">
           {person.replay && <span className={person.live ? '' : 'text-destaque'} aria-label="Replay ligado" role="img"><Icone nome="replay" tamanho={14} /></span>}
