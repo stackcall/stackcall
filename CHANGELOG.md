@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.11.0
+
+### Novidades
+
+- Barra de servidores à esquerda: entre em vários servidores Stackcall (o seu e o de amigos) e troque com um clique
+- Nova organização da sala: salas com quem está em cada uma, palco com toda a altura e conversa fixa à direita
+- Convite de outro servidor pelo botão +, e cutucadas e Bora? de outros servidores aparecem com o nome do servidor
+- Ao entrar num servidor novo, o app oferece usar o seu nome e foto
+- Baixar o app e versões: link do GitHub, notas de cada versão e "Copiar link para baixar o app" em Sobre, Convidar e Como usar
+- Configurações › Segurança: baixar os seus dados e excluir a sua conta
+
+### Correções
+
+- Telas mais limpas: ajustes agrupados, Segurança em 2 blocos e menos repetição em Sobre, Clipes, Saguão e na barra de quem fala
+- A faixa de pessoas e o "no ar" não somem mais quando a janela do Stackcall fica atrás do jogo
+- Trocar de servidor durante uma call pergunta antes de sair dela
+
 ## v0.10.0
 
 ### Novidades
