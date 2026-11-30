@@ -65,24 +65,34 @@ for (const layout of ['stackcall', 'selfhost-routes']) {
     const directory = await mkdtemp(join(tmpdir(), 'stackcall-caddy-test-'));
     t.after(() => rm(directory, { recursive: true, force: true }));
     let guard = 204;
-    const authorizedPaths = [];
+    const authRequests = [];
     const upstreamPaths = [];
     const porteiro = createServer((req, res) => {
-      if (req.url === '/internal/livekit-join') {
-        const original = new URL(req.headers['x-forwarded-uri'] ?? '/', `http://${host}`);
-        authorizedPaths.push(original.pathname);
-        const credential = req.headers.authorization ?? original.searchParams.get('access_token');
-        res.writeHead(credential === 'fixture' || credential === 'Bearer fixture' ? guard : 401).end();
-      } else {
-        res.writeHead(req.url === '/api/health' ? 200 : 404).end();
+      if (req.url === '/api/health') {
+        res.writeHead(200).end();
+        return;
       }
+      const original = new URL(req.headers['x-forwarded-uri'] ?? '/', `http://${host}`);
+      authRequests.push({
+        method: req.method,
+        target: req.url,
+        path: original.pathname,
+        upgrade: req.headers.upgrade,
+        connectionUpgrade: /(?:^|,)\s*upgrade\s*(?:,|$)/i.test(req.headers.connection ?? ''),
+      });
+      if (req.url !== '/internal/livekit-join') {
+        res.writeHead(404).end();
+        return;
+      }
+      const credential = req.headers.authorization ?? original.searchParams.get('access_token');
+      res.writeHead(credential === 'fixture' || credential === 'Bearer fixture' ? guard : 401).end();
     });
     const sfu = createServer((req, res) => {
       upstreamPaths.push(req.url);
       res.writeHead(200).end();
     });
     sfu.on('upgrade', (req, socket) => {
-      upstreamPaths.push(new URL(req.url, `http://${host}`).pathname);
+      upstreamPaths.push(req.url);
       const accept = createHash('sha1')
         .update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
         .digest('base64');
@@ -125,7 +135,11 @@ for (const layout of ['stackcall', 'selfhost-routes']) {
       await delay(50);
     }
 
-    assert.equal(await get(port, '/rtc?access_token=fixture', websocket), 101);
+    const status = await get(port, '/rtc?access_token=fixture', websocket);
+    assert.deepEqual(authRequests[0], {
+      method: 'GET', target: '/internal/livekit-join', path: '/rtc', upgrade: undefined, connectionUpgrade: false,
+    });
+    assert.equal(status, 101);
     assert.equal(await get(port, '/rtc/rtc?access_token=fixture', websocket), 101);
     assert.equal(await get(port, '/rtc/rtc/v1', { ...websocket, Authorization: 'Bearer fixture' }), 101);
     assert.equal(await get(port, '/rtc/rtc/v1/validate?access_token=fixture'), 200);
@@ -136,7 +150,9 @@ for (const layout of ['stackcall', 'selfhost-routes']) {
     assert.equal(await get(port, '/rtc/rtc/v1?access_token=fixture', websocket), 503);
     assert.equal(await get(port, '/api/health'), 200);
     assert.equal(await get(port, '/internal/livekit-join?access_token=fixture'), 404);
-    assert.deepEqual(upstreamPaths, ['/rtc', '/rtc', '/rtc/v1', '/rtc/v1/validate?access_token=fixture']);
-    assert.deepEqual(authorizedPaths, ['/rtc', '/rtc', '/rtc/v1', '/rtc/v1/validate', '/rtc/v1', '/rtc/v1']);
+    assert.deepEqual(upstreamPaths, [
+      '/rtc?access_token=fixture', '/rtc?access_token=fixture', '/rtc/v1', '/rtc/v1/validate?access_token=fixture',
+    ]);
+    assert.deepEqual(authRequests.map(({ path }) => path), ['/rtc', '/rtc', '/rtc/v1', '/rtc/v1/validate', '/rtc/v1', '/rtc/v1']);
   });
 }
