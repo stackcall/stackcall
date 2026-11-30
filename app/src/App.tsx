@@ -29,6 +29,7 @@ import { lerPreferencias } from './lib/preferencias';
 import { useBoras } from './lib/bora';
 import { FaixaBora, NovoBora } from './components/FaixaBora';
 import { destinoCs2, salasVisiveis, subSala } from './lib/cs2';
+import { adiarProteger, precisaProteger } from './lib/conta';
 
 export type Overlay = null | 'settings' | 'perfil' | { novidades: string | null } | { cartao: string };
 
@@ -79,6 +80,7 @@ export function App() {
   const [subSalaAtual, setSubSalaAtual] = useState<Sala | null>(null);
   const salaAtual = salas.find((s) => s.id === sala) ?? (subSalaAtual?.id === sala ? subSalaAtual : undefined);
   const [boraAberto, setBoraAberto] = useState(false);
+  const [protejaAdiado, setProtejaAdiado] = useState(false);
   const bora = useBoras(estado.fase === 'pronto' ? srv : null, eu?.id ?? null, pessoas, (id) => salas.find((s) => s.id === id)?.nome ?? null, visivel);
   const visiveis = salasVisiveis(salas, salaAtual);
 
@@ -340,6 +342,14 @@ export function App() {
         </Faixa>
       )}
       {comSala && eu?.convidadoAte != null && <FaixaConvidado ate={eu.convidadoAte} className="mx-5 mt-3 shrink-0 max-md:mx-2.5 max-md:mt-2" />}
+      {comSala && eu && !protejaAdiado && precisaProteger(eu) && (
+        <Faixa tipo="aviso" className="mx-5 mt-3 shrink-0 max-md:mx-2.5 max-md:mt-2" acoes={[
+          { rotulo: 'Proteger', principal: true, onClick: () => { setPaginaConfig('seguranca'); setOverlay('settings'); } },
+          { rotulo: 'Depois', onClick: () => { adiarProteger(); setProtejaAdiado(true); } },
+        ]}>
+          <b>Proteja sua conta:</b> crie seu usuário e uma passkey para entrar de qualquer aparelho.
+        </Faixa>
+      )}
       {comSala && eu && (
         <div className="mx-5 mt-3 empty:hidden max-md:mx-2.5 max-md:mt-2">
           <FaixaBora boras={bora.boras} euId={eu.id} pessoas={pessoas} salas={visiveis} salaAtual={sala}
