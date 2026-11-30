@@ -25,6 +25,8 @@ type Props = {
 /** Same text as `UNAVAILABLE` in app/src-tauri/src/sidecar.rs: the core is missing on this machine. */
 const CORE_MISSING = 'O núcleo de transmissão não está disponível nesta máquina.';
 const fmt = (n: number, d = 1) => n.toLocaleString('pt-BR', { maximumFractionDigits: d });
+/** The bridge refuses a stale screen source (contract with the core): refresh the list and choose again. */
+export const ESCOLHER_FONTE_DE_NOVO = 'DISPLAY_SOURCE_RESELECT:';
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\.$/, '');
 const SURFACE: Record<string, string> = { monitor: 'tela inteira', window: 'janela', browser: 'aba' };
 const fmtRes = (p: Preset) => (p.height === 2160 ? '4K' : `${p.height}p`);
@@ -200,7 +202,13 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
       started.current = false;
       // Only a missing core sends the user to the WebView2 mode; anything else can be retried here.
       if (native && message(e) === message(CORE_MISSING)) setReserva(`${CORE_MISSING}`);
-      else setError({ text: `Não deu para entrar no ar: ${message(e)}.`, retry: () => void start() });
+      else if (native && message(e).startsWith(ESCOLHER_FONTE_DE_NOVO)) {
+        // The old saved choice would pick the same refused source again: forget it, refresh, let the person choose.
+        store.remove('fonte');
+        setSource(undefined);
+        setError({ text: 'A tela escolhida não está mais disponível. A lista foi atualizada: escolha a tela de novo.' });
+        void loadSources().then(() => setSource(undefined), (err: unknown) => setError({ text: `Não deu para atualizar a lista: ${message(err)}.` }));
+      } else setError({ text: `Não deu para entrar no ar: ${message(e)}.`, retry: () => void start() });
     } finally {
       setBusy(false);
     }

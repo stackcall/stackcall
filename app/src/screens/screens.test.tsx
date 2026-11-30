@@ -387,3 +387,21 @@ test('settings: the owner changes a role after confirming; Geral shows the sleep
   expect(within(dorme).getByText('LIVEKIT_IDLE_MINUTES')).toBeInTheDocument();
   expect(within(dorme).queryByRole('button')).not.toBeInTheDocument();
 });
+
+test('a source the core refuses sends the person back to the list, without the code, and forgets the saved choice', async () => {
+  const calls = nativeSetup();
+  localStorage.setItem('stackcall.fonte', JSON.stringify({ process_name: 'cs2.exe', title: 'Counter-Strike 2' }));
+  const onNativeStart = vi.fn().mockRejectedValueOnce('DISPLAY_SOURCE_RESELECT: Atualize a lista de fontes e escolha a tela novamente.');
+  renderNative(onNativeStart);
+  expect(await screen.findByRole('radio', { name: /Counter-Strike 2/ })).toHaveAttribute('aria-checked', 'true');
+  await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Entrar no ar' })).toBeEnabled());
+  await userEvent.click(screen.getByRole('button', { name: 'Entrar no ar' }));
+  const alerta = await screen.findByRole('alert');
+  expect(alerta).toHaveTextContent('A tela escolhida não está mais disponível. A lista foi atualizada: escolha a tela de novo.');
+  expect(alerta).not.toHaveTextContent('DISPLAY_SOURCE_RESELECT');
+  expect(screen.queryByRole('button', { name: 'Tentar de novo' })).toBeNull();
+  await vi.waitFor(() => expect(calls.filter((c) => c === 'listar_fontes')).toHaveLength(2));
+  expect(localStorage.getItem('stackcall.fonte')).toBeNull();
+  expect(screen.getByRole('radio', { name: /Counter-Strike 2/ })).toHaveAttribute('aria-checked', 'false');
+  expect(screen.getByRole('button', { name: 'Entrar no ar' })).toBeDisabled();
+});

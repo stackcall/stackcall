@@ -12,4 +12,5 @@ const STORE = 'stackcall.';
 export const store = {
   get: (key: string) => localStorage.getItem(STORE + key),
   set: (key: string, value: string) => localStorage.setItem(STORE + key, value),
+  remove: (key: string) => localStorage.removeItem(STORE + key),
 };
