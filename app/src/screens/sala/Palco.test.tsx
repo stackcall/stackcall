@@ -60,3 +60,21 @@ test('my own reconnect shows on the stage, over the video or in place of it', ()
   expect(screen.getByText('Reconectando…')).toBeInTheDocument();
   expect(screen.getByText(/volta sozinha quando a sala reconectar/)).toBeInTheDocument();
 });
+
+test('sender minimized the game: the frozen video stays, with the notice over it and the controls free', () => {
+  montar(model(), { ...stage, minimizada: true });
+  expect(screen.getByLabelText('Tela de Rafa').querySelector('video')).not.toBeNull();
+  expect(screen.getByText('Rafa saiu do jogo, volta já')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Tela cheia' })).toBeVisible();
+  expect(screen.queryByText(/Abrindo a imagem/)).toBeNull();
+});
+
+test('stream started minimized: the notice takes the place of "Abrindo a imagem", also on the compact stage', () => {
+  const semImagem = { ...stage, track: undefined, minimizada: true };
+  const { unmount } = montar(model(), semImagem);
+  expect(screen.getByText('Rafa saiu do jogo, volta já')).toBeInTheDocument();
+  expect(screen.queryByText(/Abrindo a imagem/)).toBeNull();
+  unmount();
+  render(<Palco model={model()} stage={semImagem} reconexao={{ falhas: 0, esgotou: false }} onPick={vi.fn()} onRetry={vi.fn()} compacto />);
+  expect(screen.getByText('Rafa saiu do jogo, volta já')).toBeInTheDocument();
+});

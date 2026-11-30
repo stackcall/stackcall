@@ -1,0 +1,141 @@
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RoomEvent, Track } from 'livekit-client';
+import { servidorFalso } from '../lib/falso';
+import type { CaptureSource } from '../lib/sidecar';
+import type { PresetCard } from '../lib/presets';
+import { ATRIBUTO_TELA_MINIMIZADA, useLiveRoom, type Session } from './useLiveRoom';
+
+// Game minimized while streaming (Alt+Tab): the sender mirrors it on its voice participant, viewers wait on the frozen frame.
+
+type TestRoom = {
+  state: string;
+  remoteParticipants: Map<string, ReturnType<typeof participant>>;
+  emit: (event: RoomEvent, ...args: unknown[]) => void;
+};
+
+const mock = vi.hoisted(() => ({
+  room: null as TestRoom | null,
+  stream: null as ((e: { payload: Record<string, unknown> }) => void) | null,
+  invoke: vi.fn(async (..._args: unknown[]) => undefined),
+  setAttributes: vi.fn(async (_attributes: Record<string, string>) => undefined),
+}));
+
+vi.mock('livekit-client', async (load) => ({
+  ...await load<typeof import('livekit-client')>(),
+  Room: class implements TestRoom {
+    state = 'connecting';
+    options = {};
+    remoteParticipants = new Map();
+    handlers = new Map<RoomEvent, (...args: unknown[]) => void>();
+    localParticipant = {
+      identity: 'host', getTrackPublication: () => undefined,
+      publishData: async () => undefined, setAttributes: mock.setAttributes, setMicrophoneEnabled: async () => {},
+    };
+    constructor() { mock.room = this; }
+    on(event: RoomEvent, handler: (...args: unknown[]) => void) { this.handlers.set(event, handler); return this; }
+    emit(event: RoomEvent, ...args: unknown[]) { this.handlers.get(event)?.(...args); }
+    async connect() { this.state = 'connected'; }
+    async disconnect() { this.state = 'disconnected'; }
+    async startAudio() {}
+  },
+}));
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke: mock.invoke }));
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: async (name: string, f: (e: { payload: Record<string, unknown> }) => void) => {
+    if (name === 'stackcall-stream') mock.stream = f;
+    return () => {};
+  },
+}));
+vi.mock('../lib/leveza', () => ({ interfaceAtiva: () => true, useInterfaceAtiva: () => true }));
+
+const session: Session = {
+  servidor: { ...servidorFalso(), token: async () => ({ url: 'ws://localhost', token: 'voice', screen_token: 'screen' }) },
+};
+const source = { id: 'hmonitor:1' } as CaptureSource;
+const preset = { height: 720, fps: 30, trial: { encoder: 'h264_qsv' }, mbps: { h264: 2 } } as PresetCard;
+
+function participant(identity: string, attributes: Record<string, string> = {}, screen = false) {
+  const pub = { source: Track.Source.ScreenShare, trackName: 'screen', setSubscribed: vi.fn(), setEnabled: vi.fn(), setVideoQuality: vi.fn() };
+  return {
+    identity, name: identity, attributes,
+    getTrackPublication: (s: Track.Source) => screen && s === Track.Source.ScreenShare ? pub : undefined,
+    trackPublications: new Map(screen ? [['screen', pub]] : []),
+    audioTrackPublications: new Map(),
+    setVolume: vi.fn(), audioLevel: 0,
+  };
+}
+
+const tick = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const minimizada = () => mock.setAttributes.mock.calls
+  .filter(([a]) => ATRIBUTO_TELA_MINIMIZADA in a).map(([a]) => a[ATRIBUTO_TELA_MINIMIZADA]);
+
+describe('streamed game minimized', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('the sender publishes "1" on its voice participant, clears it on restore and stop, and syncs again on reconnect', async () => {
+    const { result, unmount } = renderHook(() => useLiveRoom(session, 'room'));
+    await tick(0);
+    await act(() => result.current.goLiveNative!(source, preset, 'h264', false));
+    const id = (mock.invoke.mock.calls.find(([n]) => n === 'iniciar_transmissao')![1] as { args: { id: string } }).args.id;
+    const evento = (payload: Record<string, unknown>) => act(() => mock.stream!({ payload: { id, ...payload } }));
+
+    evento({ event: 'minimized', value: true });
+    expect(minimizada()).toEqual(['1']);
+    expect(result.current.gameMinimized).toBe(true);
+    evento({ event: 'minimized', value: false });
+    expect(minimizada()).toEqual(['1', '']);
+
+    evento({ event: 'minimized', value: true });
+    act(() => mock.room!.emit(RoomEvent.Reconnected));
+    expect(minimizada()).toEqual(['1', '', '1', '1']);
+
+    act(() => result.current.stopLive());
+    expect(minimizada()).toEqual(['1', '', '1', '1', '']);
+    unmount();
+  });
+
+  it('an error in the core clears the attribute', async () => {
+    const { result, unmount } = renderHook(() => useLiveRoom(session, 'room'));
+    await tick(0);
+    await act(() => result.current.goLiveNative!(source, preset, 'h264', false));
+    const id = (mock.invoke.mock.calls.find(([n]) => n === 'iniciar_transmissao')![1] as { args: { id: string } }).args.id;
+    act(() => mock.stream!({ payload: { id, event: 'minimized', value: true } }));
+    act(() => mock.stream!({ payload: { id, event: 'error', reason: 'caiu' } }));
+    expect(minimizada()).toEqual(['1', '']);
+    unmount();
+  });
+
+  it('the viewer keeps the stream, marks it minimized and never falls back to Leve or "falhou" meanwhile', async () => {
+    const { result, unmount } = renderHook(() => useLiveRoom(session, 'room'));
+    await tick(0);
+    const room = mock.room!;
+    // Started minimized: the attribute is already there when the screen shows up.
+    const voz = participant('remote', { [ATRIBUTO_TELA_MINIMIZADA]: '1' });
+    const tela = participant('remote:tela', {}, true);
+    act(() => {
+      for (const p of [voz, tela]) {
+        room.remoteParticipants.set(p.identity, p);
+        room.emit(RoomEvent.ParticipantConnected, p);
+      }
+    });
+    act(() => result.current.watch('remote'));
+    expect(result.current.streams[0]).toMatchObject({ watching: true, minimizada: true });
+
+    await tick(60_000); // no frame for a minute: still waiting, still Original
+    expect(result.current.qualidade?.remote).toBeUndefined();
+    expect(result.current.imagemFalhou).toBe(false);
+
+    voz.attributes = {};
+    act(() => room.emit(RoomEvent.ParticipantAttributesChanged, { [ATRIBUTO_TELA_MINIMIZADA]: '' }, voz));
+    expect(result.current.streams[0].minimizada).toBe(false);
+    // Back from minimized with no frame: the usual watch resumes and falls back to Leve.
+    await tick(12_000);
+    expect(result.current.qualidade?.remote).toBe('leve');
+    unmount();
+  });
+});
