@@ -58,7 +58,7 @@ export function Entrada({ link, servidorDe, onLink, onEntrou, onConfig, onVoltar
   );
 }
 
-function ColarLink({ onLink }: { onLink(link: LinkConvite): void }) {
+export function ColarLink({ onLink }: { onLink(link: LinkConvite): void }) {
   const [texto, setTexto] = useState('');
   const [erro, setErro] = useState<string>();
   function enviar(e: FormEvent) {
@@ -73,7 +73,7 @@ function ColarLink({ onLink }: { onLink(link: LinkConvite): void }) {
       <div className="barra">Entrar com convite</div>
       <div className="flex flex-col gap-3 p-5">
         <label htmlFor="link" className="font-bold">Colar link de convite</label>
-        <input id="link" className="campo" value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="https://servidor/c/…"
+        <input id="link" autoFocus className="campo" value={texto} onChange={(e) => setTexto(e.target.value)} placeholder="https://servidor/c/…"
           autoComplete="off" spellCheck={false} aria-invalid={!!erro} aria-describedby="link-ajuda" />
         <span id="link-ajuda" className={`text-[13px] ${erro ? 'text-perigo' : 'text-texto-fraco'}`} role={erro ? 'alert' : undefined}>
           {erro ?? (naWeb() ? 'Abra o link de convite que recebeu, ou no PC vá em Configurações › Celular e aponte a câmera para o QR code.' : 'Recebeu o link no celular? Cole aqui. Se abrir o link neste PC, o app já entra sozinho.')}

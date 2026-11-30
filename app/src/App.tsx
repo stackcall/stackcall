@@ -12,7 +12,7 @@ import { useUpdater } from './lib/updater';
 import { useJanelaVisivel } from './lib/leveza';
 import { agendarPresenca } from './lib/presenca';
 import { RoomScreen } from './screens/Room';
-import { Entrada } from './screens/Entrada';
+import { ColarLink, Entrada } from './screens/Entrada';
 import { Settings } from './screens/Settings';
 import { Novidades } from './screens/Novidades';
 import { Perfil } from './screens/Perfil';
@@ -244,6 +244,20 @@ export function App() {
     setEstado({ fase: 'entrada' });
   }
 
+  // "+" on the server bar: paste another instance's invite over the current screen (item 3).
+  const [adicionando, setAdicionando] = useState(false);
+  function pedirAdicionar() {
+    if (!salaRef.current) return setAdicionando(true);
+    setAviso({
+      tipo: 'aviso',
+      texto: 'Entrar em outro servidor sai da voz quando você entrar nele.',
+      acoes: [
+        { rotulo: 'Continuar', principal: true, onClick: () => { setAviso(null); setAdicionando(true); } },
+        { rotulo: 'Ficar', onClick: () => setAviso(null) },
+      ],
+    });
+  }
+
   /** Switching server leaves the call (Filippe's choice for phase 1): ask first when in one. */
   function pedirTroca(url: string) {
     if (!salaRef.current) return trocarServidor(url);
@@ -457,7 +471,7 @@ export function App() {
           // Desktop shell (docs/specs/multiservidor.md): server bar, rooms column, then the lobby or the room.
           <div hidden={!!corpo} className="grid h-full grid-cols-[64px_256px_minmax(0,1fr)] gap-x-4 pt-4 pb-5 pl-5 max-[1279px]:grid-cols-[64px_232px_minmax(0,1fr)]">
             <BarraServidores servidores={itensServidor} web={naWeb()} onTrocar={pedirTroca}
-              onAdicionar={() => { setOverlay(null); setLink(null); setEstado({ fase: 'entrada', voltar: true }); }}
+              onAdicionar={pedirAdicionar}
               onAjuda={() => { setPaginaConfig('ajuda'); setOverlay('settings'); }} />
             <ColunaSalas nomeServidor={nomeServidor} salas={visiveis} sala={sala} pessoas={pessoas} eu={eu}
               onSala={(id) => { if (cutucada?.salaId === id) setCutucada(null); escolherSala(id); }}
@@ -468,6 +482,15 @@ export function App() {
           </div>
         ) : telaPrincipal)}
         {corpo}
+        {adicionando && (
+          <div role="dialog" aria-modal="true" aria-label="Entrar em outro servidor" className="absolute inset-0 z-30 grid place-items-center bg-fundo/85 p-4"
+            onKeyDown={(e) => e.key === 'Escape' && setAdicionando(false)}>
+            <div className="flex w-[480px] max-w-full flex-col gap-2">
+              <ColarLink onLink={(l) => { setAdicionando(false); irParaConvite(l); }} />
+              <button type="button" className="btn btn-fant self-start" onClick={() => setAdicionando(false)}>Cancelar</button>
+            </div>
+          </div>
+        )}
         {boraAberto && (
           <NovoBora salas={visiveis} salaPadrao={sala} onFechar={() => setBoraAberto(false)} onEnviar={(o) => bora.criar(o)} />
         )}
