@@ -169,3 +169,52 @@ describe('game sound unavailable', () => {
     unmount();
   });
 });
+
+describe('stream diagnostic', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const noAr = async () => {
+    const hook = renderHook(() => useLiveRoom(session, 'room'));
+    await tick(0);
+    expect(hook.result.current.diagnosticar).toBeUndefined(); // only while streaming natively
+    await act(() => hook.result.current.goLiveNative!(source, preset, 'h264', false));
+    const id = (mock.invoke.mock.calls.find(([n]) => n === 'iniciar_transmissao')![1] as { args: { id: string } }).args.id;
+    return { ...hook, id };
+  };
+  const pedidoDe = () => (mock.invoke.mock.calls.filter(([n]) => n === 'diagnosticar_transmissao').at(-1)![1] as { id: string; pedido: string });
+
+  it('asks the core with a fresh request id and resolves with the samples of that request only', async () => {
+    const { result, unmount, id } = await noAr();
+    const amostras = [{ fps_captura: 60 }, { fps_captura: 59 }];
+    const prometido = result.current.diagnosticar!();
+    await tick(0);
+    const { pedido, id: alvo } = pedidoDe();
+    expect(alvo).toBe(id);
+    expect(pedido).toMatch(/^[0-9a-f-]{36}$/);
+    act(() => mock.stream!({ payload: { id, pedido: 'outro', event: 'diagnostico', amostras: [] } }));
+    act(() => mock.stream!({ payload: { id, pedido, event: 'diagnostico', amostras } }));
+    await expect(prometido).resolves.toEqual(amostras);
+    unmount();
+  });
+
+  it('turns the reasons into sentences: busy, ended, unavailable', async () => {
+    const { result, unmount, id } = await noAr();
+    const ocupado = result.current.diagnosticar!();
+    await tick(0);
+    act(() => mock.stream!({ payload: { id, pedido: pedidoDe().pedido, event: 'diagnostico_erro', motivo: 'ocupado' } }));
+    await expect(ocupado).rejects.toThrow('Já há um diagnóstico em andamento');
+
+    mock.invoke.mockRejectedValueOnce('indisponivel');
+    await expect(result.current.diagnosticar!()).rejects.toThrow('não está disponível');
+
+    const fim = result.current.diagnosticar!();
+    await tick(0);
+    act(() => mock.stream!({ payload: { id, event: 'stopped' } }));
+    await expect(fim).rejects.toThrow('terminou antes do fim');
+    unmount();
+  });
+});

@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { AmostraDiagnostico } from './diagnostico';
 import { store } from './config';
 
 export type CaptureSource = {
@@ -29,7 +30,11 @@ export type MachineReport = { trials: Trial[]; adapters?: Adapter[]; cbr?: boole
 
 export type StreamEvent = {
   id: string;
-  event: 'started' | 'stats' | 'stopped' | 'error' | 'pause_changed' | 'minimized' | 'audio_unavailable';
+  event: 'started' | 'stats' | 'stopped' | 'error' | 'pause_changed' | 'minimized' | 'audio_unavailable' | 'diagnostico' | 'diagnostico_erro';
+  /** `diagnostico` / `diagnostico_erro`: the request id the app sent, the samples or the reason. */
+  pedido?: string;
+  amostras?: AmostraDiagnostico[];
+  motivo?: string;
   reason?: string;
   paused?: boolean;
   /** `audio_unavailable` (not fatal, may come before `started`): the stream goes on without the game sound. */

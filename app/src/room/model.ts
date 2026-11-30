@@ -1,3 +1,4 @@
+import type { AmostraDiagnostico } from '../lib/diagnostico';
 import type { Codec, Preset, PresetCard } from '../lib/presets';
 import type { CaptureSource } from '../lib/sidecar';
 import type { Receptor, Rede } from './sala05';
@@ -98,6 +99,8 @@ export type RoomActions = {
   goLive(track: MediaStreamTrack, preset: Preset, codec: Codec): Promise<void>;
   goLiveNative?(source: CaptureSource, preset: PresetCard, codec: Codec, audio: boolean): Promise<void>;
   clearStreamError?(): void;
+  /** My native stream only: five samples per stage from the core; rejects with a readable reason. */
+  diagnosticar?(): Promise<AmostraDiagnostico[]>;
   stopLive(): void;
   setRedeRuim?(on: boolean): void;
   setQualidade?(ownerId: string, q: 'original' | 'leve'): void;
