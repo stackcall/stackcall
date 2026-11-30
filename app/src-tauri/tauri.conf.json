@@ -71,6 +71,7 @@
   },
   "plugins": {
     "updater": {
+      "requireSignedVersion": true,
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVCRkQzRUM5MDc2MEZCNDIKUldSQysyQUh5VDc5VzIzeVN6Qm9CczlUUTQ5YThGU241bnBHNGVKekQ2ZDBmVmZ2K3IwN09HRFgK",
       "endpoints": [
         "https://github.com/stackcall/releases/releases/latest/download/latest.json"

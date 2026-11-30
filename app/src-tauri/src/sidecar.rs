@@ -205,6 +205,14 @@ struct Running {
     id: Option<String>,
     controls: mpsc::Sender<Value>,
     ended: watch::Receiver<bool>,
+    diagnostic: Arc<StdMutex<Option<String>>>,
+}
+
+#[derive(Clone, Copy)]
+struct LiveStream<'a> {
+    id: &'a str,
+    token: &'a str,
+    diagnostic: &'a StdMutex<Option<String>>,
 }
 
 fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
@@ -680,10 +688,12 @@ fn launch(
     let (control_tx, control_rx) = mpsc::channel(8);
     let (started_tx, started_rx) = oneshot::channel();
     let (ended_tx, ended_rx) = watch::channel(false);
+    let diagnostic = Arc::new(StdMutex::new(None));
     *active = Some(Running {
         id: live.as_ref().map(|(id, _)| id.clone()),
         controls: control_tx,
         ended: ended_rx,
+        diagnostic: diagnostic.clone(),
     });
     let app = app.clone();
     let hub = hub.clone();
@@ -692,7 +702,11 @@ fn launch(
         let result = supervise(
             &app,
             &hub,
-            live.as_ref(),
+            live.as_ref().map(|(id, token)| LiveStream {
+                id,
+                token,
+                diagnostic: &diagnostic,
+            }),
             &mic,
             child,
             control_rx,
@@ -713,6 +727,13 @@ fn launch(
         drop(active);
         let _ = ended_tx.send(true);
         if let Some((id, _)) = live {
+            if let Some(pedido) = diagnostic.lock().unwrap().take() {
+                emit(
+                    &app,
+                    &id,
+                    json!({"event":"diagnostico_erro", "pedido":pedido, "motivo":"encerrado"}),
+                );
+            }
             let event = match result {
                 Ok(()) => json!({"event":"stopped"}),
                 Err(reason) => json!({"event":"error", "reason": reason}),
@@ -761,7 +782,7 @@ fn opt_out_of_eco_qos(child: &Child) {
 async fn supervise(
     app: &AppHandle,
     hub: &Hub,
-    live: Option<&(String, String)>,
+    live: Option<LiveStream<'_>>,
     mic: &Mic,
     mut child: Child,
     mut controls: mpsc::Receiver<Value>,
@@ -769,7 +790,7 @@ async fn supervise(
 ) -> Result<(), String> {
     let mut stdin = child.stdin.take().ok_or(UNAVAILABLE)?;
     let mut stdout = BufReader::new(child.stdout.take().ok_or(UNAVAILABLE)?).lines();
-    if let Some((_, token)) = live {
+    if let Some(LiveStream { token, .. }) = live {
         stdin
             .write_all(format!("{token}\n").as_bytes())
             .await
@@ -798,11 +819,18 @@ async fn supervise(
                     Some("started") if !stopping => {
                         if let Some(started) = started.take() {
                             let _ = started.send(Ok(()));
-                            if let Some((id, _)) = live { emit(app, id, event); }
+                            if let Some(LiveStream { id, .. }) = live { emit(app, id, event); }
                         }
                     }
                     Some(event_name) if is_stream_update(event_name) => {
-                        if let Some((id, _)) = live { emit(app, id, event); }
+                        if let Some(LiveStream { id, .. }) = live { emit(app, id, event); }
+                    }
+                    Some("diagnostico" | "diagnostico_erro") => {
+                        if let Some(LiveStream { id, diagnostic, .. }) = live {
+                            if finish_diagnostic(diagnostic, event["pedido"].as_str()) {
+                                emit(app, id, event);
+                            }
+                        }
                     }
                     Some("minimized") => {
                         // A minimized game delays the first frame: wait for it to come back
@@ -811,7 +839,7 @@ async fn supervise(
                             let espera = if event["value"].as_bool() == Some(true) { 600 } else { 25 };
                             deadline.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(espera));
                         }
-                        if let Some((id, _)) = live { emit(app, id, event); }
+                        if let Some(LiveStream { id, .. }) = live { emit(app, id, event); }
                     }
                     Some("replay_state") => replay_state(app, hub, ReplayStatus::from_event(&mut event, live.is_some())),
                     Some("replay_saved") => {
@@ -844,6 +872,11 @@ async fn supervise(
         let _ = child.kill().await;
     }
     result
+}
+
+fn finish_diagnostic(pending: &StdMutex<Option<String>>, pedido: Option<&str>) -> bool {
+    let mut pending = pending.lock().unwrap();
+    pedido.is_some_and(|id| pending.as_deref() == Some(id)) && pending.take().is_some()
 }
 
 fn is_stream_update(event: &str) -> bool {
@@ -928,6 +961,46 @@ async fn send_control(sidecar: &Sidecar, id: &str, command: Value) -> Result<(),
         .send(command)
         .await
         .map_err(|_| "O núcleo parou de responder.".into())
+}
+
+#[tauri::command]
+pub async fn diagnosticar_transmissao(
+    app: AppHandle,
+    sidecar: State<'_, Sidecar>,
+    id: String,
+    pedido: String,
+) -> Result<(), String> {
+    if !uuid::Uuid::parse_str(&pedido).is_ok_and(|uuid| uuid.to_string() == pedido) {
+        return Err("indisponivel".into());
+    }
+    let running = sidecar
+        .hub
+        .active
+        .lock()
+        .await
+        .as_ref()
+        .filter(|running| running.id.as_deref() == Some(id.as_str()))
+        .cloned()
+        .ok_or("indisponivel")?;
+    let mut pending = running.diagnostic.lock().unwrap();
+    if pending.as_deref() == Some(pedido.as_str()) {
+        return Ok(());
+    }
+    if pending.is_some() {
+        drop(pending);
+        emit(
+            &app,
+            &id,
+            json!({"event":"diagnostico_erro", "pedido":pedido, "motivo":"ocupado"}),
+        );
+        return Ok(());
+    }
+    running
+        .controls
+        .try_send(json!({"cmd":"diagnostic", "pedido":&pedido}))
+        .map_err(|_| "indisponivel".to_owned())?;
+    *pending = Some(pedido);
+    Ok(())
 }
 
 async fn end(mut running: Running) {
@@ -1146,6 +1219,15 @@ pub async fn replay_salvar(sidecar: State<'_, Sidecar>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostic_reply_consumes_only_the_matching_request() {
+        let pending = StdMutex::new(Some("pedido-a".into()));
+        assert!(!finish_diagnostic(&pending, None));
+        assert!(!finish_diagnostic(&pending, Some("pedido-b")));
+        assert!(finish_diagnostic(&pending, Some("pedido-a")));
+        assert!(!finish_diagnostic(&pending, Some("pedido-a")));
+    }
 
     #[cfg(windows)]
     #[tokio::test]

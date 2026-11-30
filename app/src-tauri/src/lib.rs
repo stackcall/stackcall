@@ -209,6 +209,7 @@ fn manter_na_tela(app: tauri::AppHandle) {
 }
 
 pub fn run() {
+    init_http_crypto();
     let builder = tauri::Builder::default();
     #[cfg(windows)]
     let builder = builder
@@ -304,6 +305,7 @@ pub fn run() {
             bandeja_no_ar,
             conta::api,
             conta::sessao_existe,
+            conta::midia_carregar,
             modo_jogo::modo_jogo_atual,
             falantes::falantes_abrir,
             falantes::falantes_fechar,
@@ -319,6 +321,7 @@ pub fn run() {
             sidecar::mudar_bitrate,
             sidecar::mudar_pausa_transmissao,
             sidecar::mudar_faixa_leve,
+            sidecar::diagnosticar_transmissao,
             sidecar::replay_definir,
             sidecar::replay_atual,
             sidecar::replay_microfone,
@@ -339,6 +342,10 @@ pub fn run() {
                 _app.state::<atalhos::Hotkeys>().stop();
             }
         });
+}
+
+fn init_http_crypto() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
 #[cfg(test)]

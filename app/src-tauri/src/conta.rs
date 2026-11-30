@@ -10,6 +10,11 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, State, Url};
 
 const KEYRING_SERVICE: &str = "io.github.stackcall";
+const MEDIA_LIMIT: usize = 4 * 1024 * 1024;
+const MEDIA_DESTINATION: &str = "MIDIA_DESTINO_INVALIDO";
+const MEDIA_SESSION: &str = "MIDIA_SEM_SESSAO";
+const MEDIA_MISSING: &str = "MIDIA_NAO_ENCONTRADA";
+const MEDIA_UNAVAILABLE: &str = "MIDIA_INDISPONIVEL";
 
 #[derive(Default)]
 pub struct Accounts(Mutex<HashMap<String, ScreenAccess>>);
@@ -115,6 +120,123 @@ fn sessao(origem: &str) -> Option<String> {
     entrada(origem).ok()?.get_password().ok()
 }
 
+fn client() -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(20))
+        .build()
+}
+
+fn forget_session(
+    app: &AppHandle,
+    accounts: &Accounts,
+    origin: &str,
+    token: &str,
+    revoked: bool,
+) -> Result<(), String> {
+    let mut sessions = accounts.0.lock().map_err(|error| error.to_string())?;
+    let entry = entrada(origin)?;
+    // A delayed response may only invalidate the session that sent the request.
+    if entry.get_password().is_ok_and(|current| current == token) {
+        entry
+            .delete_credential()
+            .map_err(|error| error.to_string())?;
+        sessions.remove(origin);
+        if revoked {
+            let _ = app.emit("sessao-encerrada", serde_json::json!({ "origem": origin }));
+        }
+    }
+    Ok(())
+}
+
+fn media_destination(server: &str, route: &str) -> Result<(String, Url), &'static str> {
+    let valid = route
+        .strip_prefix("/media/")
+        .and_then(|file| file.strip_suffix(".webp"))
+        .is_some_and(|hash| {
+            hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        });
+    if !valid {
+        return Err(MEDIA_DESTINATION);
+    }
+    let origin = origem(server).map_err(|_| MEDIA_DESTINATION)?;
+    let url = Url::parse(&format!("{origin}{route}")).map_err(|_| MEDIA_DESTINATION)?;
+    Ok((origin, url))
+}
+
+fn media_session<'a>(
+    current: Option<&'a str>,
+    original: Option<&str>,
+) -> Result<&'a str, &'static str> {
+    current
+        .filter(|token| !token.is_empty() && original.is_none_or(|original| *token == original))
+        .ok_or(MEDIA_SESSION)
+}
+
+async fn fetch_media(
+    client: &reqwest::Client,
+    url: Url,
+    token: &str,
+) -> Result<Vec<u8>, &'static str> {
+    let mut response = client
+        .get(url)
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|_| MEDIA_UNAVAILABLE)?;
+    match response.status().as_u16() {
+        200 => {}
+        401 => return Err(MEDIA_SESSION),
+        404 => return Err(MEDIA_MISSING),
+        _ => return Err(MEDIA_UNAVAILABLE),
+    }
+    let content_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok());
+    if content_type != Some("image/webp")
+        || response
+            .content_length()
+            .is_some_and(|len| len > MEDIA_LIMIT as u64)
+    {
+        return Err(MEDIA_UNAVAILABLE);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| MEDIA_UNAVAILABLE)? {
+        if chunk.len() > MEDIA_LIMIT - bytes.len() {
+            return Err(MEDIA_UNAVAILABLE);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if !bytes.starts_with(b"RIFF") || bytes.get(8..12) != Some(b"WEBP") {
+        return Err(MEDIA_UNAVAILABLE);
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn midia_carregar(
+    app: AppHandle,
+    accounts: State<'_, Accounts>,
+    servidor: String,
+    rota: String,
+) -> Result<tauri::ipc::Response, String> {
+    let (origin, url) = media_destination(&servidor, &rota)?;
+    let saved = sessao(&origin);
+    let token = media_session(saved.as_deref(), None)?;
+    let client = client().map_err(|_| MEDIA_UNAVAILABLE)?;
+    let response = fetch_media(&client, url, token).await;
+    if response.as_ref().err() == Some(&MEDIA_SESSION) {
+        let _ = forget_session(&app, &accounts, &origin, token, true);
+    }
+    let bytes = response?;
+    media_session(sessao(&origin).as_deref(), Some(token))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 fn rota_autenticada(metodo: &str, path: &str) -> bool {
     let segments: Vec<_> = path.trim_start_matches('/').split('/').collect();
     matches!(
@@ -172,12 +294,7 @@ pub async fn api(
         "DELETE" => reqwest::Method::DELETE,
         _ => return Err("Método inválido.".into()),
     };
-    // No redirects: the bearer must never follow the request to another host.
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(20))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = client().map_err(|e| e.to_string())?;
     let url = Url::parse(&format!("{origem}{}", chamada.rota)).map_err(|_| "Rota inválida.")?;
     let mut request = client.request(metodo, url.clone());
     let token = sessao(&origem);
@@ -205,19 +322,8 @@ pub async fn api(
     let sucesso = (200..300).contains(&status);
     let logout = chamada.metodo == "POST" && url.path() == "/api/sair";
     let revogada = status == 401 && rota_autenticada(&chamada.metodo, url.path());
-    if let Some(token) = &token {
-        if revogada || (logout && sucesso) {
-            let mut sessions = accounts.0.lock().map_err(|e| e.to_string())?;
-            let entry = entrada(&origem)?;
-            // A delayed response must not clear a session that was opened while it was in flight.
-            if entry.get_password().is_ok_and(|current| &current == token) {
-                entry.delete_credential().map_err(|e| e.to_string())?;
-                sessions.remove(&origem);
-                if revogada {
-                    let _ = app.emit("sessao-encerrada", serde_json::json!({ "origem": origem }));
-                }
-            }
-        }
+    if let Some(token) = token.as_deref().filter(|_| revogada || (logout && sucesso)) {
+        forget_session(&app, &accounts, &origem, token, revogada)?;
     }
     let bytes = response.bytes().await.map_err(|e| e.to_string())?;
     let mut corpo: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
@@ -250,7 +356,133 @@ pub async fn api(
 
 #[cfg(test)]
 mod tests {
-    use super::{origem, rota_autenticada, rota_valida, Accounts};
+    use super::*;
+
+    #[test]
+    fn media_requires_a_canonical_path_and_the_current_session() {
+        let hash = "a".repeat(64);
+        let route = format!("/media/{hash}.webp");
+        let (origin, url) = media_destination("https://stackcall.test:8443/", &route).unwrap();
+        assert_eq!(origin, "https://stackcall.test:8443");
+        assert_eq!(url.as_str(), format!("{origin}{route}"));
+        for invalid in [
+            format!("https://outro.test{route}"),
+            format!("/{route}"),
+            format!("{route}?x=b"),
+            format!("{route}#img"),
+            format!("/media/{}/../{hash}.webp", "b".repeat(64)),
+            format!("/media/{}.webp", hash.to_uppercase()),
+            format!("/media/%61{}.webp", &hash[1..]),
+            "/media/a.webp".into(),
+        ] {
+            assert_eq!(media_destination(&origin, &invalid), Err(MEDIA_DESTINATION));
+        }
+        assert_eq!(
+            media_destination("http://stackcall.test", &route),
+            Err(MEDIA_DESTINATION)
+        );
+        assert_eq!(media_session(None, None), Err(MEDIA_SESSION));
+        assert_eq!(media_session(Some(""), None), Err(MEDIA_SESSION));
+        assert_eq!(media_session(Some("new"), Some("old")), Err(MEDIA_SESSION));
+        assert_eq!(
+            media_session(Some("current"), Some("current")),
+            Ok("current")
+        );
+    }
+
+    #[tokio::test]
+    async fn media_checks_auth_status_type_size_and_redirects() {
+        crate::init_http_crypto();
+        use axum::{
+            http::{header, HeaderMap, StatusCode},
+            response::Redirect,
+            routing::get,
+            Router,
+        };
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        async fn serve(router: Router) -> Url {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+            tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            url
+        }
+        let hits = Arc::new(AtomicUsize::new(0));
+        let target = serve(Router::new().route(
+            "/next",
+            get({
+                let hits = hits.clone();
+                move || async move {
+                    hits.fetch_add(1, Ordering::Relaxed);
+                    StatusCode::OK
+                }
+            }),
+        ))
+        .await
+        .join("next")
+        .unwrap();
+        const WEBP: &[u8] = b"RIFF\x04\0\0\0WEBP";
+        let origin = serve(
+            Router::new()
+                .route(
+                    "/ok",
+                    get(|headers: HeaderMap| async move {
+                        match headers
+                            .get(header::AUTHORIZATION)
+                            .and_then(|v| v.to_str().ok())
+                        {
+                            Some("Bearer fixture") => {
+                                (StatusCode::OK, [(header::CONTENT_TYPE, "image/webp")], WEBP)
+                            }
+                            _ => (
+                                StatusCode::UNAUTHORIZED,
+                                [(header::CONTENT_TYPE, "image/webp")],
+                                &[][..],
+                            ),
+                        }
+                    }),
+                )
+                .route(
+                    "/redirect",
+                    get(move || async move { Redirect::temporary(target.as_str()) }),
+                )
+                .route(
+                    "/wrong-type",
+                    get(|| async { ([(header::CONTENT_TYPE, "image/png")], WEBP) }),
+                )
+                .route(
+                    "/wrong-content",
+                    get(|| async { ([(header::CONTENT_TYPE, "image/webp")], b"html".as_slice()) }),
+                )
+                .route(
+                    "/too-large",
+                    get(|| async {
+                        (
+                            [(header::CONTENT_TYPE, "image/webp")],
+                            vec![0; MEDIA_LIMIT + 1],
+                        )
+                    }),
+                ),
+        )
+        .await;
+        let client = client().unwrap();
+        let get = |path: &str, token: &str| {
+            let url = origin.join(path).unwrap();
+            let token = token.to_owned();
+            let client = &client;
+            async move { fetch_media(client, url, &token).await }
+        };
+        assert_eq!(get("ok", "fixture").await.unwrap(), WEBP);
+        assert_eq!(get("ok", "wrong").await, Err(MEDIA_SESSION));
+        assert_eq!(get("missing", "fixture").await, Err(MEDIA_MISSING));
+        for path in ["redirect", "wrong-type", "wrong-content", "too-large"] {
+            assert_eq!(get(path, "fixture").await, Err(MEDIA_UNAVAILABLE));
+        }
+        assert_eq!(hits.load(Ordering::Relaxed), 0);
+    }
 
     #[test]
     fn livekit_aceita_apenas_o_par_de_url_e_token_da_origem() {
