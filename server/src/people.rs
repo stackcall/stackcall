@@ -56,12 +56,13 @@ async fn list(
             let mut users = conn
                 .prepare(&format!(
                     "SELECT {}, CASE WHEN jogo_expira_em > unixepoch() THEN jogo END
-                     FROM usuarios WHERE removido_em IS NULL ORDER BY nome, id",
+                     FROM usuarios WHERE removido_em IS NULL
+                         AND (convidado_ate IS NULL OR convidado_ate > unixepoch()) ORDER BY nome, id",
                     auth::PROFILE_FIELDS,
                 ))
                 .map_err(db::internal)?;
             users
-                .query_map([], |row| Ok((Profile::from_row(row)?, row.get(9)?)))
+                .query_map([], |row| Ok((Profile::from_row(row)?, row.get(10)?)))
                 .map_err(db::internal)?
                 .map(|row| {
                     row.map(|(profile, jogo)| {
@@ -125,6 +126,7 @@ async fn add_friend(
     user: User,
     Path(id): Path<String>,
 ) -> Result<StatusCode, StatusCode> {
+    user.not_guest()?;
     change_friend(config, user, id, true).await
 }
 
@@ -187,6 +189,7 @@ async fn change_role(
     Path(id): Path<String>,
     Json(input): Json<RoleInput>,
 ) -> Result<StatusCode, StatusCode> {
+    user.not_guest()?;
     if user.role != "dono" {
         return Err(StatusCode::FORBIDDEN);
     }
@@ -199,16 +202,16 @@ async fn change_role(
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db::internal)?;
         user.ensure_active(&tx)?;
-        let current: String = tx
+        let (current, guest): (String, bool) = tx
             .query_row(
-                "SELECT papel FROM usuarios WHERE id = ?1 AND removido_em IS NULL",
+                "SELECT papel, convidado_ate IS NOT NULL FROM usuarios WHERE id = ?1 AND removido_em IS NULL",
                 [&id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(db::internal)?
             .ok_or(StatusCode::NOT_FOUND)?;
-        if current == "dono" {
+        if current == "dono" || (guest && role == "admin") {
             return Err(StatusCode::FORBIDDEN);
         }
         if current != role {

@@ -242,7 +242,7 @@ async fn team_token(
 }
 
 async fn issue_token(config: Arc<Config>, user: User, id: String) -> Result<Response, StatusCode> {
-    let (user, name, room) = db::run(config.clone(), move |conn| {
+    let (user, name, room, guest_deadline) = db::run(config.clone(), move |conn| {
         user.ensure_active(conn)?;
         let name: String = conn
             .query_row(
@@ -254,7 +254,7 @@ async fn issue_token(config: Arc<Config>, user: User, id: String) -> Result<Resp
             .optional()
             .map_err(db::internal)?
             .ok_or(StatusCode::NOT_FOUND)?;
-        Ok((user.id, name, id))
+        Ok((user.id, name, id, user.convidado_ate))
     })
     .await?;
     if !sleep::token_ready(&config).await {
@@ -265,6 +265,6 @@ async fn issue_token(config: Arc<Config>, user: User, id: String) -> Result<Resp
         )
             .into_response());
     }
-    let tokens = config.livekit.tokens(&user, &name, room)?;
+    let tokens = config.livekit.tokens(&user, &name, room, guest_deadline)?;
     Ok(Json(tokens).into_response())
 }

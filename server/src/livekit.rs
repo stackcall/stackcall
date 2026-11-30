@@ -11,6 +11,7 @@ use std::{
 use url::Url;
 
 const TOKEN_TTL: Duration = Duration::from_secs(3600);
+const GUEST_TOKEN_TTL: Duration = Duration::from_secs(600);
 
 pub struct LiveKit {
     key: String,
@@ -25,7 +26,7 @@ pub struct Tokens {
     sala_id: String,
     url: String,
     token: String,
-    screen_token: String,
+    screen_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -115,35 +116,62 @@ impl LiveKit {
         })
     }
 
-    pub fn tokens(&self, user_id: &str, name: &str, room: String) -> Result<Tokens, StatusCode> {
+    pub fn tokens(
+        &self,
+        user_id: &str,
+        name: &str,
+        room: String,
+        guest_deadline: Option<i64>,
+    ) -> Result<Tokens, StatusCode> {
         let grants = VideoGrants {
             room_join: true,
             room: room.clone(),
             ..Default::default()
         };
+        let mut voice = VideoGrants {
+            can_update_own_metadata: Some(true),
+            ..grants.clone()
+        };
+        let ttl = if let Some(deadline) = guest_deadline {
+            let remaining = deadline - crate::auth::unix_now();
+            if remaining <= 0 {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+            voice.can_publish = Some(true);
+            voice.can_publish_sources = vec!["microphone".into(), "camera".into()];
+            GUEST_TOKEN_TTL.min(Duration::from_secs(remaining as u64))
+        } else {
+            TOKEN_TTL
+        };
         let token = AccessToken::with_api_key(&self.key, &self.secret)
             .with_identity(user_id)
             .with_name(name)
-            .with_ttl(TOKEN_TTL)
-            .with_grants(VideoGrants {
-                can_update_own_metadata: Some(true),
-                ..grants.clone()
-            })
+            .with_ttl(ttl)
+            .with_grants(voice)
             .to_jwt()
             .map_err(crate::db::internal)?;
-        let screen_token = AccessToken::with_api_key(&self.key, &self.secret)
-            .with_identity(&format!("{user_id}:tela"))
-            .with_name(name)
-            .with_ttl(TOKEN_TTL)
-            .with_grants(VideoGrants {
-                can_publish: Some(true),
-                can_subscribe: Some(false),
-                can_publish_data: Some(false),
-                can_publish_sources: vec!["screen_share".into(), "screen_share_audio".into()],
-                ..grants
-            })
-            .to_jwt()
-            .map_err(crate::db::internal)?;
+        let screen_token = if guest_deadline.is_some() {
+            None
+        } else {
+            Some(
+                AccessToken::with_api_key(&self.key, &self.secret)
+                    .with_identity(&format!("{user_id}:tela"))
+                    .with_name(name)
+                    .with_ttl(TOKEN_TTL)
+                    .with_grants(VideoGrants {
+                        can_publish: Some(true),
+                        can_subscribe: Some(false),
+                        can_publish_data: Some(false),
+                        can_publish_sources: vec![
+                            "screen_share".into(),
+                            "screen_share_audio".into(),
+                        ],
+                        ..grants
+                    })
+                    .to_jwt()
+                    .map_err(crate::db::internal)?,
+            )
+        };
         Ok(Tokens {
             sala_id: room,
             url: self.public_url.clone(),

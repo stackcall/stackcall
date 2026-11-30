@@ -6,7 +6,7 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{Html, IntoResponse, Response},
     routing::{get, post},
 };
@@ -61,6 +61,17 @@ pub fn invite_url(public_url: &Url, code: &str) -> Url {
 struct InviteInput {
     dias: Option<i64>,
     usos_max: Option<i64>,
+    #[serde(default)]
+    tipo: InviteKind,
+    sala_id: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum InviteKind {
+    #[default]
+    Membro,
+    Convidado,
 }
 
 #[derive(Serialize)]
@@ -114,12 +125,23 @@ async fn create(
     user: User,
     Json(input): Json<InviteInput>,
 ) -> Result<(StatusCode, Json<Value>), StatusCode> {
+    user.not_guest()?;
     if !config.members_can_invite {
         user.manager()?;
     }
-    let days = input.dias.unwrap_or(7);
-    let limit = input.usos_max.unwrap_or(1);
-    if !(1..=365).contains(&days) || !(1..=1000).contains(&limit) {
+    let (kind, default_days, default_limit) = match input.tipo {
+        InviteKind::Membro => ("membro", 7, 1),
+        InviteKind::Convidado => ("convidado", 1, 10),
+    };
+    let days = input.dias.unwrap_or(default_days);
+    let limit = input.usos_max.unwrap_or(default_limit);
+    if !(1..=365).contains(&days)
+        || !(1..=1000).contains(&limit)
+        || input
+            .sala_id
+            .as_ref()
+            .is_some_and(|id| !auth::is_hex(id, 32))
+    {
         return Err(StatusCode::BAD_REQUEST);
     }
     // A group link (more than one use) can spread beyond the group: only managers create it.
@@ -130,11 +152,14 @@ async fn create(
     let url = invite_url(&config.public_url, &code);
     db::run(config, move |conn| {
         user.ensure_active(conn)?;
+        if let Some(room) = &input.sala_id {
+            crate::rooms::ensure_exists(conn, room)?;
+        }
         let id = auth::id();
         let expires: i64 = conn.query_row(
-            "INSERT INTO convites (id, criado_por, codigo_hash, expira_em, usos_max)
-             VALUES (?1, ?2, ?3, unixepoch() + ?4, ?5) RETURNING expira_em",
-            params![id, user.id, auth::hash(&code), days * DAY, limit], |row| row.get(0),
+            "INSERT INTO convites (id, criado_por, codigo_hash, expira_em, usos_max, tipo, sala_id)
+             VALUES (?1, ?2, ?3, unixepoch() + ?4, ?5, ?6, ?7) RETURNING expira_em",
+            params![id, user.id, auth::hash(&code), days * DAY, limit, kind, input.sala_id], |row| row.get(0),
         ).map_err(db::internal)?;
         Ok((StatusCode::CREATED, Json(json!({"id": id, "codigo": code, "url": url.as_str(), "expira_em": expires, "usos_max": limit}))))
     }).await
@@ -168,12 +193,21 @@ fn invite_hash(code: &str) -> Result<[u8; 32], StatusCode> {
         .ok_or(StatusCode::NOT_FOUND)
 }
 
-fn inviter(conn: &Connection, code: &str, server_name: &str) -> Result<String, StatusCode> {
+fn preview_data(conn: &Connection, code: &str, server_name: &str) -> Result<Value, StatusCode> {
     conn.query_row(
-        "SELECT COALESCE(u.nome, ?2)
+        "SELECT COALESCE(u.nome, ?2), c.tipo, s.id, s.nome
          FROM convites c LEFT JOIN usuarios u ON u.id = c.criado_por
+         LEFT JOIN salas s ON s.id = c.sala_id
          WHERE c.codigo_hash = ?1 AND NOT c.revogado AND c.usos < c.usos_max AND c.expira_em > unixepoch()",
-        params![invite_hash(code)?, server_name], |row| row.get(0),
+        params![invite_hash(code)?, server_name],
+        |row| {
+            let creator: String = row.get(0)?;
+            let kind: String = row.get(1)?;
+            let room_id: Option<String> = row.get(2)?;
+            let room_name: Option<String> = row.get(3)?;
+            let room = room_id.zip(room_name).map(|(id, name)| json!({"id": id, "nome": name}));
+            Ok(json!({"servidor": server_name, "convidado_por": creator, "tipo": kind, "sala": room}))
+        },
     ).optional().map_err(db::internal)?.ok_or(StatusCode::NOT_FOUND)
 }
 
@@ -195,10 +229,7 @@ async fn preview(
 ) -> Result<Json<Value>, InviteError> {
     let server_name = config.server_name.clone();
     db::run(config, move |conn| {
-        let creator = inviter(conn, &code, &server_name)?;
-        Ok(Json(
-            json!({"servidor": server_name, "convidado_por": creator}),
-        ))
+        preview_data(conn, &code, &server_name).map(Json)
     })
     .await
     .map_err(InviteError)
@@ -207,7 +238,7 @@ async fn preview(
 #[derive(Deserialize)]
 struct Join {
     nome: String,
-    aparelho: String,
+    aparelho: Option<String>,
     #[serde(default)]
     web: bool,
 }
@@ -215,47 +246,53 @@ struct Join {
 async fn accept(
     State(config): State<Arc<Config>>,
     Path(code): Path<String>,
+    headers: HeaderMap,
     Json(input): Json<Join>,
 ) -> Result<Response, InviteError> {
-    let web = input.web;
+    let web = input.web
+        || headers
+            .get(auth::WEB_HEADER)
+            .is_some_and(|value| value == "1");
     let name = input.nome.trim().to_owned();
     if !valid_name(&name) {
         return Err(InviteError(StatusCode::BAD_REQUEST));
     }
-    let device = auth::device(input.aparelho).map_err(InviteError)?;
+    let device = auth::device(
+        input
+            .aparelho
+            .unwrap_or_else(|| if web { "Navegador" } else { "Stackcall" }.into()),
+    )
+    .map_err(InviteError)?;
     let hash = invite_hash(&code).map_err(InviteError)?;
     db::run(config, move |conn| {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db::internal)?;
-        let initial: bool = tx
+        let (initial, guest, room): (bool, bool, Option<String>) = tx
             .query_row(
                 "UPDATE convites SET usos = usos + 1
              WHERE codigo_hash = ?1 AND NOT revogado AND usos < usos_max AND expira_em > unixepoch()
-             RETURNING inicial",
+             RETURNING inicial, tipo = 'convidado', sala_id",
                 [hash],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()
             .map_err(db::internal)?
             .ok_or(StatusCode::NOT_FOUND)?;
         let id = auth::id();
-        let role = if initial { "dono" } else { "membro" };
+        let role = if initial && !guest { "dono" } else { "membro" };
         tx.execute(
-            "INSERT INTO usuarios (id, nome, papel, criado_em) VALUES (?1, ?2, ?3, unixepoch())",
-            params![id, name, role],
+            "INSERT INTO usuarios (id, nome, papel, criado_em, convidado_ate)
+             VALUES (?1, ?2, ?3, unixepoch(), CASE WHEN ?4 THEN unixepoch() + ?5 END)",
+            params![id, name, role, guest, DAY],
         )
         .map_err(db::internal)?;
         let session = auth::issue_session(&tx, &id, &device).map_err(db::internal)?;
         tx.commit().map_err(db::internal)?;
-        Ok(auth::deliver(StatusCode::CREATED, session, web))
+        Ok(auth::deliver(StatusCode::CREATED, session, web, Some(room)))
     })
     .await
     .map_err(InviteError)
-}
-
-fn config_public(server: &str) -> Url {
-    Url::parse(server).expect("server origin is a valid URL")
 }
 
 async fn page(
@@ -269,35 +306,30 @@ async fn page(
         .append_pair("codigo", &code);
     let name = config.server_name.clone();
     let code_for_page = code.clone();
-    db::run(config, move |conn| inviter(conn, &code, &name))
+    db::run(config, move |conn| preview_data(conn, &code, &name))
         .await
         .map_err(InviteError)?;
     let link = link.as_str().replace('&', "&amp;");
-    let mut web = config_public(&server);
-    web.set_path("/app/");
-    web.set_fragment(Some(&format!(
-        "convite={}",
-        url::form_urlencoded::byte_serialize(code_for_page.as_bytes()).collect::<String>()
-    )));
-    let web = web.as_str().replace('&', "&amp;");
-    let nonce = auth::id();
     let html = format!(
         r#"<!doctype html>
 <html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Convite do Stackcall</title>
 <h1>Convite do Stackcall</h1>
-<p><a id="abrir" href="{link}">Abrir no Stackcall</a></p>
-<p><a id="web" href="{web}">Entrar pelo celular ou pelo navegador</a></p>
+<p><strong><a id="web" href="/app/#convite={code_for_page}">Assistir no navegador</a></strong></p>
+<p><a id="abrir" href="{link}">Abrir no app</a></p>
 <p><a href="https://github.com/stackcall/releases/releases/latest">Baixar o Stackcall para Windows</a></p>
-<script nonce="{nonce}">
-var celular = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-window.location.href = document.getElementById(celular ? "web" : "abrir").href;
-</script>
 </html>"#
     );
-    Ok(([
-        (header::CONTENT_SECURITY_POLICY, format!("default-src 'none'; script-src 'nonce-{nonce}'; base-uri 'none'; frame-ancestors 'none'")),
-        (header::REFERRER_POLICY, "no-referrer".into()),
-        (header::CACHE_CONTROL, "no-store".into()),
-    ], Html(html)).into_response())
+    Ok((
+        [
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+            ),
+            (header::REFERRER_POLICY, "no-referrer"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        Html(html),
+    )
+        .into_response())
 }

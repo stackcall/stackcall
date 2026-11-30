@@ -259,6 +259,325 @@ async fn member(app: &Router, owner: &str) -> Value {
 }
 
 #[tokio::test]
+async fn guest_invite_shows_room_and_expiration_in_profiles() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let owner_token = Some(session(&owner));
+    let (_, rooms) = send(app, Method::GET, "/api/salas", owner_token, Value::Null).await;
+    let room = rooms[0]["id"].as_str().unwrap();
+    let before = auth::unix_now();
+    let (status, invite) = send(
+        app,
+        Method::POST,
+        "/api/convites",
+        owner_token,
+        json!({"tipo":"convidado", "sala_id":room}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(invite["usos_max"], 10);
+    let expected_expiry = (before + 86_400)..=(auth::unix_now() + 86_400);
+    assert!(expected_expiry.contains(&invite["expira_em"].as_i64().unwrap()));
+    let code = invite["codigo"].as_str().unwrap();
+    let (status, preview) = send(
+        app,
+        Method::GET,
+        &format!("/api/convites/{code}"),
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(preview["tipo"], "convidado");
+    assert_eq!(preview["sala"], json!({"id":room, "nome":"Geral"}));
+
+    let (status, guest) = send(
+        app,
+        Method::POST,
+        &format!("/api/convites/{code}/aceitar"),
+        None,
+        json!({"nome":"Visita"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(guest["sala_id"], room);
+    assert_eq!(guest["usuario"]["papel"], "membro");
+    let expires = guest["usuario"]["convidado_ate"].as_i64().unwrap();
+    assert_eq!(
+        expires,
+        guest["usuario"]["criado_em"].as_i64().unwrap() + 86_400
+    );
+    let (status, me) = send(
+        app,
+        Method::GET,
+        "/api/eu",
+        Some(session(&guest)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me["convidado_ate"], expires);
+    let (status, me) = send(app, Method::GET, "/api/eu", owner_token, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(me.get("convidado_ate"), Some(&Value::Null));
+
+    let (status, people) = send(app, Method::GET, "/api/pessoas", owner_token, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let profile = |account: &Value| {
+        people
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|person| person["id"] == id(account))
+            .unwrap()
+    };
+    assert_eq!(profile(&guest)["convidado_ate"], expires);
+    assert_eq!(profile(&owner).get("convidado_ate"), Some(&Value::Null));
+    assert_eq!(
+        send(
+            app,
+            Method::DELETE,
+            &format!("/api/salas/{room}"),
+            owner_token,
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT,
+    );
+    let (_, preview) = send(
+        app,
+        Method::GET,
+        &format!("/api/convites/{code}"),
+        None,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(preview.get("sala"), Some(&Value::Null));
+    let mut browser = request(
+        Method::POST,
+        &format!("/api/convites/{code}/aceitar"),
+        None,
+        Body::from(r#"{"nome":"Outra visita"}"#),
+        "192.0.2.200:80".parse().unwrap(),
+    );
+    browser
+        .headers_mut()
+        .insert(auth::WEB_HEADER, "1".parse().unwrap());
+    let response = app.clone().oneshot(browser).await.unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    assert!(cookie.contains("HttpOnly"));
+    let max_age: i64 = cookie.split_once("Max-Age=").unwrap().1.parse().unwrap();
+    assert!((1..=86_400).contains(&max_age));
+    let raw = to_bytes(response.into_body(), 4096).await.unwrap();
+    let browser: Value = serde_json::from_slice(&raw).unwrap();
+    assert!(browser.get("sessao").is_none());
+    assert_eq!(browser.get("sala_id"), Some(&Value::Null));
+}
+
+async fn guest(app: &Router, owner: &Value) -> Value {
+    let (status, invite) = send(
+        app,
+        Method::POST,
+        "/api/convites",
+        Some(session(owner)),
+        json!({"tipo":"convidado"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    join(app, invite["codigo"].as_str().unwrap(), "Visita").await
+}
+
+#[tokio::test]
+async fn guest_cannot_manage_or_initiate_social_actions() {
+    let fixture = fixture(true).await;
+    let app = &fixture.app;
+    let (status, server) = send(app, Method::GET, "/api/servidor", None, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(server["membros_convidam"], true);
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let member = member(app, session(&owner)).await;
+    let invite = make_invite(app, session(&member)).await;
+    let guest = guest(app, &owner).await;
+    let token = Some(session(&guest));
+    let (_, rooms) = send(app, Method::GET, "/api/salas", token, Value::Null).await;
+    let room = rooms[0]["id"].as_str().unwrap();
+    let person = id(&member);
+    let guest_id = id(&guest);
+
+    for (method, path, body) in [
+        (Method::POST, "/api/salas".into(), json!({"nome":"Teste"})),
+        (
+            Method::PATCH,
+            format!("/api/salas/{room}"),
+            json!({"nome":"Teste"}),
+        ),
+        (Method::DELETE, format!("/api/salas/{room}"), Value::Null),
+        (Method::POST, "/api/boras".into(), json!({})),
+        (Method::POST, "/api/cutucar".into(), json!({"para":person})),
+        (Method::POST, format!("/api/amigos/{person}"), Value::Null),
+        (Method::POST, "/api/convites".into(), json!({})),
+        (
+            Method::DELETE,
+            format!("/api/convites/{}", invite["id"].as_str().unwrap()),
+            Value::Null,
+        ),
+        (
+            Method::POST,
+            format!("/api/salas/{room}/moderacao/silenciar"),
+            json!({}),
+        ),
+        (
+            Method::POST,
+            format!("/api/salas/{room}/moderacao/mover"),
+            json!({"usuario_id":person,"destino_id":room}),
+        ),
+        (
+            Method::POST,
+            format!("/api/salas/{room}/moderacao/retirar"),
+            json!({"usuario_id":person}),
+        ),
+        (
+            Method::DELETE,
+            format!("/api/pessoas/{person}"),
+            Value::Null,
+        ),
+        (
+            Method::DELETE,
+            format!("/api/pessoas/{person}/aparelhos"),
+            Value::Null,
+        ),
+        (
+            Method::PUT,
+            format!("/api/pessoas/{person}/cargo"),
+            json!({"cargo":"admin"}),
+        ),
+    ] {
+        assert_eq!(
+            send(app, method.clone(), &path, token, body).await.0,
+            StatusCode::FORBIDDEN,
+            "{method} {path}",
+        );
+    }
+    let owner_token = Some(session(&owner));
+    assert_eq!(
+        send(
+            app,
+            Method::PUT,
+            &format!("/api/pessoas/{guest_id}/cargo"),
+            owner_token,
+            json!({"cargo":"admin"})
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN,
+    );
+    assert_eq!(
+        send(
+            app,
+            Method::DELETE,
+            &format!("/api/pessoas/{guest_id}"),
+            owner_token,
+            Value::Null
+        )
+        .await
+        .0,
+        StatusCode::OK,
+    );
+    assert_eq!(
+        send(app, Method::GET, "/api/eu", token, Value::Null)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED,
+    );
+}
+
+#[tokio::test]
+async fn guest_expiration_denies_access_before_cleanup_and_disconnects_the_call() {
+    let fixture = fixture(false).await;
+    let app = &fixture.app;
+    let owner = join(app, &fixture.owner_code, "Dono").await;
+    let guest = guest(app, &owner).await;
+    let token = Some(session(&guest));
+    let guest_id = id(&guest);
+    fixture.online.lock().unwrap().push(guest_id.into());
+    let (_, rooms) = send(app, Method::GET, "/api/salas", token, Value::Null).await;
+    let path = format!("/api/salas/{}/token", rooms[0]["id"].as_str().unwrap());
+    let deadline: i64 = fixture.config.db.lock().unwrap().query_row(
+        "UPDATE usuarios SET convidado_ate = unixepoch() + 120 WHERE id = ?1 RETURNING convidado_ate",
+        [guest_id],
+        |row| row.get(0),
+    ).unwrap();
+    let (status, tokens) = send(app, Method::POST, &path, token, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(tokens.get("screen_token"), Some(&Value::Null));
+    let voice = TokenVerifier::with_api_key("test_key", "test_secret")
+        .verify(tokens["token"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(voice.sub, guest_id);
+    assert!(voice.video.room_join);
+    assert_ne!(voice.video.can_subscribe, Some(false));
+    assert_ne!(voice.video.can_publish_data, Some(false));
+    assert_eq!(voice.video.can_publish_sources, ["microphone", "camera"]);
+    assert!(voice.exp <= deadline.try_into().unwrap());
+
+    let (_, login) = send(app, Method::POST, "/api/aparelhos/link", token, Value::Null).await;
+    fixture
+        .config
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE usuarios SET convidado_ate = unixepoch() WHERE id = ?1",
+            [guest_id],
+        )
+        .unwrap();
+    for (method, route) in [(Method::GET, "/api/eu"), (Method::POST, path.as_str())] {
+        assert_eq!(
+            send(app, method, route, token, Value::Null).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    assert_eq!(
+        send(
+            app,
+            Method::POST,
+            "/api/aparelhos/entrar",
+            None,
+            json!({"codigo":login["codigo"],"aparelho":"Outro PC"})
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED,
+    );
+    sleep::expire_guests(fixture.config.clone()).await.unwrap();
+    let (removed, sessions): (bool, i64) = fixture
+        .config
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT removido_em IS NOT NULL, (SELECT count(*) FROM sessoes WHERE usuario_id = ?1)
+         FROM usuarios WHERE id = ?1",
+            [guest_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert!(removed);
+    assert_eq!(sessions, 0);
+    assert!(
+        fixture
+            .kicked
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|id| id == guest_id)
+    );
+}
+
+#[tokio::test]
 async fn only_the_owner_can_change_roles_and_changes_are_audited() {
     let fixture = fixture(false).await;
     let app = &fixture.app;
@@ -1102,6 +1421,10 @@ async fn joins_with_a_link_then_exchanges_one_device_code_and_logs_out() {
     assert_eq!(html.status(), StatusCode::OK);
     assert_eq!(html.headers()[header::CACHE_CONTROL], "no-store");
     let html = to_bytes(html.into_body(), 4096).await.unwrap();
+    let page = String::from_utf8_lossy(&html);
+    assert!(page.contains(&format!("/app/#convite={code}")));
+    assert!(page.find("Assistir no navegador").unwrap() < page.find("Abrir no app").unwrap());
+    assert!(!page.contains("<script"));
     assert!(
         String::from_utf8_lossy(&html)
             .contains("stackcall://entrar?servidor=https%3A%2F%2Fexample.test")
