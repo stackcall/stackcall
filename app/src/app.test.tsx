@@ -150,3 +150,11 @@ test('phone: the server name opens the list of servers, and switching works from
   await userEvent.click(within(lista).getByRole('button', { name: /CS da firma/ }));
   expect(await screen.findByRole('button', { name: /Servidor CS da firma/ })).toBeInTheDocument();
 });
+
+test('desktop lobby: no second group list, the rooms column has the people', async () => {
+  history.replaceState(null, '', '/?demo=1&tela=saguao');
+  render(<App />);
+  await screen.findByRole('heading', { name: 'Escolha uma sala' });
+  expect(screen.queryByRole('region', { name: 'Galera' })).toBeNull();
+  expect(within(screen.getByRole('complementary', { name: 'Servidor Galera' })).getByRole('list', { name: 'Quem está em CS' })).toBeInTheDocument();
+});
