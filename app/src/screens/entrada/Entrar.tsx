@@ -67,19 +67,24 @@ export function EntrarWeb({ servidor, onEntrou, colarLink }: { servidor: Servido
   const [convite, setConvite] = useState(false);
   const [erro, setErro] = useState<string>();
   const [ocupado, setOcupado] = useState(false);
+  const [aviso, setAviso] = useState<string>();
   const botao = useRef<HTMLButtonElement>(null);
   const suporta = passkeySuportada();
 
   async function comPasskey() {
     setOcupado(true);
     setErro(undefined);
+    setAviso(undefined);
     try {
       const credencial = await usarPasskey(await servidor.opcoesEntrarPasskey());
       await concluir(servidor, await servidor.entrarPasskey(credencial), onEntrou);
     } catch (e) {
       setOcupado(false);
-      // Closing the browser prompt is a choice, not an error.
-      if (e instanceof FalhaPasskey && e.motivo === 'cancelada') return botao.current?.focus();
+      // Closing the browser prompt is a choice, not an error: a calm line, focus back on the button.
+      if (e instanceof FalhaPasskey && e.motivo === 'cancelada') {
+        setAviso(e.message);
+        return botao.current?.focus();
+      }
       setErro(e instanceof FalhaPasskey ? e.message
         : e instanceof ApiError && e.status === 401 ? 'Esta passkey não entrou. Tente outra ou use usuário e senha.' : erroDeEntrada(e));
     }
@@ -104,7 +109,7 @@ export function EntrarWeb({ servidor, onEntrou, colarLink }: { servidor: Servido
               {ocupado ? 'Esperando a passkey…' : 'Entrar com passkey'}
             </button>
             {erro ? <p role="alert" className="m-0 text-perigo">{erro}</p>
-              : <span className="text-[13px] text-texto-fraco">Digital, rosto ou PIN do aparelho. Não precisa digitar nada.</span>}
+              : <span role="status" className="text-[13px] text-texto-fraco">{aviso ?? 'Digital, rosto ou PIN do aparelho. Não precisa digitar nada.'}</span>}
           </div>
         ) : (
           <p className="m-0 text-[14px] text-texto-fraco">Este navegador não tem passkey. Entre com usuário e senha.</p>

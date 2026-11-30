@@ -15,7 +15,8 @@ export class FalhaPasskey extends Error {
 }
 
 const TEXTOS: Record<MotivoPasskey, string> = {
-  cancelada: '',
+  // NotAllowedError is both "closed the prompt" and "timed out or blocked": the screen says it calmly, never in red.
+  cancelada: 'A passkey não foi concluída: a janela fechou ou o tempo acabou. Tente de novo ou use usuário e senha.',
   'ja-existe': 'Esta passkey já está na sua conta.',
   'sem-suporte': 'Este navegador não tem passkey. Use usuário e senha.',
   'sem-bloqueio': 'Este aparelho não guarda passkey com bloqueio (digital, rosto ou PIN). Use usuário e senha, ou outro aparelho.',
@@ -101,7 +102,7 @@ async function simular(opcoes: unknown): Promise<unknown | undefined> {
   const o = opcoes as Obj | null;
   if (!o?.falso) return undefined;
   await new Promise((r) => setTimeout(r, 300));
-  if (simulacao() === 'cancela') throw new FalhaPasskey('cancelada', '');
+  if (simulacao() === 'cancela') throw new FalhaPasskey('cancelada', TEXTOS.cancelada);
   return { id: typeof o.credencial === 'string' ? o.credencial : `pk-${Math.random().toString(36).slice(2, 10)}`, type: 'public-key', falsa: true };
 }
 
@@ -111,7 +112,7 @@ async function cerimonia(opcoes: unknown, chamar: () => Promise<Credential | nul
     if (falsa) return falsa;
     if (!passkeySuportada()) throw new FalhaPasskey('sem-suporte', TEXTOS['sem-suporte']);
     const c = await chamar();
-    if (!c) throw new FalhaPasskey('cancelada', '');
+    if (!c) throw new FalhaPasskey('cancelada', TEXTOS.cancelada);
     return credencialJSON(c as PublicKeyCredential);
   } catch (e) {
     throw erroPasskey(e);

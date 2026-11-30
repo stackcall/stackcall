@@ -40,7 +40,7 @@ test('a wrong password and an unknown login read the same, and the password is c
   }
 });
 
-test('closing the passkey prompt shows no error', async () => {
+test('closing the passkey prompt (or a timeout) shows no error, only a calm line', async () => {
   comPasskey(() => Promise.reject(Object.assign(new Error('closed'), { name: 'NotAllowedError' })));
   const s = servidorFalso('https://outro.exemplo');
   s.opcoesEntrarPasskey = async () => ({ publicKey: { challenge: 'AQID' } });
@@ -48,6 +48,7 @@ test('closing the passkey prompt shows no error', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Entrar com passkey' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Entrar com passkey' })).toBeEnabled());
   expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('status')).toHaveTextContent('A passkey não foi concluída');
   expect(onEntrou).not.toHaveBeenCalled();
 });
 

@@ -23,7 +23,7 @@ test('webauthn-rs options become browser options, with nulls dropped', () => {
 
 test('browser errors become a reason; closing the prompt is not an error', () => {
   const erro = (name: string) => erroPasskey(Object.assign(new Error('x'), { name }));
-  expect(erro('NotAllowedError')).toMatchObject({ motivo: 'cancelada', message: '' });
+  expect(erro('NotAllowedError')).toMatchObject({ motivo: 'cancelada', message: expect.stringContaining('não foi concluída') });
   expect(erro('InvalidStateError').motivo).toBe('ja-existe');
   expect(erro('NotSupportedError').motivo).toBe('sem-bloqueio');
   expect(erro('SecurityError').motivo).toBe('dominio');
