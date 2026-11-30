@@ -242,6 +242,9 @@ fn rota_autenticada(metodo: &str, path: &str) -> bool {
     matches!(
         (metodo, segments.as_slice()),
         ("GET", ["api", "eu" | "salas" | "pessoas" | "convites"])
+            | ("GET", ["api", "eu", "dados"])
+            | ("POST", ["api", "eu", "exclusao", "passkey", "opcoes"])
+            | ("DELETE", ["api", "eu", "conta"])
             | ("POST", ["api", "sair" | "salas" | "convites"])
             | ("POST", ["api", "aparelhos", "link"])
             | ("POST", ["api", "salas", _, "token"])
@@ -252,6 +255,14 @@ fn rota_autenticada(metodo: &str, path: &str) -> bool {
             | ("DELETE", ["api", "convites" | "pessoas", _])
             | ("DELETE", ["api", "pessoas", _, "aparelhos"])
     )
+}
+
+fn saida_confirmada(metodo: &str, path: &str, status: u16) -> bool {
+    match (metodo, path) {
+        ("POST", "/api/sair") => (200..300).contains(&status),
+        ("DELETE", "/api/eu/conta") => status == 204,
+        _ => false,
+    }
 }
 
 #[tauri::command]
@@ -320,9 +331,9 @@ pub async fn api(
         .map_err(|_| "Servidor fora do ar ou sem internet.".to_string())?;
     let status = response.status().as_u16();
     let sucesso = (200..300).contains(&status);
-    let logout = chamada.metodo == "POST" && url.path() == "/api/sair";
+    let logout = saida_confirmada(&chamada.metodo, url.path(), status);
     let revogada = status == 401 && rota_autenticada(&chamada.metodo, url.path());
-    if let Some(token) = token.as_deref().filter(|_| revogada || (logout && sucesso)) {
+    if let Some(token) = token.as_deref().filter(|_| revogada || logout) {
         forget_session(&app, &accounts, &origem, token, revogada)?;
     }
     let bytes = response.bytes().await.map_err(|e| e.to_string())?;
@@ -546,6 +557,46 @@ mod tests {
             ("DELETE", "/api/convites/codigo"),
         ] {
             assert!(rota_autenticada(metodo, rota));
+        }
+    }
+
+    #[test]
+    fn rotas_de_exclusao_e_exportacao_passam_pela_ponte() {
+        for (metodo, rota) in [
+            ("DELETE", "/api/eu/conta"),
+            ("POST", "/api/eu/exclusao/passkey/opcoes"),
+            ("GET", "/api/eu/dados"),
+        ] {
+            assert!(rota_valida(rota), "{metodo} {rota}");
+            assert!(rota_autenticada(metodo, rota), "{metodo} {rota}");
+        }
+        for (metodo, rota) in [
+            ("POST", "/api/eu/conta"),
+            ("GET", "/api/eu/exclusao/passkey/opcoes"),
+            ("DELETE", "/api/eu/dados"),
+        ] {
+            assert!(!rota_autenticada(metodo, rota), "{metodo} {rota}");
+        }
+    }
+
+    #[test]
+    fn so_exclusao_confirmada_ou_logout_bem_sucedido_limpa_sessao() {
+        for (metodo, rota, status, limpa) in [
+            ("DELETE", "/api/eu/conta", 204, true),
+            ("DELETE", "/api/eu/conta", 200, false),
+            ("DELETE", "/api/eu/conta", 403, false),
+            ("POST", "/api/eu/conta", 204, false),
+            ("POST", "/api/eu/exclusao/passkey/opcoes", 200, false),
+            ("GET", "/api/eu/dados", 200, false),
+            ("POST", "/api/sair", 204, true),
+            ("POST", "/api/sair", 200, true),
+            ("POST", "/api/sair", 500, false),
+        ] {
+            assert_eq!(
+                saida_confirmada(metodo, rota, status),
+                limpa,
+                "{metodo} {rota} {status}"
+            );
         }
     }
 
