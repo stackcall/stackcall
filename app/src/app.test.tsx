@@ -137,3 +137,16 @@ test('room in the desktop shell: "Você" sits in the rooms column; narrow, the c
   await userEvent.click(screen.getByRole('button', { name: /^Conversa/ }));
   expect(screen.getByRole('tablist', { name: 'Painel lateral' })).toBeInTheDocument();
 });
+
+test('phone: the server name opens the list of servers, and switching works from there', async () => {
+  history.replaceState(null, '', '/?demo=1&servidores=1&tela=saguao');
+  onTestFinished(() => { history.replaceState(null, '', '/?demo=1'); vi.unstubAllGlobals(); });
+  // Phone width: the compact layout.
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width: 767px'), media: q, addEventListener() {}, removeEventListener() {} }));
+  render(<App />);
+  await userEvent.click(await screen.findByRole('button', { name: /Trocar de servidor/ }));
+  const lista = screen.getByRole('dialog', { name: 'Servidores' });
+  expect(within(lista).getByRole('button', { name: /Galera/ })).toHaveAttribute('aria-current', 'true');
+  await userEvent.click(within(lista).getByRole('button', { name: /CS da firma/ }));
+  expect(await screen.findByRole('button', { name: /Servidor CS da firma/ })).toBeInTheDocument();
+});

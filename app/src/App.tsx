@@ -4,7 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { demoScreen, store } from './lib/config';
 import { SERVIDORES_DEMO, comServidoresDemo, modoFalso, servidorFalso } from './lib/falso';
 import { ApiError, aoPerderSessao, ehConvidado, servidorReal, type Pessoa, type Sala, type Servidor, type Usuario } from './lib/servidor';
-import { codigoRecuperacao, escolherServidor, esquecerServidor, lerServidores, mesmaOrigem, ouvirDeepLinks, salvarServidor, servidorAtual } from './lib/servidores';
+import { codigoRecuperacao, escolherServidor, esquecerServidor, iniciaisServidor, lerServidores, mesmaOrigem, ouvirDeepLinks, salvarServidor, servidorAtual } from './lib/servidores';
 import { naWeb, temNucleo, useCompacto } from './lib/ambiente';
 import { Recuperar } from './screens/entrada/Recuperar';
 import type { LinkConvite } from './lib/convite';
@@ -25,6 +25,7 @@ import { FaixaConvidado } from './components/Convidado';
 import { Saguao } from './screens/Saguao';
 import { BarraServidores, type ItemServidor } from './components/BarraServidores';
 import { ColunaSalas } from './components/ColunaSalas';
+import { corDe } from './components/Avatar';
 import { abrir as abrirCamada } from './lib/paleta';
 import { aoReceberCutucada, type Cutucada } from './lib/cutucar';
 import { iniciarDeteccaoJogo } from './lib/jogo';
@@ -246,6 +247,7 @@ export function App() {
 
   // "+" on the server bar: paste another instance's invite over the current screen (item 3).
   const [adicionando, setAdicionando] = useState(false);
+  const [listaServidores, setListaServidores] = useState(false);
   function pedirAdicionar() {
     if (!salaRef.current) return setAdicionando(true);
     setAviso({
@@ -411,7 +413,7 @@ export function App() {
                 if (cutucada?.salaId === id) setCutucada(null);
                 escolherSala(id);
               }}
-              onConfig={() => setOverlay('settings')}
+              onConfig={() => setOverlay('settings')} onServidores={() => setListaServidores(true)}
               onCriarSala={podeAdministrar ? () => { setPaginaConfig('salas'); setOverlay('settings'); } : undefined}
               onPasso={(pagina) => { setPaginaConfig(pagina); setOverlay('settings'); }}
               onPerfil={() => setOverlay('perfil')}
@@ -428,7 +430,7 @@ export function App() {
               servidor={srv} nomeServidor={nomeServidor} eu={eu} salas={visiveis} pessoas={pessoas} sala={sala} demo={falso}
               onSala={escolherSala}
               onPresenceChange={avisarPresenca}
-              onConfig={() => setOverlay('settings')}
+              onConfig={() => setOverlay('settings')} onServidores={() => setListaServidores(true)}
               onPerfil={() => setOverlay('perfil')}
               onCartao={(id) => setOverlay({ cartao: id })}
               convidar={convidar} podeConvidado={podeAdministrar}
@@ -482,6 +484,39 @@ export function App() {
           </div>
         ) : telaPrincipal)}
         {corpo}
+        {listaServidores && (
+          // Phone: the server bar becomes a list behind the server name (multi-server R3).
+          <div role="dialog" aria-modal="true" aria-label="Servidores" className="absolute inset-0 z-30 flex flex-col bg-fundo p-2.5"
+            onKeyDown={(e) => e.key === 'Escape' && setListaServidores(false)}>
+            <div className="janela flex min-h-0 flex-col">
+              <div className="barra">Servidores<button type="button" className="btn btn-fant btn-icone ml-auto text-superficie" aria-label="Fechar" autoFocus onClick={() => setListaServidores(false)}>✕</button></div>
+              <ul className="m-0 flex list-none flex-col overflow-y-auto p-0">
+                {itensServidor.map((x) => (
+                  <li key={x.url} className="border-t border-borda first:border-t-0">
+                    <button type="button" aria-current={x.atual ? 'true' : undefined} onClick={() => { setListaServidores(false); if (!x.atual) pedirTroca(x.url); }}
+                      className={`flex min-h-14 w-full items-center gap-3 border-0 px-3 text-left ${x.atual ? 'bg-superficie-alta' : 'bg-transparent'}`}>
+                      <span aria-hidden="true" className={`grid size-10 shrink-0 place-items-center border border-texto font-display text-[15px] text-[#111] ${x.atual ? 'outline-2 outline-offset-2 outline-texto' : ''}`} style={{ background: corDe(x.url) }}>{iniciaisServidor(x.nome)}</span>
+                      <b className="min-w-0 flex-1 truncate">{x.nome}</b>
+                      <span className="text-[13px] text-texto-fraco">{x.atual ? 'aberto' : ''}</span>
+                    </button>
+                  </li>
+                ))}
+                {!naWeb() && (
+                  <li className="border-t border-borda">
+                    <button type="button" className="flex min-h-14 w-full items-center gap-3 border-0 bg-transparent px-3 text-left font-bold" onClick={() => { setListaServidores(false); pedirAdicionar(); }}>
+                      <span aria-hidden="true" className="grid size-10 place-items-center border border-texto text-[20px]">+</span>Entrar em outro servidor
+                    </button>
+                  </li>
+                )}
+                <li className="border-t border-borda">
+                  <button type="button" className="flex min-h-14 w-full items-center gap-3 border-0 bg-transparent px-3 text-left" onClick={() => { setListaServidores(false); setOverlay('settings'); }}>
+                    <span aria-hidden="true" className="grid size-10 place-items-center border border-texto">⚙</span>Configurações deste servidor
+                  </button>
+                </li>
+              </ul>
+            </div>
+          </div>
+        )}
         {adicionando && (
           <div role="dialog" aria-modal="true" aria-label="Entrar em outro servidor" className="absolute inset-0 z-30 grid place-items-center bg-fundo/85 p-4"
             onKeyDown={(e) => e.key === 'Escape' && setAdicionando(false)}>
