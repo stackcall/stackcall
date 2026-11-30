@@ -40,23 +40,30 @@ export function PaginaSeguranca({ servidor, onEu, onSair, onExcluida }: { servid
         !erro && <div className="flex flex-col gap-3" aria-busy="true" aria-label="Carregando a segurança"><div className="skeleton h-[120px]" /><div className="skeleton h-[160px]" /></div>
       ) : (
         <>
-          <SecaoUsuario servidor={servidor} login={eu.login ?? null} onMudou={carregar} />
-          <SecaoPasskeys servidor={servidor} lista={passkeys} temSenha={!!eu.temSenha} onMudou={carregar} />
-          <SecaoSenha servidor={servidor} temSenha={!!eu.temSenha} temLogin={!!eu.login} temPasskey={passkeys.length > 0} onMudou={carregar} />
+          {/* Two blocks instead of six windows (cleanup L2): how you sign in, and your account here. */}
+          <div className="janela flex flex-col" role="group" aria-labelledby="grupo-entrar">
+            <h2 id="grupo-entrar" className="barra m-0">Como você entra</h2>
+            <SecaoUsuario servidor={servidor} login={eu.login ?? null} onMudou={carregar} />
+            <SecaoPasskeys servidor={servidor} lista={passkeys} temSenha={!!eu.temSenha} onMudou={carregar} />
+            <SecaoSenha servidor={servidor} temSenha={!!eu.temSenha} temLogin={!!eu.login} temPasskey={passkeys.length > 0} onMudou={carregar} />
+          </div>
+          <div className="janela flex flex-col" role="group" aria-labelledby="grupo-conta">
+            <h2 id="grupo-conta" className="barra m-0">Sua conta neste servidor</h2>
           <SecaoDados servidor={servidor} />
           {/* The web has no Servidores page (where the PC signs out), so signing out lives here too. */}
           {onSair && (
-            <section data-ajuste="seguranca-sair" className="janela flex flex-col" aria-labelledby="sair-titulo">
-              <h2 id="sair-titulo" className="barra m-0">Este aparelho</h2>
-              <div className="flex flex-wrap items-center gap-3 p-4">
+            <section data-ajuste="seguranca-sair" className="flex flex-col border-t border-borda first:border-t-0" aria-labelledby="sair-titulo">
+              <h3 id="sair-titulo" className="m-0 flex items-baseline gap-2 px-4 pt-3.5 text-[15px] font-bold">Este aparelho</h3>
+              <div className="flex flex-wrap items-center gap-3 px-4 pt-2 pb-4">
                 <span className="min-w-0 flex-1 basis-[220px] text-[14px] text-texto-fraco">
                   {eu.login || passkeys.length ? 'Para voltar, entre com a passkey ou com usuário e senha.' : 'Sem passkey nem senha, você só volta com um convite novo ou pelo navegador de outro aparelho.'}
                 </span>
-                <button type="button" className="btn text-perigo" onClick={onSair}>Sair deste aparelho</button>
+                <button type="button" className="btn" onClick={onSair}>Sair deste aparelho</button>
               </div>
             </section>
           )}
           {onExcluida && <SecaoExcluir servidor={servidor} temSenha={!!eu.temSenha} temPasskey={passkeys.length > 0} onExcluida={onExcluida} />}
+          </div>
         </>
       )}
     </>
@@ -88,9 +95,9 @@ function SecaoUsuario({ servidor, login, onMudou }: { servidor: Servidor; login:
   }
 
   return (
-    <section data-ajuste="seguranca-usuario" className="janela flex flex-col" aria-labelledby="usuario-titulo">
-      <h2 id="usuario-titulo" className="barra m-0">Usuário</h2>
-      <div className="flex flex-col gap-3 p-4">
+    <section data-ajuste="seguranca-usuario" className="flex flex-col border-t border-borda first:border-t-0" aria-labelledby="usuario-titulo">
+      <h3 id="usuario-titulo" className="m-0 flex items-baseline gap-2 px-4 pt-3.5 text-[15px] font-bold">Usuário</h3>
+      <div className="flex flex-col gap-3 px-4 pt-2 pb-4">
         {editando ? (
           <form onSubmit={salvar} className="flex flex-col gap-2">
             <label htmlFor="novo-login" className="font-bold">Usuário para entrar</label>
@@ -157,9 +164,9 @@ function SecaoPasskeys({ servidor, lista, temSenha, onMudou }: { servidor: Servi
   }
 
   return (
-    <section data-ajuste="seguranca-passkeys" className="janela flex flex-col" aria-labelledby="passkeys-titulo">
-      <h2 id="passkeys-titulo" className="barra m-0">Passkeys<span className="ml-auto font-medium">{lista.length}</span></h2>
-      <div className="flex flex-col gap-3 p-4">
+    <section data-ajuste="seguranca-passkeys" className="flex flex-col border-t border-borda first:border-t-0" aria-labelledby="passkeys-titulo">
+      <h3 id="passkeys-titulo" className="m-0 flex items-baseline gap-2 px-4 pt-3.5 text-[15px] font-bold">Passkeys<span className="font-mono text-[12px] font-medium text-texto-fraco">{lista.length}</span></h3>
+      <div className="flex flex-col gap-3 px-4 pt-2 pb-4">
         {lista.length ? (
           <ul aria-label="Suas passkeys" className="m-0 flex list-none flex-col p-0">
             {lista.map((p) => (
@@ -239,9 +246,9 @@ function SecaoSenha({ servidor, temSenha, temLogin, temPasskey, onMudou }: {
   }
 
   return (
-    <section data-ajuste="seguranca-senha" className="janela flex flex-col" aria-labelledby="senha-titulo">
-      <h2 id="senha-titulo" className="barra m-0">Senha</h2>
-      <div className="flex flex-col gap-3 p-4">
+    <section data-ajuste="seguranca-senha" className="flex flex-col border-t border-borda first:border-t-0" aria-labelledby="senha-titulo">
+      <h3 id="senha-titulo" className="m-0 flex items-baseline gap-2 px-4 pt-3.5 text-[15px] font-bold">Senha</h3>
+      <div className="flex flex-col gap-3 px-4 pt-2 pb-4">
         {modo === 'ver' ? (
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex min-w-0 flex-1 basis-[220px] flex-col gap-0.5">
@@ -315,9 +322,9 @@ function SecaoDados({ servidor }: { servidor: Servidor }) {
     }
   }
   return (
-    <section data-ajuste="seguranca-dados" className="janela flex flex-col" aria-labelledby="dados-titulo">
-      <h2 id="dados-titulo" className="barra m-0">Seus dados</h2>
-      <div className="flex flex-wrap items-center gap-3 p-4">
+    <section data-ajuste="seguranca-dados" className="flex flex-col border-t border-borda first:border-t-0" aria-labelledby="dados-titulo">
+      <h3 id="dados-titulo" className="m-0 flex items-baseline gap-2 px-4 pt-3.5 text-[15px] font-bold">Seus dados</h3>
+      <div className="flex flex-wrap items-center gap-3 px-4 pt-2 pb-4">
         <span className="min-w-0 flex-1 basis-[240px] text-[14px] text-texto-fraco">Um arquivo com o seu perfil, aparelhos e o que este servidor guarda sobre você.</span>
         <button type="button" className="btn" disabled={estado === 'baixando'} onClick={() => void baixar()}>
           {estado === 'baixando' ? 'Preparando…' : 'Baixar meus dados'}
@@ -374,9 +381,9 @@ function SecaoExcluir({ servidor, temSenha, temPasskey, onExcluida }: { servidor
   }
 
   return (
-    <section data-ajuste="seguranca-excluir" className="janela flex flex-col" aria-labelledby="excluir-titulo">
-      <h2 id="excluir-titulo" className="barra m-0">Excluir minha conta</h2>
-      <div className="flex flex-col gap-3 p-4">
+    <section data-ajuste="seguranca-excluir" className="flex flex-col border-t border-borda first:border-t-0" aria-labelledby="excluir-titulo">
+      <h3 id="excluir-titulo" className="m-0 flex items-baseline gap-2 px-4 pt-3.5 text-[15px] font-bold">Excluir minha conta</h3>
+      <div className="flex flex-col gap-3 px-4 pt-2 pb-4">
         {!aberto ? (
           <div className="flex flex-wrap items-center gap-3">
             <span className="min-w-0 flex-1 basis-[240px] text-[14px] text-texto-fraco">Apaga a sua conta neste servidor. Nos outros servidores, ela continua.</span>

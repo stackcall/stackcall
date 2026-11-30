@@ -120,3 +120,12 @@ test('"Baixar meus dados" saves the server JSON as a file', async () => {
   expect(await screen.findByText('Arquivo stackcall-dados.json salvo.')).toBeInTheDocument();
   expect(clique).toHaveBeenCalled();
 });
+
+test('Segurança reads as two blocks: how you sign in, and your account here', async () => {
+  render(<PaginaSeguranca servidor={servidorFalso()} onSair={vi.fn()} onExcluida={vi.fn()} />);
+  const entrar = await screen.findByRole('group', { name: 'Como você entra' });
+  expect(within(entrar).getByRole('heading', { name: 'Senha' })).toBeInTheDocument();
+  const conta = screen.getByRole('group', { name: 'Sua conta neste servidor' });
+  expect(within(conta).getByRole('button', { name: 'Sair deste aparelho' })).not.toHaveClass('text-perigo');
+  expect(within(conta).getByRole('button', { name: 'Excluir minha conta…' })).toBeInTheDocument();
+});
