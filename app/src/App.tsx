@@ -358,6 +358,7 @@ export function App() {
                 escolherSala(id);
               }}
               onConfig={() => setOverlay('settings')}
+              onCriarSala={podeAdministrar ? () => { setPaginaConfig('salas'); setOverlay('settings'); } : undefined}
               onPerfil={() => setOverlay('perfil')}
               onCartao={(id) => setOverlay({ cartao: id })}
               convidar={convidar} podeConvidado={podeAdministrar}
