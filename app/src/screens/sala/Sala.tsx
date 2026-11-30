@@ -978,7 +978,6 @@ function Voce({ model, nome, sala, imLive, replay, podeTransmitir, temClipe, onG
           aria-haspopup="dialog" onClick={(e) => onOuvem(e.currentTarget)}>
           <Icone nome="antena" tamanho={16} /><b>{ouvem}</b> te ouvem · <b>{veem}</b> veem
         </button>
-        {replay?.ligado && <span className="rotulo text-[12px]">Replay {replay.segundos} s</span>}
         {model.redeRuim && <span className="rotulo text-[12px] text-perigo">internet ruim</span>}
       </div>
     </div>
