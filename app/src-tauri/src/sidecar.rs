@@ -208,7 +208,9 @@ fn validate_capture_source(value: &str) -> Result<(), &'static str> {
         Some(("hmonitor", id)) => id.strip_prefix("display:").is_some_and(|key| {
             (2..=1024).contains(&key.len())
                 && key.len() % 4 != 1
-                && key.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                && key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
         }),
         Some(("hwnd", identity)) => identity.split_once(':').is_some_and(|(handle, pid)| {
             handle.parse::<usize>().is_ok_and(|handle| handle > 0)
@@ -216,7 +218,9 @@ fn validate_capture_source(value: &str) -> Result<(), &'static str> {
         }),
         _ => false,
     };
-    valid.then_some(()).ok_or("Fonte de captura inválida. Escolha uma tela ou janela na lista.")
+    valid
+        .then_some(())
+        .ok_or("Fonte de captura inválida. Escolha uma tela ou janela na lista.")
 }
 
 fn publish_arguments(command: &mut Command, args: &Publish, report: Option<&Path>) {
@@ -583,7 +587,10 @@ async fn supervise(
 }
 
 fn is_stream_update(event: &str) -> bool {
-    matches!(event, "stats" | "pause_changed" | "light_error" | "audio_unavailable")
+    matches!(
+        event,
+        "stats" | "pause_changed" | "light_error" | "audio_unavailable"
+    )
 }
 
 fn emit(app: &AppHandle, id: &str, mut event: Value) {
@@ -943,7 +950,10 @@ mod tests {
         for source in ["hmonitor:display:VGVsYQ", "hwnd:123456:100"] {
             assert_eq!(validate_capture_source(source), Ok(()));
         }
-        assert_eq!(validate_capture_source("hmonitor:1"), Err(DISPLAY_SOURCE_RESELECT));
+        assert_eq!(
+            validate_capture_source("hmonitor:1"),
+            Err(DISPLAY_SOURCE_RESELECT)
+        );
         for source in [
             "window:Game",
             "hmonitor:0",
@@ -960,10 +970,18 @@ mod tests {
     #[test]
     fn saved_monitor_handles_request_reselection_for_replay_too() {
         let config = ReplayConfig {
-            segundos: 30, sempre: true, fonte: Some("hmonitor:1".into()),
-            resolucao: None, fps: None, kbps: None, encoder: None,
+            segundos: 30,
+            sempre: true,
+            fonte: Some("hmonitor:1".into()),
+            resolucao: None,
+            fps: None,
+            kbps: None,
+            encoder: None,
         };
-        assert_eq!(validate_replay(&config), Err(DISPLAY_SOURCE_RESELECT.into()));
+        assert_eq!(
+            validate_replay(&config),
+            Err(DISPLAY_SOURCE_RESELECT.into())
+        );
     }
 
     #[test]
