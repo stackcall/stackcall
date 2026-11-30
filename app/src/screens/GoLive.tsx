@@ -351,7 +351,7 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
                 return (
                   <button key={p.id} type="button" role="radio" aria-checked={selected} disabled={p.locked || busy} title={p.reason}
                     onClick={() => { setPicked(p.id); store.set('preset', p.id); }}
-                    className={`grid h-11 w-full [@media(max-height:760px)]:h-10 grid-cols-[60px_44px_minmax(0,1fr)_auto] items-center gap-3 border-0 border-t border-texto px-3.5 text-left first:border-t-0 ${selected ? 'bg-texto text-superficie' : 'bg-superficie hover:bg-superficie-alta disabled:hover:bg-superficie'} ${p.locked ? 'text-texto-fraco' : ''}`}>
+                    className={`grid h-11 w-full [@media(max-height:760px)]:h-10 grid-cols-[60px_56px_minmax(0,1fr)_auto] items-center gap-3 border-0 border-t border-texto px-3.5 text-left first:border-t-0 ${selected ? 'bg-texto text-superficie' : 'bg-superficie hover:bg-superficie-alta disabled:hover:bg-superficie'} ${p.locked ? 'text-texto-fraco' : ''}`}>
                     <b className={`font-display text-[22px] tabular-nums ${p.locked ? 'line-through' : ''}`}>{fmtRes(p)}</b>
                     <span className={`rotulo ${selected ? 'text-superficie opacity-75' : ''}`}>{p.fps} fps</span>
                     <span className="truncate text-[13px]">{p.locked ? p.short ?? p.reason : `${nomeCodec(p.codec)} · ${fmt(p.mbps[p.codec])} Mb/s · ${fmt(gbPerHour(p.mbps[p.codec]))} GB/h por pessoa${p.trial ? ` · placa ${fmt(p.trial.encoder_load_percent ?? 0, 0)}%` : ''}`}</span>
