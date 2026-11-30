@@ -1,4 +1,4 @@
-import { ApiError, type Aparelho, type Bora, type Convite, type Pessoa, type ReceberCutucadas, type Sala, type Servidor, type Usuario } from './servidor';
+import { ApiError, type Aparelho, type PasskeyConta, type Bora, type Convite, type Pessoa, type ReceberCutucadas, type Sala, type Servidor, type Usuario } from './servidor';
 
 /**
  * Fake server for development and tests (`?demo=1` or VITE_SERVIDOR_FALSO=1 in dev).
@@ -79,6 +79,50 @@ export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
     eu = { ...eu, nome: nome.trim() };
     return eu;
   };
+
+  // Real account (docs/specs/conta.md). Rafa already has login "rafa", password "senha-do-rafa" and a passkey;
+  // ?conta=protegida gives me (bronze) a login and a passkey too, so the "Proteja sua conta" strip hides.
+  type Conta = { usuario: Usuario; login: string | null; senha: string | null; passkeys: PasskeyConta[] };
+  const protegida = new URLSearchParams(location.search).get('conta') === 'protegida';
+  const contas = new Map<string, Conta>([
+    ['bronze', { usuario: eu, login: protegida ? 'bronze' : null, senha: null,
+      passkeys: protegida ? [{ id: 'pk-bronze', nome: 'Windows · Chrome', criadoEm: agora() - 30 * 86400, ultimoUso: agora() - 3600 }] : [] }],
+    ['rafa', { usuario: { ...pessoas.find((p) => p.id === 'rafa') ?? pessoa('rafa', 'Rafa'), convidadoAte: null }, login: 'rafa', senha: 'senha-do-rafa',
+      passkeys: [{ id: 'pk-rafa', nome: 'iPhone · Safari', criadoEm: agora() - 10 * 86400, ultimoUso: agora() - 86400 }] }],
+  ]);
+  const minha = () => {
+    const c = contas.get(eu.id) ?? { usuario: eu, login: null, senha: null, passkeys: [] };
+    contas.set(eu.id, c);
+    return c;
+  };
+  const comConta = (u: Usuario): Usuario => {
+    if (u.convidadoAte != null) return u;
+    const c = minha();
+    return { ...u, login: c.login, temSenha: !!c.senha, passkeys: c.passkeys.length };
+  };
+  const entrarComo = (c: Conta) => {
+    sessao = true;
+    eu = { ...c.usuario };
+    return comConta(eu);
+  };
+  let falhasSenha = 0;
+  const loginLivre = (login: string, dono?: string) => {
+    if (!/^[a-z0-9._-]{3,24}$/.test(login)) throw new ApiError(400, 'Usuário inválido: use de 3 a 24 letras minúsculas, números, ponto, hífen ou sublinhado.');
+    if ([...contas.entries()].some(([id, c]) => c.login === login && id !== dono)) throw new ApiError(409, 'Este usuário já existe. Escolha outro.');
+  };
+  const senhaValida = (nova: string) => {
+    if (nova.length < 10) throw new ApiError(400, 'A senha precisa de pelo menos 10 caracteres.');
+  };
+  /** Options for the fake ceremony: lib/passkey.ts answers `falso` without the browser prompt. */
+  const opcoesFalsas = (credencial?: string) => ({ falso: true, ...(credencial ? { credencial } : {}) });
+  const credId = (credencial: unknown) => String((credencial as { id?: unknown } | null)?.id ?? '');
+  const novaPasskey = (credencial: unknown, nome: string): PasskeyConta => ({ id: credId(credencial) || `pk-${Date.now()}`, nome, criadoEm: agora(), ultimoUso: agora() });
+  // Short device codes: ?codigo=auto authorizes mine after three polls (there is no second browser in the demo).
+  const codigos = new Map<string, { consulta: string; expiraEm: number; autorizado: boolean; consultas: number; nomeAparelho: string }>([
+    ['ABCD-1234', { consulta: 'q-demo', expiraEm: agora() + 600, autorizado: false, consultas: 0, nomeAparelho: 'PC com Windows' }],
+  ]);
+  const autoAutorizar = new URLSearchParams(location.search).get('codigo') === 'auto';
+  const recuperacoes = new Map<string, string>();
   return {
     url,
     temSessao: async () => sessao,
@@ -91,11 +135,150 @@ export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
         ? { servidor: 'Galera', convidadoPor: 'Filippe', tipo: 'convidado', sala: { id: 'cs', nome: 'CS' } }
         : { servidor: 'Galera', convidadoPor: 'Filippe', tipo: 'membro', sala: null };
     },
-    aceitar: async (codigo, nome) => {
+    aceitar: async (codigo, nome, login) => {
       await espera();
       const convidado = codigo.startsWith('convidado');
+      if (login && !convidado) loginLivre(login, eu.id);
       eu = { ...eu, papel: convidado ? 'membro' : eu.papel, convidadoAte: convidado ? ate() : null };
-      return { ...entrar(nome), salaId: convidado ? 'cs' : null };
+      const u = entrar(nome);
+      // A fresh account: the demo reuses my id, so the old login, password and passkeys go away.
+      contas.set(eu.id, { usuario: u, login: convidado ? null : login ?? null, senha: null, passkeys: [] });
+      return { ...comConta(u), salaId: convidado ? 'cs' : null };
+    },
+    definirLogin: async (login) => {
+      await espera();
+      exigeSessao();
+      naoConvidado();
+      loginLivre(login, eu.id);
+      minha().login = login;
+    },
+    definirSenha: async (nova, atual) => {
+      await espera();
+      exigeSessao();
+      naoConvidado();
+      const c = minha();
+      if (c.senha && atual !== c.senha) throw new ApiError(403, 'A senha atual não confere.');
+      senhaValida(nova);
+      c.senha = nova;
+    },
+    removerSenha: async (atual) => {
+      await espera();
+      exigeSessao();
+      const c = minha();
+      if (atual !== c.senha) throw new ApiError(403, 'A senha atual não confere.');
+      if (!c.passkeys.length) throw new ApiError(409, 'Crie uma passkey antes de remover a senha.');
+      c.senha = null;
+    },
+    passkeys: async () => (await espera(), exigeSessao(), minha().passkeys.map((p) => ({ ...p }))),
+    opcoesPasskey: async () => (await espera(), exigeSessao(), naoConvidado(), opcoesFalsas()),
+    registrarPasskey: async (credencial, nome) => {
+      await espera();
+      exigeSessao();
+      const p = novaPasskey(credencial, nome);
+      minha().passkeys.push(p);
+      return p.id;
+    },
+    removerPasskey: async (id) => {
+      await espera();
+      exigeSessao();
+      const c = minha();
+      if (c.passkeys.length === 1 && c.passkeys[0].id === id && !c.senha) throw new ApiError(409, 'Esta é a sua única forma de entrar.');
+      c.passkeys = c.passkeys.filter((p) => p.id !== id);
+    },
+    entrarSenha: async (login, senha) => {
+      await espera(400);
+      if (falhasSenha >= 5) throw new ApiError(429, 'Muitas tentativas. Espere um pouco e tente de novo.');
+      const c = [...contas.values()].find((x) => x.login === login && x.senha && x.senha === senha);
+      if (!c) {
+        falhasSenha++;
+        throw new ApiError(401, 'Usuário ou senha inválidos.');
+      }
+      falhasSenha = 0;
+      return entrarComo(c);
+    },
+    // The fake prompt answers with the most recent passkey, like a phone offering its only one.
+    opcoesEntrarPasskey: async () => (await espera(), opcoesFalsas([...contas.values()].flatMap((c) => c.passkeys).sort((a, b) => b.criadoEm - a.criadoEm)[0]?.id)),
+    entrarPasskey: async (credencial) => {
+      await espera();
+      const id = credId(credencial);
+      const c = [...contas.values()].find((x) => x.passkeys.some((p) => p.id === id));
+      if (!c) throw new ApiError(401, 'Esta passkey não é deste servidor.');
+      c.passkeys = c.passkeys.map((p) => (p.id === id ? { ...p, ultimoUso: agora() } : p));
+      return entrarComo(c);
+    },
+    pedirCodigo: async () => {
+      await espera();
+      const codigoCurto = `${Math.random().toString(36).slice(2, 6)}-${Math.floor(1000 + Math.random() * 9000)}`.toUpperCase();
+      const vencido = new URLSearchParams(location.search).get('codigo') === 'vencido';
+      const consulta = `q-${codigoCurto}`;
+      codigos.set(codigoCurto, { consulta, expiraEm: agora() + (vencido ? 6 : 600), autorizado: false, consultas: 0, nomeAparelho: 'PC com Windows' });
+      return { codigoCurto, consulta, expiraEm: agora() + (vencido ? 6 : 600) };
+    },
+    consultarCodigo: async (consulta) => {
+      const c = [...codigos.values()].find((x) => x.consulta === consulta);
+      if (!c || c.expiraEm < agora()) return { estado: 'vencido' };
+      c.consultas++;
+      if (autoAutorizar && c.consultas >= 3) c.autorizado = true;
+      if (!c.autorizado) return { estado: 'esperando' };
+      codigos.forEach((v, k) => v === c && codigos.delete(k));
+      sessao = true;
+      return { estado: 'entrou', eu: comConta(eu) };
+    },
+    previaAparelho: async (codigo) => {
+      await espera();
+      exigeSessao();
+      const c = codigos.get(codigo);
+      if (!c || c.expiraEm < agora() || c.autorizado) throw new ApiError(404, 'Código errado ou vencido. Gere outro no aparelho.');
+      return { nomeAparelho: c.nomeAparelho, criadoEm: c.expiraEm - 600 };
+    },
+    autorizarAparelho: async (codigo) => {
+      await espera();
+      exigeSessao();
+      const c = codigos.get(codigo);
+      if (!c || c.expiraEm < agora() || c.autorizado) throw new ApiError(404, 'Código errado ou vencido. Gere outro no aparelho.');
+      c.autorizado = true;
+      aparelhos = [{ id: `a${Date.now()}`, nomeAparelho: c.nomeAparelho, criadoEm: agora(), ultimoUso: agora(), atual: false }, ...aparelhos];
+    },
+    gerarRecuperacao: async (id) => {
+      await espera();
+      exigeSessao();
+      const alvo = pessoas.find((p) => p.id === id);
+      if (!alvo || alvo.convidadoAte != null) throw new ApiError(404, 'Não encontrado.');
+      if (eu.papel === 'membro' || (eu.papel === 'admin' && alvo.papel !== 'membro')) throw new ApiError(403, 'Só o dono ou um admin pode fazer isso.');
+      const codigo = `rec${Math.random().toString(36).slice(2, 12)}`;
+      recuperacoes.set(codigo, id);
+      return { url: `${url}/r/${codigo}`, expiraEm: agora() + 86400 };
+    },
+    // Any code but "vencido" works in the demo, as Caio (who has no login yet).
+    previaRecuperacao: async (codigo) => {
+      await espera();
+      if (codigo === 'vencido') throw new ApiError(404, 'Este link já foi usado ou venceu. Peça outro para o dono do servidor.');
+      const c = contas.get(recuperacoes.get(codigo) ?? 'caio');
+      const p = pessoas.find((x) => x.id === (recuperacoes.get(codigo) ?? 'caio')) ?? pessoa('caio', 'Caio');
+      return { nome: c?.usuario.nome ?? p.nome, login: c?.login ?? null, expiraEm: agora() + 20 * 3600 };
+    },
+    opcoesRecuperacao: async () => (await espera(), opcoesFalsas()),
+    recuperarPasskey: async (codigo, credencial) => {
+      await espera();
+      const id = recuperacoes.get(codigo) ?? 'caio';
+      const p = pessoas.find((x) => x.id === id) ?? pessoa('caio', 'Caio');
+      const c: Conta = { usuario: { ...p, convidadoAte: null }, login: contas.get(id)?.login ?? null, senha: null, passkeys: [novaPasskey(credencial, 'Passkey')] };
+      contas.set(id, c);
+      recuperacoes.delete(codigo);
+      return entrarComo(c);
+    },
+    recuperarSenha: async (codigo, nova, login) => {
+      await espera();
+      const id = recuperacoes.get(codigo) ?? 'caio';
+      const atual = contas.get(id)?.login ?? null;
+      if (!atual && !login) throw new ApiError(400, 'Escolha um usuário para entrar com senha.');
+      if (login) loginLivre(login, id);
+      senhaValida(nova);
+      const p = pessoas.find((x) => x.id === id) ?? pessoa('caio', 'Caio');
+      const c: Conta = { usuario: { ...p, convidadoAte: null }, login: login ?? atual, senha: nova, passkeys: [] };
+      contas.set(id, c);
+      recuperacoes.delete(codigo);
+      return entrarComo(c);
     },
     // Same shape as the porteiro (POST /api/aparelhos/link): a stackcall:// link with server and code.
     linkAparelho: async () => (exigeSessao(), `stackcall://aparelho?servidor=${encodeURIComponent(url)}&codigo=aparelho${Math.random().toString(36).slice(2, 10)}`),
@@ -109,7 +292,7 @@ export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
       aparelhos = aparelhos.filter((a) => a.id !== id);
     },
     sair: async () => void (sessao = false),
-    eu: async () => (await espera(), exigeSessao(), eu),
+    eu: async () => (await espera(), exigeSessao(), comConta(eu)),
     perfil: async (dados) => (await espera(), (eu = { ...eu, ...dados })),
     imagem: async (tipo, webp) => {
       await espera();
