@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { BlocoBeta } from '../components/Beta';
 import { lerConvite, type LinkConvite } from '../lib/convite';
 import { NAME_PATTERN, store } from '../lib/config';
 import { type Previa, type Servidor, type Usuario } from '../lib/servidor';
@@ -192,6 +193,7 @@ function ComLink({ link, servidor, onTrocar, onEntrou }: {
             {ocupado ? 'Entrando…' : conhecido ? 'Entrar' : `Entrar em ${host}`}
           </button>
         </div>
+        {!link.aparelho && previa && <BlocoBeta />}
       </div>
     </form>
   );
