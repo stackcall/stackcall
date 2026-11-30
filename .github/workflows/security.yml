@@ -31,14 +31,14 @@ jobs:
           git cat-file -e "$BASE^{commit}"
           docker run --rm --network none -v "$GITHUB_WORKSPACE:/src:ro" \
             -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
-            "$GITLEAKS_IMAGE" git /src --redact=100 --exit-code=1 --log-opts="$BASE..$HEAD"
+            "$GITLEAKS_IMAGE" git /src --config=/src/.gitleaks.toml --redact=100 --exit-code=1 --log-opts="$BASE..$HEAD"
 
       - name: Gitleaks no histórico (agendado)
         if: github.event_name == 'schedule'
         run: |
           docker run --rm --network none -v "$GITHUB_WORKSPACE:/src:ro" \
             -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
-            "$GITLEAKS_IMAGE" git /src --redact=100 --exit-code=1 --log-opts=--all
+            "$GITLEAKS_IMAGE" git /src --config=/src/.gitleaks.toml --redact=100 --exit-code=1 --log-opts=--all
 
       - name: OSV nos lockfiles Cargo e npm (informativo no PR)
         if: always() && !cancelled()

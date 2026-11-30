@@ -1,0 +1,12 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Nonce público Sec-WebSocket-Key do exemplo da RFC 6455, usado no teste do Caddy."
+condition = "AND"
+paths = ['''^infra/tests/livekit-proxy\.test\.mjs$''']
+regexTarget = "line"
+regexes = ['''^\s*'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==',\s*$''']

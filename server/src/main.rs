@@ -38,8 +38,9 @@ use url::Url;
 const MIN_APP_VERSION: &str = "0.3.0";
 const WINDOW: Duration = Duration::from_secs(60);
 const RATE_LIMIT_CAPACITY: usize = 4096;
-const APP_ORIGINS: [&str; 3] = [
+const APP_ORIGINS: [&str; 4] = [
     "http://tauri.localhost",
+    "https://tauri.localhost",
     "tauri://localhost",
     "http://127.0.0.1:1420",
 ];

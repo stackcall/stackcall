@@ -2841,6 +2841,82 @@ async fn keeps_the_upload_probe_bounded_and_times_out_incomplete_bodies() {
 }
 
 #[tokio::test]
+async fn upload_routes_allow_desktop_bearer_preflight_without_a_session() {
+    let fixture = fixture_with_flags(false, None, true, false).await;
+    for path in ["/api/upload-test", "/api/upload-test/autorizacao"] {
+        for origin in [
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+            "tauri://localhost",
+            "http://127.0.0.1:1420",
+            "https://example.invalid",
+        ] {
+            let preflight = Request::builder()
+                .method(Method::OPTIONS)
+                .uri(path)
+                .header(header::ORIGIN, origin)
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+                .header(
+                    header::ACCESS_CONTROL_REQUEST_HEADERS,
+                    "authorization, content-type",
+                )
+                .body(Body::empty())
+                .unwrap();
+            let response = fixture.app.clone().oneshot(preflight).await.unwrap();
+            let headers = response.headers();
+            if origin == "https://example.invalid" {
+                assert!(
+                    !headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+                    "{path}"
+                );
+                continue;
+            }
+            assert!(response.status().is_success(), "{origin} {path}");
+            assert_eq!(
+                headers
+                    .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                    .and_then(|h| h.to_str().ok()),
+                Some(origin),
+                "{origin} {path}"
+            );
+            let methods = headers[header::ACCESS_CONTROL_ALLOW_METHODS]
+                .to_str()
+                .unwrap();
+            assert!(methods.split(',').any(|method| method.trim() == "POST"));
+            let allowed = headers[header::ACCESS_CONTROL_ALLOW_HEADERS]
+                .to_str()
+                .unwrap();
+            for header in ["authorization", "content-type"] {
+                assert!(
+                    allowed
+                        .split(',')
+                        .any(|value| value.trim().eq_ignore_ascii_case(header)),
+                    "{header} {origin} {path}"
+                );
+            }
+            assert!(!headers.contains_key(header::ACCESS_CONTROL_ALLOW_CREDENTIALS));
+        }
+        let mut post = request(
+            Method::POST,
+            path,
+            None,
+            Body::empty(),
+            "192.0.2.200:1234".parse().unwrap(),
+        );
+        post.headers_mut().insert(
+            header::ORIGIN,
+            HeaderValue::from_static("http://tauri.localhost"),
+        );
+        let response = fixture.app.clone().oneshot(post).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+        assert_eq!(
+            response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+            "http://tauri.localhost"
+        );
+    }
+}
+
+#[tokio::test]
 async fn strict_upload_requires_a_live_ticket_and_caps_parallel_bodies_and_total_bytes() {
     let fixture = fixture_with_flags(false, None, true, false).await;
     let app = &fixture.app;
