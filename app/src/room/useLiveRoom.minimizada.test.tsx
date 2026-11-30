@@ -139,3 +139,33 @@ describe('streamed game minimized', () => {
     unmount();
   });
 });
+
+describe('game sound unavailable', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.clearAllMocks();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('marks only the active stream, even before it starts, and drops the notice when it ends or another starts', async () => {
+    const { result, unmount } = renderHook(() => useLiveRoom(session, 'room'));
+    await tick(0);
+    let resolver: () => void = () => undefined;
+    mock.invoke.mockImplementationOnce(() => new Promise<undefined>((r) => { resolver = () => r(undefined); }));
+    const indo = result.current.goLiveNative!(source, preset, 'h264', false); // no act around it: its renders would wait
+    await tick(0);
+    const id = (mock.invoke.mock.calls.find(([n]) => n === 'iniciar_transmissao')![1] as { args: { id: string } }).args.id;
+    act(() => mock.stream!({ payload: { id: 'outra', event: 'audio_unavailable' } }));
+    expect(result.current.somJogoIndisponivel).toBeFalsy();
+    act(() => mock.stream!({ payload: { id, event: 'audio_unavailable' } })); // before "started"
+    expect(result.current.somJogoIndisponivel).toBe(true);
+    await act(async () => { resolver(); await indo; });
+    expect(result.current.somJogoIndisponivel).toBe(true); // not fatal: the stream stays
+
+    act(() => mock.stream!({ payload: { id, event: 'stopped' } }));
+    expect(result.current.somJogoIndisponivel).toBeFalsy();
+    await act(() => result.current.goLiveNative!(source, preset, 'h264', false));
+    expect(result.current.somJogoIndisponivel).toBeFalsy();
+    unmount();
+  });
+});

@@ -45,7 +45,7 @@ const telaQuer = (p: Participant, leve: boolean) => {
 const decoder = new TextDecoder();
 const SEM_ORIGINAL = 'Este aparelho não abre o Original desta tela. Você recebe a Leve 720p, que abre em todos.';
 const MAX_CHAT = 200;
-type NativeStream = { id: string; info: string; ready: boolean; pauseRequested: boolean; paused: boolean; minimized?: boolean };
+type NativeStream = { id: string; info: string; ready: boolean; pauseRequested: boolean; paused: boolean; minimized?: boolean; semSomJogo?: boolean };
 /** Hidden this long (game on top, tray, minimized): stop receiving the watched screen. */
 export const VIDEO_OCULTO_MS = 10_000;
 const MIC_ERROR = 'Microfone indisponível. Confira se ele está conectado e escolhido em Configurações › Voz e rede.';
@@ -184,6 +184,10 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
       } else if (payload.event === 'minimized' && typeof payload.value === 'boolean') {
         current.minimized = payload.value;
         publicarMinimizadaRef.current();
+        rerender();
+      } else if (payload.event === 'audio_unavailable') {
+        // Lives on this stream only: a new or stopped stream drops it (native.current changes).
+        current.semSomJogo = true;
         rerender();
       }
     });
@@ -925,6 +929,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     room: roomId, state, error, autoRetry, people, streams, chat, deafened, micError, streamError, ping, stageStats,
     videoPaused: native.current?.paused,
     gameMinimized: native.current?.minimized,
+    somJogoIndisponivel: native.current?.semSomJogo,
     receptores, redeRuim: redeRuimRef.current, qualidade: qualidadeRef.current, somTela: somTelaRef.current,
     imagemFalhou, avisoImagem, telaCaiu,
     micOn: !!lp?.isMicrophoneEnabled,

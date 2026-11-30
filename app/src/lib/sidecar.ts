@@ -29,9 +29,10 @@ export type MachineReport = { trials: Trial[]; adapters?: Adapter[]; cbr?: boole
 
 export type StreamEvent = {
   id: string;
-  event: 'started' | 'stats' | 'stopped' | 'error' | 'pause_changed' | 'minimized';
+  event: 'started' | 'stats' | 'stopped' | 'error' | 'pause_changed' | 'minimized' | 'audio_unavailable';
   reason?: string;
   paused?: boolean;
+  /** `audio_unavailable` (not fatal, may come before `started`): the stream goes on without the game sound. */
   /** `minimized`: the chosen game window is minimized (no frames until it comes back). */
   value?: boolean;
 };
