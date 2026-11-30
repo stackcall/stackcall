@@ -14,6 +14,8 @@ import { probeMachine } from '../lib/sidecar';
 import { ehConvidado, type Convite, type Dorme, type Pessoa, type Sala, type Servidor, type Usuario } from '../lib/servidor';
 import { PaginaSeguranca } from './config/Seguranca';
 import { PaginaAjuda } from './config/Ajuda';
+import { CopiarLinkApp, LinkExterno } from '../components/CopiarLinkApp';
+import { LINK_BAIXAR, LINK_VERSOES, linkNotas } from '../lib/ajuda';
 import { escolherServidor, lerServidores, servidorAtual } from '../lib/servidores';
 import { buscarAjustes, caminhoDe, GRUPOS, paginasVisiveis, type Ajuste, type PaginaId } from '../lib/buscaConfig';
 import { SecaoAparencia, SecaoPreferencias } from './Preferencias';
@@ -604,6 +606,20 @@ function SecaoSobre({ updater, inCall, onNotes }: { updater: Updater; inCall: bo
         )}
       </div>
 
+      <section data-ajuste="baixar-app" className="janela flex flex-col" aria-labelledby="baixar-titulo">
+        <h2 id="baixar-titulo" className="barra m-0">Baixar e versões</h2>
+        <div className="flex flex-wrap items-start gap-x-6 gap-y-3 p-4">
+          <div className="flex min-w-0 flex-1 basis-[280px] flex-col gap-2">
+            <span className="text-[14px]">Mande o link para um amigo instalar no Windows. Ele abre a versão mais nova no GitHub.</span>
+            <CopiarLinkApp />
+          </div>
+          <div className="flex flex-col gap-2 text-[14px]">
+            <LinkExterno href={LINK_BAIXAR}>Abrir a página de download</LinkExterno>
+            <LinkExterno href={LINK_VERSOES}>Todas as versões e notas (changelog completo)</LinkExterno>
+          </div>
+        </div>
+      </section>
+
       <label className="janela flex items-center gap-4 px-4 py-3">
         <span className="flex flex-1 flex-col gap-0.5">
           <b>Canal</b>
@@ -637,11 +653,14 @@ function SecaoSobre({ updater, inCall, onNotes }: { updater: Updater; inCall: bo
         <div className="barra">Histórico de versões</div>
         {history.length === 0 && <div className="skeleton m-4 h-11" />}
         {history.map((h) => (
-          <div key={h.version} className="grid min-h-11 grid-cols-[90px_120px_minmax(0,1fr)_auto] items-center gap-4 border-t border-borda px-4 first:border-t-0">
+          <div key={h.version} className="grid min-h-11 grid-cols-[90px_120px_minmax(0,1fr)_auto_auto] items-center gap-4 border-t border-borda px-4 first:border-t-0">
             <b className="font-display tabular-nums text-[20px]">{h.version}</b>
             <span className="text-texto-fraco">{formatDate(h.date)}</span>
             <span className="truncate">{summarize(h)}</span>
             <button type="button" onClick={onNotes} className="btn btn-fant">Ver notas</button>
+            <LinkExterno href={linkNotas(h.version)} className="text-[13px] underline underline-offset-[3px]">
+              <span aria-hidden="true">Notas no GitHub</span><span className="sr-only">Notas da versão {h.version} no GitHub</span>
+            </LinkExterno>
           </div>
         ))}
       </section>

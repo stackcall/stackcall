@@ -1,3 +1,4 @@
+import { CopiarLinkApp } from './CopiarLinkApp';
 import { useRef, useState } from 'react';
 import type { Convite, TipoConvite } from '../lib/servidor';
 import { Popover, type Ancora } from '../screens/sala/Popover';
@@ -88,6 +89,10 @@ export function PainelConvidar({ ancora, sala, podeConvidado, criar, onFechar }:
             <div className="flex items-center gap-3">
               <Qr texto={convite.link} rotulo="QR code do convite" className="size-[132px]" />
               <p className="m-0 text-[13px] text-texto-fraco">Quem está do seu lado aponta a câmera do celular para o código e entra pelo navegador.</p>
+            </div>
+            <div className="flex flex-col gap-2 border-t border-borda pt-3">
+              <p className="m-0 text-[13px]"><b>Vai usar no Windows?</b> Mande também o link do app. Pelo navegador dá para falar, assistir e transmitir, sem o som do jogo.</p>
+              <CopiarLinkApp />
             </div>
             <details className="border border-borda px-3 py-2 text-[13px]">
               <summary className="cursor-pointer font-bold">O que a pessoa vai encontrar</summary>
