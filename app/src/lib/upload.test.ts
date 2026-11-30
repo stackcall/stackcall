@@ -52,3 +52,15 @@ test('no ticket (older server): no Authorization header', async () => {
   await medirUpload('https://srv.test', 0.02, null);
   expect(new Set(auth)).toEqual(new Set([null]));
 });
+
+test('a window that ends before the first request still takes one sample per connection', async () => {
+  let pedidos = 0;
+  vi.stubGlobal('fetch', async () => {
+    pedidos++;
+    await new Promise((r) => setTimeout(r, 5));
+    return new Response(null, { status: 204 });
+  });
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  expect(await medirUpload('https://srv.test', 0, null)).toBeGreaterThan(0);
+  expect(pedidos).toBe(2);
+});
