@@ -409,6 +409,12 @@ html[data-parado] *::after {
   animation-play-state: paused !important;
   transition: none !important;
 }
+/* Entrances start invisible: paused on their first frame they would hide the people strip while the
+   game is in front. Parked, they just show the final state. */
+html[data-parado] .entra-sobe,
+html[data-parado] .entra-corte {
+  animation: none !important;
+}
 
 @media (prefers-reduced-motion: reduce) {
   *,
