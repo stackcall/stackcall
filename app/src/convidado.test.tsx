@@ -87,6 +87,8 @@ test('owner: Convidar in the room header makes a fixed-friend link for this room
   expect(await within(painel).findByText(/Vale uma vez/)).toBeInTheDocument();
   expect((within(painel).getByLabelText('Link do convite') as HTMLInputElement).value).not.toContain('convidado');
   expect(within(painel).getByRole('img', { name: 'QR code do convite' })).toBeInTheDocument();
+  await userEvent.click(within(painel).getByText('O que a pessoa vai encontrar'));
+  expect(within(painel).getByRole('region', { name: 'Beta · o que esperar' })).toBeVisible();
   await userEvent.keyboard('{Escape}');
 
   await userEvent.click(screen.getByRole('tab', { name: /Pessoas/ }));
@@ -98,4 +100,13 @@ test('the QR that logs into my own account warns not to send it', async () => {
   render(<App />);
   await userEvent.click(await screen.findByRole('button', { name: 'Mostrar QR code' }));
   expect(await screen.findByText('Isto entra na SUA conta. Não envie para ninguém.')).toBeInTheDocument();
+});
+
+test('the invite says what works in the beta, for who receives it and for who sends it', async () => {
+  const servidor = servidorFalso('https://galera.test');
+  render(<Entrada link={{ servidor: 'https://galera.test', codigo: 'abcdefgh', aparelho: false }} servidorDe={() => servidor}
+    onLink={() => undefined} onEntrou={() => undefined} onConfig={() => undefined} />);
+  const beta = await screen.findByRole('region', { name: 'Beta · o que esperar' });
+  expect(beta).toHaveTextContent('Transmitir a tela: só pelo app do Windows (o navegador e o celular só assistem)');
+  expect(beta).toHaveTextContent('Achou um problema? Fale com quem te convidou.');
 });
