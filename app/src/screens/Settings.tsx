@@ -13,6 +13,7 @@ import { Cabecalho, Segmento } from '../components/Controles';
 import { probeMachine } from '../lib/sidecar';
 import { ehConvidado, type Convite, type Dorme, type Pessoa, type Sala, type Servidor, type Usuario } from '../lib/servidor';
 import { PaginaSeguranca } from './config/Seguranca';
+import { PaginaAjuda } from './config/Ajuda';
 import { escolherServidor, lerServidores, servidorAtual } from '../lib/servidores';
 import { buscarAjustes, caminhoDe, GRUPOS, paginasVisiveis, type Ajuste, type PaginaId } from '../lib/buscaConfig';
 import { SecaoAparencia, SecaoPreferencias } from './Preferencias';
@@ -167,6 +168,7 @@ export function Settings(props: Props) {
                   onTrocar={props.onTrocar} onColarConvite={props.onColarConvite} onSair={props.onSair} />
               )}
               {atual === 'sobre' && <SecaoSobre updater={props.updater} inCall={props.inCall} onNotes={props.onNotes} />}
+              {atual === 'ajuda' && <PaginaAjuda visiveis={visiveis.map((p) => p.id)} destaque={destaque} onAbrir={(p) => abrir(p)} />}
             </>
           )}
         </div>
