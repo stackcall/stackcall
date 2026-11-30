@@ -73,3 +73,33 @@ test('RTX-class GPU with good upload unlocks 4K30 on a 4K screen and keeps the r
   expect(evaluatePresets({ ...base, sourceHeight: 2160, sourceWidth: 3840, uploadMbps: 15, trials }).find((c) => c.id === '4k30')?.short)
     .toBe('Pede 30,4 Mb/s · seu upload 15,0');
 });
+
+test('native: AV1 that passed only at 720p does not hide H.264 1080p60; each preset keeps its own codec', () => {
+  const trials: Trial[] = [
+    { resolution: '720p', target_fps: 30, encoder: 'av1_nvenc' },
+    { resolution: '720p', target_fps: 30, encoder: 'h264_nvenc' },
+    { resolution: '1080p', target_fps: 60, encoder: 'h264_nvenc' },
+  ].map((t) => ({ ...t, ok: true, fps: t.target_fps, encoder_load_percent: 60 }));
+  const cards = evaluatePresets({ ...base, codec: 'av1', uploadMbps: 30, trials });
+  const porId = Object.fromEntries(cards.map((c) => [c.id, c]));
+  expect(porId['720p30']).toMatchObject({ locked: false, codec: 'av1' });
+  expect(porId['1080p60']).toMatchObject({ locked: false, codec: 'h264', trial: { encoder: 'h264_nvenc' } });
+  // Locked in both: the reason is the preferred codec's.
+  expect(porId['1080p30']).toMatchObject({ locked: true, codec: 'av1' });
+  expect(porId['1080p30'].reason).toMatch(/AV1/);
+  expect(cards.find((c) => c.recommended)?.id).toBe('1080p60');
+});
+
+test('native: the upload check uses the codec of each preset', () => {
+  const trials: Trial[] = [{ resolution: '1080p', target_fps: 60, encoder: 'h264_nvenc', ok: true, fps: 60, encoder_load_percent: 50 }];
+  // H.264 1080p60 asks 12 * 1.5 + 0.3 = 18.3 Mb/s with headroom: 22 Mb/s * 0.8 = 17.6 is not enough.
+  const curto = evaluatePresets({ ...base, uploadMbps: 22, trials }).find((c) => c.id === '1080p60')!;
+  // The GPU holds it in H.264, so the reason is the upload, not "the GPU cannot encode AV1".
+  expect(curto).toMatchObject({ locked: true, codec: 'h264' });
+  expect(curto.reason).toMatch(/upload/);
+  expect(evaluatePresets({ ...base, uploadMbps: 23, trials }).find((c) => c.id === '1080p60')).toMatchObject({ locked: false, codec: 'h264' });
+});
+
+test('the WebView2 fallback keeps a single codec', () => {
+  expect(evaluatePresets({ ...base, codec: 'h264' }).every((c) => c.codec === 'h264')).toBe(true);
+});

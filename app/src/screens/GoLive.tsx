@@ -27,6 +27,7 @@ const CORE_MISSING = 'O núcleo de transmissão não está disponível nesta má
 const fmt = (n: number, d = 1) => n.toLocaleString('pt-BR', { maximumFractionDigits: d });
 /** The bridge refuses a stale screen source (contract with the core): refresh the list and choose again. */
 export const ESCOLHER_FONTE_DE_NOVO = 'DISPLAY_SOURCE_RESELECT:';
+const nomeCodec = (c: Codec) => (c === 'av1' ? 'AV1' : 'H.264');
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/\.$/, '');
 const SURFACE: Record<string, string> = { monitor: 'tela inteira', window: 'janela', browser: 'aba' };
 const fmtRes = (p: Preset) => (p.height === 2160 ? '4K' : `${p.height}p`);
@@ -159,7 +160,8 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
     trials: native ? trials : undefined,
   });
   const chosen = cards.find((c) => c.id === picked && !c.locked) ?? cards.find((c) => c.recommended);
-  const codecLabel = codec.codec === 'av1' ? 'AV1' : 'H.264';
+  // Each preset streams in its own codec (lib/presets.ts): the summary follows the chosen one.
+  const codecLabel = nomeCodec(chosen?.codec ?? codec.codec);
   const surface = SURFACE[track?.getSettings().displaySurface ?? ''] ?? 'fonte';
   const sourceName = native ? source?.title : demo ? 'Counter-Strike 2' : track ? track.label || surface : null;
   // A window gives the sound of that game; a monitor gives the whole PC minus the Stackcall (core does both).
@@ -193,10 +195,10 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
     setError(undefined);
     try {
       if (native && source && onNativeStart) {
-        await onNativeStart(source, chosen, codec.codec, withAudio);
+        await onNativeStart(source, chosen, chosen.codec, withAudio);
       } else if (track) {
         started.current = true;
-        await onStart(track, chosen, codec.codec);
+        await onStart(track, chosen, chosen.codec);
       }
     } catch (e) {
       started.current = false;
@@ -310,9 +312,9 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
                 </div>
                 <div className="flex min-w-0 flex-1 flex-col gap-2">
                   <div className="grid grid-cols-3 border border-texto">
-                    <Stat label="upload" value={fmt(chosen.mbps[codec.codec])} unit="Mb/s" />
+                    <Stat label="upload" value={fmt(chosen.mbps[chosen.codec])} unit="Mb/s" />
                     <Stat label="placa" value={gpuLoad !== null ? `${fmt(gpuLoad, 0)}%` : codecLabel} />
-                    <Stat label="por pessoa/h" value={fmt(gbPerHour(chosen.mbps[codec.codec]))} unit="GB" />
+                    <Stat label="por pessoa/h" value={fmt(gbPerHour(chosen.mbps[chosen.codec]))} unit="GB" />
                   </div>
                   {gpuLoad !== null && (
                     <span className="flex h-2 gap-0.5" role="meter" aria-label="Carga da placa de vídeo" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(gpuLoad)}>
@@ -352,7 +354,7 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
                     className={`grid h-11 w-full [@media(max-height:760px)]:h-10 grid-cols-[60px_44px_minmax(0,1fr)_auto] items-center gap-3 border-0 border-t border-texto px-3.5 text-left first:border-t-0 ${selected ? 'bg-texto text-superficie' : 'bg-superficie hover:bg-superficie-alta disabled:hover:bg-superficie'} ${p.locked ? 'text-texto-fraco' : ''}`}>
                     <b className={`font-display text-[22px] tabular-nums ${p.locked ? 'line-through' : ''}`}>{fmtRes(p)}</b>
                     <span className={`rotulo ${selected ? 'text-superficie opacity-75' : ''}`}>{p.fps} fps</span>
-                    <span className="truncate text-[13px]">{p.locked ? p.short ?? p.reason : `${fmt(p.mbps[codec.codec])} Mb/s · ${fmt(gbPerHour(p.mbps[codec.codec]))} GB/h por pessoa${p.trial ? ` · placa ${fmt(p.trial.encoder_load_percent ?? 0, 0)}%` : ''}`}</span>
+                    <span className="truncate text-[13px]">{p.locked ? p.short ?? p.reason : `${nomeCodec(p.codec)} · ${fmt(p.mbps[p.codec])} Mb/s · ${fmt(gbPerHour(p.mbps[p.codec]))} GB/h por pessoa${p.trial ? ` · placa ${fmt(p.trial.encoder_load_percent ?? 0, 0)}%` : ''}`}</span>
                     <span className={`rotulo text-[10px] ${selected ? 'text-superficie opacity-75' : ''}`}>{tag}</span>
                   </button>
                 );
