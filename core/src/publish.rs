@@ -124,7 +124,7 @@ struct Capture {
     session: Option<Session>,
     first_timestamp: Option<(i64, Instant)>,
     last_key_request: Option<i64>,
-    last_slot: Option<u128>,
+    next_frame_deadline: Option<u128>,
     kbps: u32,
     limit_kbps: u32,
     pending_kbps: Option<u32>,
@@ -332,6 +332,60 @@ fn capture_interval_us(fps: u32, refresh: Option<u32>) -> u64 {
         // Round down to a whole number of refreshes so 144 Hz can feed a 60 fps stream.
         nominal.min(950_000 * u64::from(hz / fps) / u64::from(hz))
     })
+}
+
+fn frame_due(next_deadline: &mut Option<u128>, elapsed_us: u64, fps: u32) -> Option<u64> {
+    const PERIOD: u128 = 1_000_000;
+    let frame_at = u128::from(elapsed_us) * u128::from(fps);
+    let Some(deadline) = *next_deadline else {
+        *next_deadline = Some(frame_at + PERIOD / 2);
+        return Some(0);
+    };
+    let missed = frame_at.checked_sub(deadline)? / PERIOD;
+    *next_deadline = Some(if missed == 0 {
+        deadline + PERIOD
+    } else {
+        // Recenter after a gap so jitter at a slot boundary cannot repeatedly drop frames.
+        frame_at + PERIOD / 2
+    });
+    Some(missed as u64)
+}
+
+#[cfg(test)]
+#[test]
+fn frame_pacing_keeps_fractional_refresh_with_small_jitter() {
+    let mut pacing = None;
+    let mut accepted = 0;
+    for frame in 0..3600 {
+        // 59.94 Hz, with up to 1.5 ms of timestamp variation.
+        let elapsed_us = frame * 1_001_000_000 / 60_000 + (frame % 2) * 1_500;
+        if frame_due(&mut pacing, elapsed_us, 60).is_some() {
+            accepted += 1;
+        }
+    }
+    assert_eq!(accepted, 3600);
+}
+
+#[cfg(test)]
+#[test]
+fn frame_pacing_caps_faster_capture_and_counts_long_gaps() {
+    for fps in [30, 60] {
+        let mut pacing = None;
+        let mut accepted = 0;
+        for frame in 0..=720 {
+            let elapsed_us = frame * 1_000_000 / 72;
+            if let Some(missed) = frame_due(&mut pacing, elapsed_us, fps) {
+                assert_eq!(missed, 0);
+                accepted += 1;
+            }
+        }
+        assert_eq!(accepted, fps * 10 + 1);
+        assert_eq!(
+            frame_due(&mut pacing, 11_000_000, fps),
+            Some(u64::from(fps - 1))
+        );
+        assert_eq!(frame_due(&mut pacing, 11_000_000, fps), None);
+    }
 }
 
 #[cfg(test)]
@@ -786,7 +840,7 @@ impl GraphicsCaptureApiHandler for Capture {
             session: None,
             first_timestamp: None,
             last_key_request: None,
-            last_slot: None,
+            next_frame_deadline: None,
             kbps,
             limit_kbps: kbps,
             pending_kbps: None,
@@ -805,15 +859,11 @@ impl GraphicsCaptureApiHandler for Capture {
         let elapsed_us = timestamp.saturating_sub(origin_us).max(0) as u64;
         let args = &self.setup.args;
         let dimensions = (frame.width(), frame.height());
-        let slot = (u128::from(elapsed_us) * u128::from(args.fps) + 500_000) / 1_000_000;
-        if let Some(last) = self.last_slot {
-            if slot <= last {
-                return Ok(());
-            }
-            stats.dropped += (slot - last - 1) as u64;
-        }
+        let Some(missed) = frame_due(&mut self.next_frame_deadline, elapsed_us, args.fps) else {
+            return Ok(());
+        };
+        stats.dropped += missed;
         drop(stats);
-        self.last_slot = Some(slot);
         let source = &self.setup.source;
         let manual = self.setup.requests.kbps.swap(0, Ordering::Relaxed);
         if manual != 0 {
