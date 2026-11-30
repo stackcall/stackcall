@@ -432,8 +432,8 @@ function QuemRecebe({ ancora, model, imLive, onFechar }: { ancora: Ancora; model
             <li key={r.id} className="grid grid-cols-[28px_minmax(0,1fr)_auto_44px] items-center gap-2.5 border-b border-borda px-3 py-[7px]">
               {avatar(r.id, r.nome)}
               <b className="truncate text-[14px]">{r.nome}</b>
-              <span className={`font-mono text-[11px] font-bold uppercase ${r.voz ? 'text-vitoria' : 'text-texto-fraco'}`}>{r.voz ? '✓ voz' : r.motivo ?? '—'}</span>
-              <span className={`text-center font-mono text-[11px] ${r.tela ? 'font-bold text-vitoria uppercase' : 'text-texto-fraco'}`}>{r.tela ? '✓ tela' : '—'}</span>
+              <span className={`font-mono text-[12px] font-bold uppercase ${r.voz ? 'text-vitoria' : 'text-texto-fraco'}`}>{r.voz ? '✓ voz' : r.motivo ?? '—'}</span>
+              <span className={`text-center font-mono text-[12px] ${r.tela ? 'font-bold text-vitoria uppercase' : 'text-texto-fraco'}`}>{r.tela ? '✓ tela' : '—'}</span>
             </li>
           ))}
         </ul>
@@ -586,7 +586,7 @@ function ControlesTela({ model, stream, videoRef, alvo, zoom, setZoom, mini = fa
         <button type="button" className={`${ctrl} ${curto ? 'mr-auto' : ''}`} title="Qualidade que você recebe"
           aria-label={`Você recebe: ${nomeQ}. Trocar para ${q === 'leve' ? 'Original' : 'Leve'}`}
           onClick={() => model.setQualidade!(stream.owner.id, q === 'leve' ? 'original' : 'leve')}>
-          <span className="font-mono text-[11px] text-[#b3b3ab] uppercase">{curto ? 'Recebe' : 'Você recebe'}</span><b>{nomeQ}</b>
+          <span className="font-mono text-[12px] text-[#b3b3ab] uppercase">{curto ? 'Recebe' : 'Você recebe'}</span><b>{nomeQ}</b>
           {!curto && <Icone nome="dir" tamanho={14} />}
         </button>
       )}
@@ -846,7 +846,7 @@ export function useNovas(total: number, aberta: boolean) {
 
 /** The count on the Conversa tab: a red block, read as "N novas". */
 const SeloNovas = ({ n }: { n: number }) => n > 0
-  ? <b className="ml-1.5 bg-destaque px-1.5 py-0.5 font-mono text-[11px] text-sobre-destaque">{n}<span className="sr-only"> novas</span></b> : null;
+  ? <b className="ml-1.5 bg-destaque px-1.5 py-0.5 font-mono text-[12px] text-sobre-destaque">{n}<span className="sr-only"> novas</span></b> : null;
 
 function ConversaFina({ chat, onAbrir }: { chat: ChatMessage[]; onAbrir(): void }) {
   const novas = useNovas(chat.length, false);
@@ -854,8 +854,8 @@ function ConversaFina({ chat, onAbrir }: { chat: ChatMessage[]; onAbrir(): void 
     <button type="button" onClick={onAbrir} aria-label={`Abrir conversa${novas ? `, ${novas} novas` : ''}`}
       className="janela flex flex-col items-center gap-3 border-texto pt-3 hover:bg-superficie-alta">
       <Icone nome="chat" tamanho={18} />
-      <span className="rotate-180 font-mono text-[11px] font-bold tracking-[0.08em] uppercase [writing-mode:vertical-rl]">Conversa</span>
-      {novas > 0 && <b className="bg-destaque px-1.5 py-1 font-mono text-[11px] text-sobre-destaque">{novas}</b>}
+      <span className="rotate-180 font-mono text-[12px] font-bold tracking-[0.08em] uppercase [writing-mode:vertical-rl]">Conversa</span>
+      {novas > 0 && <b className="bg-destaque px-1.5 py-1 font-mono text-[12px] text-sobre-destaque">{novas}</b>}
     </button>
   );
 }
@@ -949,8 +949,8 @@ function Voce({ model, nome, sala, imLive, replay, podeTransmitir, temClipe, onG
           aria-haspopup="dialog" onClick={(e) => onOuvem(e.currentTarget)}>
           <Icone nome="antena" tamanho={16} /><b>{ouvem}</b> te ouvem · <b>{veem}</b> veem
         </button>
-        {replay?.ligado && <span className="rotulo text-[11px]">Replay {replay.segundos} s</span>}
-        {model.redeRuim && <span className="rotulo text-[11px] text-perigo">internet ruim</span>}
+        {replay?.ligado && <span className="rotulo text-[12px]">Replay {replay.segundos} s</span>}
+        {model.redeRuim && <span className="rotulo text-[12px] text-perigo">internet ruim</span>}
       </div>
     </div>
   );
@@ -1037,7 +1037,7 @@ function CanalView({ person, perfil, onVolume, onCartao, onMenu, onAssistir }: C
         </button>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <b className={`text-[14px] ${person.muted && !person.speaking ? (person.live ? 'text-[#ff7a6b]' : 'text-perigo') : ''}`}>{status}</b>
-          {linha2 && <span className={`font-mono text-[11px] leading-[1.3] ${ruim ? `font-bold ${person.live ? 'text-[#ff7a6b]' : 'text-perigo'}` : 'opacity-75'}`}>{linha2}</span>}
+          {linha2 && <span className={`font-mono text-[12px] leading-[1.3] ${ruim ? `font-bold ${person.live ? 'text-[#ff7a6b]' : 'text-perigo'}` : 'opacity-75'}`}>{linha2}</span>}
         </span>
         <Medidor person={person} ativo={ativa} className="h-11 w-2" />
       </div>
@@ -1049,7 +1049,7 @@ function CanalView({ person, perfil, onVolume, onCartao, onMenu, onAssistir }: C
           </Slider.Track>
           <Slider.Thumb aria-label={`Volume de ${person.name}`} aria-valuetext={`${pct}%`} className="block h-4 w-3 border border-current bg-superficie" />
         </Slider.Root>
-        <span className="w-10 text-right font-mono text-[11px] tabular-nums">{pct}%</span>
+        <span className="w-10 text-right font-mono text-[12px] tabular-nums">{pct}%</span>
       </div>
     </li>
   );
@@ -1079,7 +1079,7 @@ function SalaCompacta({ sala, linha, model, stage, others, porId, pessoas, salas
     <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto">
       <div className="flex min-w-0 items-center gap-2">
         <h1 className="truncate text-[26px] leading-none">{sala}</h1>
-        <span className="rotulo min-w-0 truncate text-[11px]">{linha}</span>
+        <span className="rotulo min-w-0 truncate text-[12px]">{linha}</span>
         <button type="button" className="btn btn-sm btn-icone ml-auto shrink-0" aria-label="Menu da sala" aria-haspopup="menu" onClick={(e) => onMenuSala(e.currentTarget)}>
           <Icone nome="pontos" tamanho={16} />
         </button>
@@ -1099,7 +1099,7 @@ function SalaCompacta({ sala, linha, model, stage, others, porId, pessoas, salas
         <Tabs.List className="flex border-b border-texto" aria-label="Painéis da sala">
           {abas.map((a) => (
             <Tabs.Trigger key={a.id} value={a.id}
-              className={`min-h-11 flex-1 border-0 px-1 font-mono text-[11px] font-bold tracking-[0.04em] uppercase [&+&]:border-l [&+&]:border-texto ${aba === a.id ? 'bg-texto text-superficie' : 'bg-transparent text-texto-fraco'}`}>
+              className={`min-h-11 flex-1 border-0 px-1 font-mono text-[12px] font-bold tracking-[0.04em] uppercase [&+&]:border-l [&+&]:border-texto ${aba === a.id ? 'bg-texto text-superficie' : 'bg-transparent text-texto-fraco'}`}>
               {a.rotulo}{a.id === 'conversa' && <SeloNovas n={novas} />}
             </Tabs.Trigger>
           ))}
@@ -1133,7 +1133,7 @@ function Lateral({ sala, model, pessoas, salas, eu, onCartao, onAmigo }: {
       <Tabs.List className="flex border-b border-texto" aria-label="Painel lateral">
         {(['conversa', 'pessoas'] as const).map((a) => (
           <Tabs.Trigger key={a} value={a}
-            className={`min-h-10 flex-1 border-0 font-mono text-[11px] font-bold tracking-[0.04em] uppercase [&+&]:border-l [&+&]:border-texto ${aba === a ? 'bg-texto text-superficie' : 'bg-transparent text-texto-fraco hover:bg-superficie-alta'}`}>
+            className={`min-h-10 flex-1 border-0 font-mono text-[12px] font-bold tracking-[0.04em] uppercase [&+&]:border-l [&+&]:border-texto ${aba === a ? 'bg-texto text-superficie' : 'bg-transparent text-texto-fraco hover:bg-superficie-alta'}`}>
             {a === 'conversa' ? <>Conversa · {sala}<SeloNovas n={novas} /></> : `Pessoas · ${pessoas.filter((p) => p.online).length} on`}
           </Tabs.Trigger>
         ))}
@@ -1153,8 +1153,8 @@ const Mensagem = memo(function Mensagem({ m }: { m: ChatMessage }) {
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="flex items-baseline gap-2">
           <b className="text-[14px]">{m.who}</b>
-          {m.mine && <span className="rotulo border border-texto px-1 text-[11px] text-texto">você</span>}
-          <span className="rotulo text-[11px]">{m.hora}</span>
+          {m.mine && <span className="rotulo border border-texto px-1 text-[12px] text-texto">você</span>}
+          <span className="rotulo text-[12px]">{m.hora}</span>
         </span>
         <span className="text-[14px] leading-[1.45] break-words">
           {partesComLinks(m.text).map((p, i) => p.link ? (

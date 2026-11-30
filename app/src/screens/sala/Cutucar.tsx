@@ -62,7 +62,7 @@ export function Cutucar({ ancora, alvo, eu, servidor, somDesligado, onFechar, on
           {typeof estado === 'object' && <p role="alert" className="m-0 text-[13px] font-bold text-perigo">{estado.erro}</p>}
         </div>
         <div className="flex items-center gap-2 border-t border-borda p-3">
-          <span className="rotulo mr-auto text-[11px] leading-tight">
+          <span className="rotulo mr-auto text-[12px] leading-tight">
             {espera > 0 ? `Pode cutucar de novo em ${espera} s` : 'Uma cutucada a cada 30 s para a mesma pessoa'}
           </span>
           <button type="button" className="btn btn-sm" onClick={onFechar}>Cancelar</button>
