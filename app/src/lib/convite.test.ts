@@ -27,7 +27,7 @@ test('allows http only on the home network', () => {
 
 test('accepts the porteiro user in snake_case', () => {
   expect(lerUsuario({ id: 7, nome: 'Rafa', papel: 'admin', avatar_url: '/media/a.webp', tema_perfil: 'noite', bio: null })).toEqual({
-    id: '7', nome: 'Rafa', papel: 'admin', avatar: '/media/a.webp', banner: null, bio: '', tema: 'noite', cor: null,
+    id: '7', nome: 'Rafa', papel: 'admin', avatar: '/media/a.webp', banner: null, bio: '', tema: 'noite', cor: null, convidadoAte: null,
   });
   expect(lerUsuario({ id: 'x', nome: 'y', papel: 'root', tema: 'neon' })).toMatchObject({ papel: 'membro', tema: 'papel' });
 });
