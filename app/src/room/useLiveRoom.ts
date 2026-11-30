@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { SEM_RESPOSTA, textoMotivo, type AmostraDiagnostico } from '../lib/diagnostico';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -91,6 +92,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
   const nomeVendo = useRef<string | null>(null);
   const publicarOuveRef = useRef<() => void>(() => undefined);
   const publicarMinimizadaRef = useRef<(forcar?: boolean) => void>(() => undefined);
+  const diagnosticos = useRef(new Map<string, { ok(a: AmostraDiagnostico[]): void; erro(motivo: string): void }>());
   /** The sender of this screen says its game is minimized: the frozen last frame is expected, not a failure. */
   const telaMinimizada = (owner: string) => roomRef.current?.remoteParticipants.get(owner)?.attributes?.[ATRIBUTO_TELA_MINIMIZADA] === '1';
   /** Video may come in: window visible and bad internet mode off. */
@@ -173,7 +175,13 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     const unsubscribe = listen<StreamEvent>('stackcall-stream', ({ payload }) => {
       const current = native.current;
       if (current?.id !== payload.id) return;
-      if (payload.event === 'error' || payload.event === 'stopped') {
+      if (payload.event === 'diagnostico' || payload.event === 'diagnostico_erro') {
+        const espera = payload.pedido ? diagnosticos.current.get(payload.pedido) : undefined;
+        if (!espera) return;
+        if (payload.event === 'diagnostico') espera.ok(payload.amostras ?? []);
+        else espera.erro(textoMotivo(payload.motivo ?? ''));
+      } else if (payload.event === 'error' || payload.event === 'stopped') {
+        for (const espera of [...diagnosticos.current.values()]) espera.erro(textoMotivo('encerrado'));
         native.current = null;
         onPresenceChange?.();
         if (payload.event === 'error') setStreamError(payload.reason ?? 'O núcleo de transmissão foi encerrado.');
@@ -898,6 +906,21 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
       }
     },
     clearStreamError: () => setStreamError(undefined),
+    diagnosticar: native.current?.ready ? () => {
+      const id = native.current!.id;
+      const pedido = crypto.randomUUID();
+      return new Promise<AmostraDiagnostico[]>((resolve, reject) => {
+        // shortcut: 30 s without an answer gives up; the core normally answers in about 5 s.
+        const prazo = setTimeout(() => fim(() => reject(new Error(SEM_RESPOSTA))), 30_000);
+        const fim = (f: () => void) => {
+          if (!diagnosticos.current.delete(pedido)) return;
+          clearTimeout(prazo);
+          f();
+        };
+        diagnosticos.current.set(pedido, { ok: (a) => fim(() => resolve(a)), erro: (m) => fim(() => reject(new Error(m))) });
+        invoke('diagnosticar_transmissao', { id, pedido }).catch((e: unknown) => fim(() => reject(new Error(textoMotivo(String(e))))));
+      });
+    } : undefined,
     setRedeRuim: (on) => {
       redeRuimRef.current = on;
       salvarPreferencias({ redeRuim: on });

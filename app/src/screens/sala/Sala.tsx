@@ -31,6 +31,7 @@ import type { ComSala } from '../Room';
 import { Cutucar } from './Cutucar';
 import { MenuPessoa } from './MenuPessoa';
 import { navegarMenu, Popover, type Ancora } from './Popover';
+import { PainelDiagnostico } from './Diagnostico';
 
 /**
  * The room (0.5 interface, docs/design/v05-interface.md section 4 and docs/design/v05/index.html).
@@ -53,6 +54,7 @@ type Painel =
   | { tipo: 'mais'; ancora: Ancora }
   | { tipo: 'sala'; ancora: Ancora }
   | { tipo: 'convidar'; ancora: Ancora }
+  | { tipo: 'diagnostico'; ancora: Ancora }
   | null;
 
 export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reconexao: Reconexao; onRetry(): void }) {
@@ -383,6 +385,8 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
               ...(nucleo ? [{ t: 'Mostrar ou esconder a janela quem fala', f: alternarQuemFala, i: 'pessoa' as const }] : []),
               { t: 'Teste de rede e microfone', f: props.onConfig, i: 'ajustes' as const },
               ...(podeTransmitir ? [{ t: 'Entrar no ar com outra fonte', f: abrirGoLive, i: 'tela' as const, off: !conectada || imLive }] : []),
+              // Discreet, for whoever streams natively: numbers to investigate stutters (lib/diagnostico.ts).
+              ...(model.diagnosticar ? [{ t: 'Diagnóstico da transmissão', f: () => setPainel({ tipo: 'diagnostico', ancora: painel.ancora }), i: 'rede' as const }] : []),
             ].map((o) => (
               <button key={o.t} type="button" role="menuitem" aria-disabled={o.off || undefined}
                 onClick={o.off ? undefined : () => { setPainel(null); o.f(); }}
@@ -392,6 +396,10 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
             ))}
           </div>
         </Popover>
+      )}
+
+      {painel?.tipo === 'diagnostico' && model.diagnosticar && (
+        <PainelDiagnostico ancora={painel.ancora} diagnosticar={model.diagnosticar} onFechar={() => setPainel(null)} />
       )}
 
       {goLive && (
