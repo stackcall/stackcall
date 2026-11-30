@@ -59,12 +59,18 @@ export type ConfigReplay = {
   kbps?: number;
   encoder?: 'auto' | 'qsv' | 'nvenc' | 'amf';
 };
+/**
+ * What the replay really records (contract with the core): `local` is my screen out of the air
+ * (where the 720p setting applies); `transmissao` reuses my live stream as it is. `duracao` in seconds.
+ */
+export type Efetivo = { origem: 'local' | 'transmissao'; codec: 'h264' | 'av1'; largura: number; altura: number; fps: number; duracao: number } | null;
 export type EventoReplay =
-  | { event: 'state'; ativo: boolean }
-  | { event: 'saved'; caminho: string; duracao: number; tamanho: number }
+  | { event: 'state'; ativo: boolean; efetivo?: Efetivo }
+  | { event: 'saved'; caminho: string; duracao: number; tamanho: number; efetivo?: Efetivo }
   | { event: 'error'; motivo: string };
 
 let falsoAtivo = false;
+const efetivoFalso = (): Efetivo => (falsoAtivo ? { origem: 'local', codec: 'h264', largura: 1280, altura: 720, fps: 30, duracao: 60 } : null);
 const ouvintesFalsos = new Set<(e: EventoReplay) => void>();
 const emitirFalso = (e: EventoReplay) => ouvintesFalsos.forEach((f) => f(e));
 
@@ -73,15 +79,19 @@ export const replay = {
     if (web()) return;
     if (!falso()) return invoke<void>('replay_definir', { config });
     falsoAtivo = config !== null;
-    emitirFalso({ event: 'state', ativo: falsoAtivo });
+    emitirFalso({ event: 'state', ativo: falsoAtivo, efetivo: efetivoFalso() });
   },
   atual: (): Promise<boolean> => (web() ? Promise.resolve(false) : falso() ? Promise.resolve(falsoAtivo) : invoke<boolean>('replay_atual')),
+  /** On or off and what it really records now (quality, codec, seconds, from the screen or the stream). */
+  detalhado: (): Promise<{ ativo: boolean; efetivo: Efetivo }> => (web() ? Promise.resolve({ ativo: false, efetivo: null })
+    : falso() ? Promise.resolve({ ativo: falsoAtivo, efetivo: efetivoFalso() })
+      : invoke<{ ativo: boolean; efetivo: Efetivo }>('replay_atual', { detalhado: true })),
   /** The MP4 arrives later in the `saved` event. */
   salvar: async () => {
     if (web()) throw new Error('Clipes só no app do Windows.');
     if (!falso()) return invoke<void>('replay_salvar');
     if (!falsoAtivo) throw new Error('O replay está desligado.');
-    emitirFalso({ event: 'saved', caminho: `C:\\Users\\voce\\Videos\\Stackcall\\clipe-${Date.now()}.mp4`, duracao: 60, tamanho: 40e6 });
+    emitirFalso({ event: 'saved', caminho: `C:\\Users\\voce\\Videos\\Stackcall\\clipe-${Date.now()}.mp4`, duracao: 60, tamanho: 40e6, efetivo: efetivoFalso() });
   },
   /**
    * Whether my microphone is really open (mute, deafen, push to talk, leaving the room) and which one:

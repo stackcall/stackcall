@@ -4,7 +4,8 @@ import { Faixa } from '../../components/Faixa';
 import { Icone } from '../../components/Icone';
 import { QuemFalaLista } from '../../components/QuemFalaLista';
 import { falar, fraseCutucada, vozPortugues } from '../../lib/cutucar';
-import { LARGURA_FALANTES, nucleo } from '../../lib/nucleo';
+import { LARGURA_FALANTES, nucleo, replay, type Efetivo } from '../../lib/nucleo';
+import { descreverEfetivo, qualidadeDe } from '../../lib/replayTexto';
 import { usePreferencias, type PosicaoQuemFala } from '../../lib/preferencias';
 import { ESTADO_EXEMPLO } from '../../lib/quemfala';
 import { lerAtalhos } from '../../lib/atalhos';
@@ -37,9 +38,22 @@ export function PaginaPerfil({ eu, destaque, onEditar }: Pagina & { eu: Usuario 
   );
 }
 
+/** What the replay records right now, from the core (replay_atual detalhado, then each "state"). */
+function useReplayEfetivo() {
+  const [efetivo, setEfetivo] = useState<Efetivo | undefined>(undefined);
+  useEffect(() => {
+    let vivo = true;
+    void replay.detalhado().then((r) => vivo && setEfetivo(r.ativo ? r.efetivo : null), () => vivo && setEfetivo(null));
+    const parar = replay.aoEvento((e) => { if (e.event === 'state') setEfetivo(e.ativo ? e.efetivo ?? null : null); });
+    return () => { vivo = false; parar(); };
+  }, []);
+  return efetivo;
+}
+
 /** Você > Clipes e replay. */
 export function PaginaClipes({ destaque }: Pagina) {
   const [p, mudar] = usePreferencias();
+  const efetivo = useReplayEfetivo();
   const tecla = lerAtalhos().teclas;
   return (
     <>
@@ -57,8 +71,18 @@ export function PaginaClipes({ destaque }: Pagina) {
         <Segmento rotulo="Quanto tempo guardar" valor={p.replaySegundos} opcoes={[[30, '30 s'], [60, '60 s'], [120, '120 s']]} onMudar={(replaySegundos) => mudar({ replaySegundos })} />
       </Linha>
       <Linha ajuste="replay-qualidade" titulo="Qualidade do clipe" destaque={destaque === 'replay-qualidade'}
-        descricao="Igual à transmissão guarda o que você manda; 720p ocupa menos e pesa menos na placa.">
-        <Segmento rotulo="Qualidade do clipe" valor={p.replayQualidade} opcoes={[['transmissao', 'Igual à transmissão'], ['720p', '720p']]} onMudar={(replayQualidade) => mudar({ replayQualidade })} />
+        descricao="O 720p vale só quando o replay grava a sua tela fora do ar: ocupa menos e pesa menos na placa. No ar, o clipe sai igual à transmissão.">
+        <div className="flex flex-col items-end gap-2">
+          <Segmento rotulo="Qualidade do clipe" valor={p.replayQualidade} opcoes={[['transmissao', 'Igual à transmissão'], ['720p', '720p']]} onMudar={(replayQualidade) => mudar({ replayQualidade })} />
+          {p.replayQualidade === '720p' && efetivo?.origem === 'transmissao' && (
+            <p role="note" className="m-0 max-w-[40ch] text-right text-[13px]">Você está no ar: este clipe sai em {qualidadeDe(efetivo)}, igual à transmissão.</p>
+          )}
+        </div>
+      </Linha>
+      <Linha ajuste="replay-agora" titulo="Gravando agora" destaque={destaque === 'replay-agora'}
+        descricao="O que o núcleo guarda neste momento: qualidade, codec, quantos segundos e de onde.">
+        {efetivo === undefined ? <span className="skeleton block h-6 w-[220px]" aria-label="Carregando" />
+          : <span role="status" className={`font-mono text-[13px] ${efetivo ? 'font-bold' : 'text-texto-fraco'}`}>{descreverEfetivo(efetivo)}</span>}
       </Linha>
       <Linha ajuste="replay-pasta" titulo="Pasta dos clipes" destaque={destaque === 'replay-pasta'}
         descricao="O núcleo grava os clipes sempre aqui. Abra pela galeria de Clipes, no topo.">
