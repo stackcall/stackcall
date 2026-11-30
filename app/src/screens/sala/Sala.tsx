@@ -834,9 +834,19 @@ function TelaGrade({ model, stream, comSom }: { model: RoomModel & RoomActions; 
 }
 
 /** In the grid the chat shrinks to a 44 px strip with the count of new messages. */
+/** Messages that arrived while the chat was not open; opening it clears the count. */
+export function useNovas(total: number, aberta: boolean) {
+  const [base, setBase] = useState(total);
+  useEffect(() => { if (aberta) setBase(total); }, [aberta, total]);
+  return aberta ? 0 : Math.max(0, total - base);
+}
+
+/** The count on the Conversa tab: a red block, read as "N novas". */
+const SeloNovas = ({ n }: { n: number }) => n > 0
+  ? <b className="ml-1.5 bg-destaque px-1.5 py-0.5 font-mono text-[11px] text-sobre-destaque">{n}<span className="sr-only"> novas</span></b> : null;
+
 function ConversaFina({ chat, onAbrir }: { chat: ChatMessage[]; onAbrir(): void }) {
-  const [base] = useState(chat.length);
-  const novas = Math.max(0, chat.length - base);
+  const novas = useNovas(chat.length, false);
   return (
     <button type="button" onClick={onAbrir} aria-label={`Abrir conversa${novas ? `, ${novas} novas` : ''}`}
       className="janela flex flex-col items-center gap-3 border-texto pt-3 hover:bg-superficie-alta">
@@ -1052,6 +1062,7 @@ function SalaCompacta({ sala, linha, model, stage, others, porId, pessoas, salas
   onCartao(id: string): void; onAmigo(id: string, sim: boolean): void; onMenuSala(el: HTMLElement): void; onMenuPessoa(id: string, ancora: Ancora): void; voce: ReactNode;
 }) {
   const [aba, setAba] = useState<'sala' | 'conversa' | 'servidor'>('sala');
+  const novas = useNovas(model.chat.length, aba === 'conversa');
   const abas = [
     { id: 'sala' as const, rotulo: `Na sala · ${others.length + 1}` },
     { id: 'conversa' as const, rotulo: 'Conversa' },
@@ -1084,7 +1095,7 @@ function SalaCompacta({ sala, linha, model, stage, others, porId, pessoas, salas
           {abas.map((a) => (
             <button key={a.id} type="button" role="tab" aria-selected={aba === a.id} onClick={() => setAba(a.id)}
               className={`min-h-11 flex-1 border-0 px-1 font-mono text-[11px] font-bold tracking-[0.04em] uppercase [&+&]:border-l [&+&]:border-texto ${aba === a.id ? 'bg-texto text-superficie' : 'bg-transparent text-texto-fraco'}`}>
-              {a.rotulo}
+              {a.rotulo}{a.id === 'conversa' && <SeloNovas n={novas} />}
             </button>
           ))}
         </div>
@@ -1109,13 +1120,14 @@ function Lateral({ sala, model, pessoas, salas, eu, onCartao, onAmigo }: {
   sala: string; model: RoomModel & RoomActions; pessoas: Pessoa[]; salas: Sala[]; eu: Usuario; onCartao(id: string): void; onAmigo(id: string, sim: boolean): void;
 }) {
   const [aba, setAba] = useState<'conversa' | 'pessoas'>('conversa');
+  const novas = useNovas(model.chat.length, aba === 'conversa');
   return (
     <aside className="janela flex min-h-0 flex-col" aria-label={aba === 'conversa' ? 'Conversa da sala' : 'Pessoas do servidor'}>
       <div className="flex border-b border-texto" role="tablist" aria-label="Painel lateral">
         {(['conversa', 'pessoas'] as const).map((a) => (
           <button key={a} type="button" role="tab" aria-selected={aba === a} onClick={() => setAba(a)}
             className={`min-h-10 flex-1 border-0 font-mono text-[11px] font-bold tracking-[0.04em] uppercase [&+&]:border-l [&+&]:border-texto ${aba === a ? 'bg-texto text-superficie' : 'bg-transparent text-texto-fraco hover:bg-superficie-alta'}`}>
-            {a === 'conversa' ? `Conversa · ${sala}` : `Pessoas · ${pessoas.filter((p) => p.online).length} on`}
+            {a === 'conversa' ? <>Conversa · {sala}<SeloNovas n={novas} /></> : `Pessoas · ${pessoas.filter((p) => p.online).length} on`}
           </button>
         ))}
       </div>
