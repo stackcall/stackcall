@@ -1,0 +1,276 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { isTauri } from '@tauri-apps/api/core';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { Cabecalho } from '../../components/Controles';
+import { Faixa } from '../../components/Faixa';
+import { dataCurta, usadoEm } from '../../lib/aparelhos';
+import { LOGIN_PATTERN, SENHA_MIN, normalizarLogin } from '../../lib/conta';
+import { FalhaPasskey, criarPasskey, nomePasskey, passkeySuportada } from '../../lib/passkey';
+import { ApiError, type PasskeyConta, type Servidor, type Usuario } from '../../lib/servidor';
+
+const textoDe = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/**
+ * Configurações › Segurança (docs/specs/conta.md): login, passkeys and password. The desktop
+ * WebView cannot use passkeys (it is not the server's origin), so it lists and removes them and
+ * sends the person to the web app to create one.
+ */
+export function PaginaSeguranca({ servidor, onEu }: { servidor: Servidor; onEu?(u: Usuario): void }) {
+  const [eu, setEu] = useState<Usuario | null>(null);
+  const [passkeys, setPasskeys] = useState<PasskeyConta[] | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+
+  const carregar = () => {
+    setErro(null);
+    Promise.all([servidor.eu(), servidor.passkeys()]).then(([u, p]) => {
+      setEu(u);
+      setPasskeys(p);
+      onEu?.(u);
+    }, (e: unknown) => setErro(textoDe(e)));
+  };
+  useEffect(carregar, [servidor]);
+
+  return (
+    <>
+      <Cabecalho rotulo="Você" titulo="Segurança">
+        Como você entra na sua conta. Com uma passkey, o aparelho confirma que é você pela digital, pelo rosto ou pelo PIN, e não há senha para vazar.
+      </Cabecalho>
+      {erro && <Faixa acoes={[{ rotulo: 'Tentar de novo', onClick: carregar }]} onFechar={() => setErro(null)}>Não deu para ler a sua conta. {erro}</Faixa>}
+      {!eu || !passkeys ? (
+        !erro && <div className="flex flex-col gap-3" aria-busy="true" aria-label="Carregando a segurança"><div className="skeleton h-[120px]" /><div className="skeleton h-[160px]" /></div>
+      ) : (
+        <>
+          <SecaoUsuario servidor={servidor} login={eu.login ?? null} onMudou={carregar} />
+          <SecaoPasskeys servidor={servidor} lista={passkeys} temSenha={!!eu.temSenha} onMudou={carregar} />
+          <SecaoSenha servidor={servidor} temSenha={!!eu.temSenha} temLogin={!!eu.login} temPasskey={passkeys.length > 0} onMudou={carregar} />
+        </>
+      )}
+    </>
+  );
+}
+
+function SecaoUsuario({ servidor, login, onMudou }: { servidor: Servidor; login: string | null; onMudou(): void }) {
+  const [editando, setEditando] = useState(false);
+  const [valor, setValor] = useState(login ?? '');
+  const [erro, setErro] = useState<string>();
+  const [ocupado, setOcupado] = useState(false);
+
+  async function salvar(e: FormEvent) {
+    e.preventDefault();
+    const novo = normalizarLogin(valor);
+    if (!LOGIN_PATTERN.test(novo)) return setErro('Use de 3 a 24 letras minúsculas, números, ponto, hífen ou sublinhado.');
+    setOcupado(true);
+    setErro(undefined);
+    try {
+      await servidor.definirLogin(novo);
+      setEditando(false);
+      onMudou();
+    } catch (err) {
+      // Signed in: saying the login is taken does not reveal anything to a stranger.
+      setErro(err instanceof ApiError && err.status === 409 ? 'Este usuário já existe. Escolha outro.' : textoDe(err));
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  return (
+    <section data-ajuste="seguranca-usuario" className="janela flex flex-col" aria-labelledby="usuario-titulo">
+      <h2 id="usuario-titulo" className="barra m-0">Usuário</h2>
+      <div className="flex flex-col gap-3 p-4">
+        {editando ? (
+          <form onSubmit={salvar} className="flex flex-col gap-2">
+            <label htmlFor="novo-login" className="font-bold">Usuário para entrar</label>
+            <div className="flex flex-wrap gap-2">
+              <input id="novo-login" className="campo min-w-0 flex-1 basis-[200px]" value={valor} onChange={(e) => setValor(e.target.value)} autoComplete="username"
+                autoCapitalize="none" spellCheck={false} maxLength={24} autoFocus aria-invalid={!!erro} aria-describedby="login-ajuda" />
+              <button type="submit" className="btn btn-prim" disabled={ocupado || !valor.trim()}>{ocupado ? 'Salvando…' : 'Salvar'}</button>
+              <button type="button" className="btn btn-fant" disabled={ocupado} onClick={() => { setEditando(false); setErro(undefined); setValor(login ?? ''); }}>Cancelar</button>
+            </div>
+            <span id="login-ajuda" className={`text-[13px] ${erro ? 'text-perigo' : 'text-texto-fraco'}`} role={erro ? 'alert' : undefined}>
+              {erro ?? 'De 3 a 24 letras minúsculas, números, ponto, hífen ou sublinhado. O seu nome na sala continua o mesmo.'}
+            </span>
+          </form>
+        ) : (
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              {login ? <b className="font-mono text-[16px] break-all">@{login}</b> : <b>Sem usuário</b>}
+              <span className="text-[13px] text-texto-fraco">{login ? 'É o que você digita para entrar com senha.' : 'Crie um usuário para poder entrar com senha.'}</span>
+            </div>
+            <button type="button" className="btn" onClick={() => setEditando(true)}>{login ? 'Trocar usuário' : 'Criar usuário'}</button>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function SecaoPasskeys({ servidor, lista, temSenha, onMudou }: { servidor: Servidor; lista: PasskeyConta[]; temSenha: boolean; onMudou(): void }) {
+  const [erro, setErro] = useState<string>();
+  const [ocupado, setOcupado] = useState(false);
+  const [confirma, setConfirma] = useState<string | null>(null);
+  const desktop = isTauri();
+  const web = `${servidor.url.replace(/\/+$/, '')}/app/`;
+
+  async function adicionar() {
+    setOcupado(true);
+    setErro(undefined);
+    try {
+      const credencial = await criarPasskey(await servidor.opcoesPasskey());
+      await servidor.registrarPasskey(credencial, nomePasskey());
+      onMudou();
+    } catch (e) {
+      if (!(e instanceof FalhaPasskey && e.motivo === 'cancelada')) setErro(textoDe(e));
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function remover(id: string) {
+    setOcupado(true);
+    setErro(undefined);
+    try {
+      await servidor.removerPasskey(id);
+      setConfirma(null);
+      onMudou();
+    } catch (e) {
+      setErro(e instanceof ApiError && e.status === 409 ? 'Esta é a sua única forma de entrar. Crie uma senha ou outra passkey antes de remover.' : textoDe(e));
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  return (
+    <section data-ajuste="seguranca-passkeys" className="janela flex flex-col" aria-labelledby="passkeys-titulo">
+      <h2 id="passkeys-titulo" className="barra m-0">Passkeys<span className="ml-auto font-medium">{lista.length}</span></h2>
+      <div className="flex flex-col gap-3 p-4">
+        {lista.length ? (
+          <ul aria-label="Suas passkeys" className="m-0 flex list-none flex-col p-0">
+            {lista.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-borda py-2 first:border-t-0 first:pt-0">
+                <div className="flex min-w-0 flex-1 basis-[220px] flex-col gap-0.5">
+                  <b className="break-words">{p.nome}</b>
+                  <span className="text-[13px] text-texto-fraco">Criada em {dataCurta(p.criadoEm)} · último uso: {p.ultimoUso ? usadoEm(p.ultimoUso) : 'nunca'}</span>
+                </div>
+                {confirma === p.id ? (
+                  <span className="flex flex-wrap gap-2">
+                    <button type="button" className="btn border-perigo text-perigo" disabled={ocupado} onClick={() => void remover(p.id)}>Confirmar remoção</button>
+                    <button type="button" className="btn btn-fant" disabled={ocupado} onClick={() => setConfirma(null)}>Cancelar</button>
+                  </span>
+                ) : (
+                  <button type="button" className="btn" aria-label={`Remover a passkey ${p.nome}`} onClick={() => { setConfirma(p.id); setErro(undefined); }}>Remover</button>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="m-0 text-[14px] text-texto-fraco">Nenhuma passkey ainda.{temSenha ? '' : ' Sem passkey nem senha, você só entra por este aparelho.'}</p>
+        )}
+        {erro && <p role="alert" className="m-0 text-perigo">{erro}</p>}
+        {desktop ? (
+          <div className="flex flex-col gap-1.5">
+            <button type="button" className="btn self-start" onClick={() => void openUrl(web).catch(() => undefined)}>Criar passkey no navegador</button>
+            <span className="text-[13px] text-texto-fraco">O app do PC não guarda passkey. No navegador, vá em Configurações › Segurança.</span>
+          </div>
+        ) : passkeySuportada() ? (
+          <button type="button" className={`btn self-start ${lista.length ? '' : 'btn-prim'}`} disabled={ocupado} onClick={() => void adicionar()}>
+            {ocupado ? 'Esperando a passkey…' : 'Adicionar passkey'}
+          </button>
+        ) : (
+          <p className="m-0 text-[14px] text-texto-fraco">Este navegador não tem passkey. Abra o Stackcall em outro navegador ou no celular para criar uma.</p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function SecaoSenha({ servidor, temSenha, temLogin, temPasskey, onMudou }: {
+  servidor: Servidor; temSenha: boolean; temLogin: boolean; temPasskey: boolean; onMudou(): void;
+}) {
+  const [modo, setModo] = useState<'ver' | 'definir' | 'remover'>('ver');
+  const [atual, setAtual] = useState('');
+  const [nova, setNova] = useState('');
+  const [mostrar, setMostrar] = useState(false);
+  const [erro, setErro] = useState<string>();
+  const [feito, setFeito] = useState('');
+  const [ocupado, setOcupado] = useState(false);
+
+  const fechar = () => {
+    setModo('ver');
+    setAtual('');
+    setNova('');
+    setErro(undefined);
+  };
+
+  async function enviar(e: FormEvent) {
+    e.preventDefault();
+    if (modo === 'definir' && nova.length < SENHA_MIN) return setErro(`A senha precisa de pelo menos ${SENHA_MIN} caracteres.`);
+    setOcupado(true);
+    setErro(undefined);
+    try {
+      if (modo === 'remover') await servidor.removerSenha(atual);
+      else await servidor.definirSenha(nova, temSenha ? atual : undefined);
+      setFeito(modo === 'remover' ? 'Senha removida. Você entra com a passkey.' : temSenha ? 'Senha trocada.' : 'Senha criada.');
+      fechar();
+      onMudou();
+    } catch (err) {
+      setErro(err instanceof ApiError && err.status === 403 ? 'A senha atual não confere.' : textoDe(err));
+      setAtual('');
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  return (
+    <section data-ajuste="seguranca-senha" className="janela flex flex-col" aria-labelledby="senha-titulo">
+      <h2 id="senha-titulo" className="barra m-0">Senha</h2>
+      <div className="flex flex-col gap-3 p-4">
+        {modo === 'ver' ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex min-w-0 flex-1 basis-[220px] flex-col gap-0.5">
+              <b>{temSenha ? 'Senha criada' : 'Sem senha'}</b>
+              <span className="text-[13px] text-texto-fraco">
+                {temSenha ? 'Serve para entrar onde não há passkey.' : temLogin ? 'Opcional. Serve para entrar onde não há passkey, como o app do PC.' : 'Opcional. Para entrar com senha, crie também um usuário.'}
+              </span>
+            </div>
+            <span className="flex flex-wrap gap-2">
+              <button type="button" className="btn" onClick={() => { setModo('definir'); setFeito(''); }}>{temSenha ? 'Trocar senha' : 'Criar senha'}</button>
+              {temSenha && temPasskey && <button type="button" className="btn btn-fant" onClick={() => { setModo('remover'); setFeito(''); }}>Remover senha</button>}
+            </span>
+          </div>
+        ) : (
+          <form onSubmit={enviar} className="flex flex-col gap-3" aria-label={modo === 'remover' ? 'Remover senha' : temSenha ? 'Trocar senha' : 'Criar senha'}>
+            {(temSenha || modo === 'remover') && (
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="senha-atual" className="font-bold">Senha atual</label>
+                <input id="senha-atual" type={mostrar ? 'text' : 'password'} className="campo" value={atual} onChange={(e) => setAtual(e.target.value)}
+                  autoComplete="current-password" required autoFocus />
+              </div>
+            )}
+            {modo === 'definir' && (
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="senha-nova" className="font-bold">{temSenha ? 'Senha nova' : 'Senha'}</label>
+                <input id="senha-nova" type={mostrar ? 'text' : 'password'} className="campo" value={nova} onChange={(e) => setNova(e.target.value)}
+                  autoComplete="new-password" required minLength={SENHA_MIN} autoFocus={!temSenha} aria-describedby="senha-regra" />
+                <span id="senha-regra" className="text-[13px] text-texto-fraco">
+                  Pelo menos {SENHA_MIN} caracteres ({Math.min(nova.length, SENHA_MIN)} de {SENHA_MIN}). Uma frase que só você conhece funciona bem.
+                </span>
+              </div>
+            )}
+            <label className="flex min-h-11 items-center gap-2 text-[14px]">
+              <input type="checkbox" checked={mostrar} onChange={(e) => setMostrar(e.target.checked)} className="size-4" />Mostrar senha
+            </label>
+            {modo === 'remover' && <p className="m-0 text-[14px]">Depois de remover, você só entra com a passkey ou pelo navegador.</p>}
+            {erro && <p role="alert" className="m-0 text-perigo">{erro}</p>}
+            <div className="flex flex-wrap gap-2">
+              <button type="submit" className={`btn ${modo === 'remover' ? 'border-perigo text-perigo' : 'btn-prim'}`} disabled={ocupado}>
+                {ocupado ? 'Salvando…' : modo === 'remover' ? 'Remover senha' : temSenha ? 'Trocar senha' : 'Criar senha'}
+              </button>
+              <button type="button" className="btn btn-fant" disabled={ocupado} onClick={fechar}>Cancelar</button>
+            </div>
+          </form>
+        )}
+        {feito && <p role="status" className="m-0 text-[14px]">{feito}</p>}
+      </div>
+    </section>
+  );
+}

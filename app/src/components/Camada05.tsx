@@ -6,7 +6,7 @@ import { receberCutucada } from '../lib/cutucar';
 import { cutucadasPendentes, somSilenciado } from '../lib/cutucadas';
 import { salvarPreferencias } from '../lib/preferencias';
 import { aoAbrir, itensSala, type ItemPaleta } from '../lib/paleta';
-import type { Pessoa, Sala, Servidor, Usuario } from '../lib/servidor';
+import { ehConvidado, type Pessoa, type Sala, type Servidor, type Usuario } from '../lib/servidor';
 import { useTema } from '../lib/tema';
 
 /**
@@ -46,7 +46,7 @@ export function Camada05({ servidor, eu, pessoas, salas, sala, onSala, onConfig,
 
   const itens = (): ItemPaleta[] => {
     const admin = eu?.papel === 'dono' || eu?.papel === 'admin';
-    const paginas = paginasVisiveis(!!(servidor && eu), admin);
+    const paginas = paginasVisiveis(!!(servidor && eu), admin, ehConvidado(eu));
     const grupo = (id: PaginaId) => GRUPOS.find((g) => g.id === paginaDe(id).grupo)?.rotulo ?? '';
     const abrirPagina = (id: PaginaId) => () => onConfig(id);
     return [

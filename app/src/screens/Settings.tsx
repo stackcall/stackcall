@@ -11,7 +11,8 @@ import { Icone } from '../components/Icone';
 import { Faixa } from '../components/Faixa';
 import { Cabecalho, Segmento } from '../components/Controles';
 import { probeMachine } from '../lib/sidecar';
-import type { Convite, Dorme, Pessoa, Sala, Servidor, Usuario } from '../lib/servidor';
+import { ehConvidado, type Convite, type Dorme, type Pessoa, type Sala, type Servidor, type Usuario } from '../lib/servidor';
+import { PaginaSeguranca } from './config/Seguranca';
 import { escolherServidor, lerServidores, servidorAtual } from '../lib/servidores';
 import { buscarAjustes, caminhoDe, GRUPOS, paginasVisiveis, type Ajuste, type PaginaId } from '../lib/buscaConfig';
 import { SecaoAparencia, SecaoPreferencias } from './Preferencias';
@@ -55,6 +56,8 @@ type Props = {
   onSair(): void;
   onTrocar(url: string): void;
   onColarConvite(): void;
+  /** Login, password or passkeys changed: App keeps the fresh `eu` (the "Proteja sua conta" strip reads it). */
+  onEu?(u: Usuario): void;
 };
 
 /**
@@ -64,7 +67,7 @@ type Props = {
 export function Settings(props: Props) {
   const admin = props.eu?.papel === 'dono' || props.eu?.papel === 'admin';
   const comServidor = !!(props.servidor && props.eu);
-  const visiveis = paginasVisiveis(comServidor, admin);
+  const visiveis = paginasVisiveis(comServidor, admin, ehConvidado(props.eu));
   // The server may still be loading: keep the wish and fall back below until the page is visible.
   const [pagina, setPagina] = useState<PaginaId>(props.pagina ?? 'perfil');
   const [busca, setBusca] = useState('');
@@ -147,6 +150,7 @@ export function Settings(props: Props) {
               {atual === 'perfil' && <PaginaPerfil eu={props.eu} destaque={destaque} onEditar={props.onPerfil} />}
               {atual === 'voz' && <SecaoPreferencias servidorUrl={props.servidor?.url ?? null} destaque={destaque} />}
               {atual === 'celular' && <PaginaCelular servidor={props.servidor} onAparelhos={() => abrir('aparelhos')} />}
+              {atual === 'seguranca' && props.servidor && <PaginaSeguranca servidor={props.servidor} onEu={props.onEu} />}
               {atual === 'aparelhos' && <PaginaAparelhos servidor={props.servidor} />}
               {atual === 'atalhos' && <SecaoAtalhos />}
               {atual === 'clipes' && <PaginaClipes destaque={destaque} />}
