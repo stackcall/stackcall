@@ -15,7 +15,7 @@ export type Tarefa = {
   linhas: Linha[];
   apelidos: string[];
   /** Settings page that does it; the button shows only when the page is visible to this person. */
-  destino?: { rotulo: string; pagina: PaginaId };
+  destino?: { rotulo: string; pagina: PaginaId; so?: Plataforma };
   /** Shows the "Baixar o app para Windows" link outside the Windows app. */
   baixar?: boolean;
 };
@@ -68,7 +68,8 @@ export const TAREFAS: Tarefa[] = [
       { quando: 'todos', texto: 'Quem entrou como convidado assiste e fala, mas não transmite.' },
     ],
     apelidos: ['transmitir', 'compartilhar tela', 'compartilhar', 'live', 'stream', 'ao vivo', 'mostrar a tela'],
-    destino: { rotulo: 'Testar a placa', pagina: 'sobre' },
+    // The GPU test exists only in the Windows app (the Sobre page itself shows on the web too).
+    destino: { rotulo: 'Testar a placa', pagina: 'sobre', so: 'app' },
     baixar: true,
   },
   {

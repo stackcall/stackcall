@@ -12,12 +12,12 @@ export function PaginaAjuda({ visiveis, destaque, onAbrir }: { visiveis: readonl
   return (
     <>
       <Cabecalho rotulo={`App · ${onde}`} titulo="Como usar">
-        O que dá para fazer e onde fica, {onde}. {plataforma === 'celular' ? 'Procure também pela busca de Configurações.' : `Procure também pela busca acima ou com ${teclaPaleta()}.`}
+        O que dá para fazer e onde fica, {onde}. {plataforma === 'celular' ? 'Procure também pela busca de Configurações.' : `Procure também pela busca de Configurações ou com ${teclaPaleta()}.`}
       </Cabecalho>
       <div className="grid grid-cols-2 gap-3 max-[900px]:grid-cols-1">
         {TAREFAS.map((t) => {
           const id = `ajuda-${t.id}`;
-          const destino = t.destino && visiveis.includes(t.destino.pagina) ? t.destino : null;
+          const destino = t.destino && visiveis.includes(t.destino.pagina) && (!t.destino.so || t.destino.so === plataforma) ? t.destino : null;
           const baixar = t.baixar && plataforma === 'navegador';
           return (
             <section key={t.id} data-ajuste={id} aria-labelledby={`${id}-titulo`}
