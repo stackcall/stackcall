@@ -37,6 +37,7 @@ type Control = CaptureControl<Capture, anyhow::Error>;
 #[derive(Clone)]
 struct Setup {
     args: Publish,
+    window: Option<Window>,
     size: (u32, u32),
     source: NativeVideoSource,
     stats: Arc<Mutex<Stats>>,
@@ -123,6 +124,7 @@ struct Capture {
     setup: Setup,
     session: Option<Session>,
     first_timestamp: Option<(i64, Instant)>,
+    freeze_clock: FreezeClock,
     last_key_request: Option<i64>,
     next_frame_deadline: Option<u128>,
     kbps: u32,
@@ -139,7 +141,62 @@ struct Session {
     input_size: (u32, u32),
     /// Fill the output (screens and fullscreen games) instead of keeping the aspect ratio.
     fill: bool,
-    pending: BTreeMap<i64, (i64, Instant, Instant)>,
+    pending: BTreeMap<i64, (i64, Option<Instant>, Instant)>,
+    last_picture: Option<AvFrame>,
+}
+
+impl Session {
+    fn submit(
+        &mut self,
+        picture: &mut AvFrame,
+        timestamp_us: i64,
+        captured_at: Option<Instant>,
+        key: bool,
+    ) -> Result<()> {
+        let pts = timestamp_us * 9 / 100;
+        picture.raw_mut().pts = pts;
+        picture.raw_mut().pict_type = if key {
+            Picture::AV_PICTURE_TYPE_I
+        } else {
+            Picture::AV_PICTURE_TYPE_NONE
+        };
+        self.pending
+            .insert(pts, (timestamp_us, captured_at, Instant::now()));
+        self.encoder.send_frame(picture)
+    }
+}
+
+#[derive(Default)]
+struct FreezeClock {
+    last_timestamp_us: Option<i64>,
+    last_repeat: Option<Instant>,
+}
+
+impl FreezeClock {
+    fn timestamp(&mut self, capture_us: i64) -> i64 {
+        // WebRTC compares capture timestamps at millisecond precision.
+        let timestamp_us = self
+            .last_timestamp_us
+            .map_or(capture_us, |last| capture_us.max(last + 1_000));
+        self.last_timestamp_us = Some(timestamp_us);
+        timestamp_us
+    }
+
+    fn repeat(&mut self, (origin_us, origin): (i64, Instant), now: Instant) -> Option<(i64, bool)> {
+        if self
+            .last_repeat
+            .is_some_and(|last| now - last < Duration::from_secs(1))
+        {
+            return None;
+        }
+        let first = self.last_repeat.replace(now).is_none();
+        let capture_us = origin_us + (now - origin).as_micros() as i64;
+        Some((self.timestamp(capture_us), first))
+    }
+
+    fn resume(&mut self) -> bool {
+        self.last_repeat.take().is_some()
+    }
 }
 
 #[derive(Default)]
@@ -259,13 +316,9 @@ fn fills_screen(source: &Source, frame: (u32, u32)) -> bool {
     }
 }
 
-/// Whether the chosen window is minimized (WGC sends no frames for it then).
-fn window_minimized(source: &Source) -> bool {
+fn window_minimized(window: Option<Window>) -> bool {
     use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsIconic};
-    match source {
-        Source::WindowHandle { handle, .. } => unsafe { IsIconic(HWND(*handle as _)).as_bool() },
-        _ => false,
-    }
+    window.is_some_and(|window| unsafe { IsIconic(HWND(window.as_raw_hwnd())).as_bool() })
 }
 
 /// Current size of a monitor source; `None` for windows (their resizes are handled per frame).
@@ -398,6 +451,34 @@ fn capture_interval_preserves_target_on_high_refresh_displays() {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn freeze_clock_limits_repeats_and_keeps_timestamps_increasing() {
+    let origin = Instant::now();
+    let mut clock = FreezeClock::default();
+    let timebase = (1_000_000, origin);
+    assert_eq!(clock.timestamp(2_000_000), 2_000_000);
+    assert_eq!(
+        clock.repeat(timebase, origin + Duration::from_secs(2)),
+        Some((3_000_000, true))
+    );
+    assert_eq!(
+        clock.repeat(timebase, origin + Duration::from_millis(2999)),
+        None
+    );
+    assert_eq!(
+        clock.repeat(timebase, origin + Duration::from_secs(3)),
+        Some((4_000_000, false))
+    );
+    assert!(clock.resume());
+    assert!(!clock.resume());
+    assert_eq!(clock.timestamp(3_999_999), 4_001_000);
+    assert_eq!(
+        clock.repeat(timebase, origin + Duration::from_millis(3100)),
+        Some((4_100_000, true))
+    );
+}
+
 #[derive(Default)]
 struct Light {
     viewers: HashMap<String, Instant>,
@@ -504,6 +585,10 @@ pub async fn run(mut args: Publish) -> Result<()> {
         nvenc_preset,
     };
     let target = resolve_target(&args.source)?;
+    let window = match &target {
+        CaptureTarget::Window(window) => Some(*window),
+        CaptureTarget::Monitor(_) => None,
+    };
     let size = if args.local_replay {
         if let CaptureTarget::Monitor(monitor) = &target
             && let Ok(refresh) = monitor.refresh_rate()
@@ -590,7 +675,7 @@ pub async fn run(mut args: Publish) -> Result<()> {
         let stats = Arc::new(Mutex::new(Stats::default()));
         let requests = Arc::new(Requests::default());
         if !local { requests.network.store(NETWORK_ACTIVE, Ordering::Relaxed); }
-        let mut setup = Setup { args, source, size, stats: stats.clone(), requests: requests.clone(), tuning, recorder: Some(replay.recorder.clone()) };
+        let mut setup = Setup { args, window, source, size, stats: stats.clone(), requests: requests.clone(), tuning, recorder: Some(replay.recorder.clone()) };
         if let Some(room) = &room {
             publish_video(room, &setup, "screen").await.context("O servidor recusou a publicação da tela")?;
         }
@@ -680,6 +765,22 @@ pub async fn run(mut args: Publish) -> Result<()> {
                             break;
                         }
                         if duration.is_some_and(|limit| start.elapsed() >= limit) { break; }
+                        let now_minimized = window_minimized(window);
+                        if now_minimized != minimized {
+                            minimized = now_minimized;
+                            if controlled { emit(serde_json::json!({"event": "minimized", "value": minimized})); }
+                        }
+                        if minimized {
+                            let now = Instant::now();
+                            for active in control.iter().chain(light.running.iter().map(|(capture, _)| capture)) {
+                                if let Some(mut capture) = active.callback().try_lock()
+                                    && let Err(error) = capture.repeat_last_picture(now)
+                                {
+                                    eprintln!("Não foi possível repetir o quadro congelado: {error:#}");
+                                    capture.session = None;
+                                }
+                            }
+                        }
                         if !started {
                             let mut sample = stats.lock().unwrap();
                             if sample.encoded > 0 {
@@ -691,10 +792,8 @@ pub async fn run(mut args: Publish) -> Result<()> {
                             } else {
                                 // A minimized game (CS2 behind Alt+Tab) sends no frames: wait for it
                                 // instead of failing; the 12 s only count while the window is visible.
-                                if window_minimized(&setup.args.source) {
+                                if minimized {
                                     wait_from = Instant::now();
-                                    if !minimized && controlled { emit(serde_json::json!({"event": "minimized", "value": true})); }
-                                    minimized = true;
                                     continue;
                                 }
                                 ensure!(wait_from.elapsed() < Duration::from_secs(12), "A captura não enviou quadros. Confira se a janela está aberta e visível.");
@@ -744,7 +843,8 @@ pub async fn run(mut args: Publish) -> Result<()> {
                     was_paused = paused;
                     if controlled { emit(serde_json::json!({"event":"pause_changed", "paused": paused})); }
                 }
-                let sleep = was_paused && !replay.recorder.active();
+                // Keep the frozen picture if the audience leaves while the window is minimized.
+                let sleep = was_paused && !replay.recorder.active() && (!minimized || control.is_none());
                 if sleep != control.is_none() {
                     if let Some(capture) = control.take() {
                         stop_capture(capture)?;
@@ -757,12 +857,6 @@ pub async fn run(mut args: Publish) -> Result<()> {
                 // WGC keeps sending the old surface (black), so rebuild the capture on a new size.
                 if control.is_some() && size_check.elapsed() >= Duration::from_secs(1) {
                     size_check = Instant::now();
-                    // Tell the app when the chosen game window is minimized or comes back.
-                    let now_minimized = window_minimized(&setup.args.source);
-                    if now_minimized != minimized {
-                        minimized = now_minimized;
-                        if controlled { emit(serde_json::json!({"event": "minimized", "value": minimized})); }
-                    }
                     let current = monitor_dimensions(&setup.args.source);
                     let finished = control.as_ref().is_some_and(Control::is_finished);
                     if (current.is_some() && current != monitor_size) || (finished && monitor_size.is_some()) {
@@ -839,6 +933,7 @@ impl GraphicsCaptureApiHandler for Capture {
             setup: ctx.flags,
             session: None,
             first_timestamp: None,
+            freeze_clock: FreezeClock::default(),
             last_key_request: None,
             next_frame_deadline: None,
             kbps,
@@ -850,6 +945,9 @@ impl GraphicsCaptureApiHandler for Capture {
     }
 
     fn on_frame_arrived(&mut self, frame: &mut Frame, _: InternalCaptureControl) -> Result<()> {
+        if window_minimized(self.setup.window) {
+            return Ok(());
+        }
         let mut stats = self.setup.stats.lock().unwrap();
         stats.captured += 1;
         let timestamp = frame.timestamp()?.Duration / 10;
@@ -888,7 +986,8 @@ impl GraphicsCaptureApiHandler for Capture {
         } else {
             requested.filter(|requested| requested.abs_diff(self.kbps) >= (self.kbps / 10).max(1))
         };
-        let mut key = source.take_keyframe_request();
+        let mut key = self.freeze_clock.resume();
+        key |= source.take_keyframe_request();
         key |= self.setup.requests.keyframe.swap(false, Ordering::Relaxed);
         let input_changed = self
             .session
@@ -922,7 +1021,7 @@ impl GraphicsCaptureApiHandler for Capture {
             let mut reusable = None;
             if let Some(mut old) = self.session.take() {
                 old.encoder.send_eof()?;
-                self.send_packets(&mut old)?;
+                Self::send_packets(&self.setup, &mut old)?;
                 if args.adaptive_bitrate && !input_changed {
                     reusable = Some((old.name, old.conversion));
                 }
@@ -956,25 +1055,19 @@ impl GraphicsCaptureApiHandler for Capture {
         };
         let (width, height) = self.setup.size;
         picture.set_size(width, height);
-        let encoder_pts = pts * 9 / 100;
-        picture.raw_mut().pts = encoder_pts;
-        picture.raw_mut().pict_type = if key {
-            Picture::AV_PICTURE_TYPE_I
+        let timestamp_us = if self.setup.window.is_some() && !args.local_replay {
+            self.freeze_clock.timestamp(pts)
         } else {
-            Picture::AV_PICTURE_TYPE_NONE
+            pts
         };
-        session.pending.insert(
-            encoder_pts,
-            (
-                pts,
-                origin + Duration::from_micros(elapsed_us),
-                Instant::now(),
-            ),
-        );
         let result = session
-            .encoder
-            .send_frame(&picture)
-            .and_then(|()| self.send_packets(&mut session));
+            .submit(
+                &mut picture,
+                timestamp_us,
+                Some(origin + Duration::from_micros(elapsed_us)),
+                key,
+            )
+            .and_then(|()| Self::send_packets(&self.setup, &mut session));
         if in_place && let Err(error) = result {
             eprintln!("QSV bitrate reset failed, reopening encoder: {error:#}");
             self.qsv_reset_supported = false;
@@ -986,6 +1079,9 @@ impl GraphicsCaptureApiHandler for Capture {
             return Ok(());
         }
         result?;
+        if self.setup.window.is_some() && !args.local_replay {
+            session.last_picture = Some(picture);
+        }
         self.session = Some(session);
         Ok(())
     }
@@ -1007,6 +1103,33 @@ fn bitrate_hysteresis_is_inclusive_and_bidirectional() {
 }
 
 impl Capture {
+    fn repeat_last_picture(&mut self, now: Instant) -> Result<()> {
+        let network = self.setup.requests.network.load(Ordering::Relaxed);
+        if network == NETWORK_OFF {
+            return Ok(());
+        }
+        let (Some(session), Some(origin)) = (&mut self.session, self.first_timestamp) else {
+            return Ok(());
+        };
+        if session.last_picture.is_none() {
+            return Ok(());
+        }
+        let Some((timestamp_us, first)) = self.freeze_clock.repeat(origin, now) else {
+            return Ok(());
+        };
+        if first {
+            self.next_frame_deadline = None;
+        }
+        let mut key = first || network == NETWORK_KEY;
+        key |= self.setup.source.take_keyframe_request();
+        key |= self.setup.requests.keyframe.swap(false, Ordering::Relaxed);
+        let mut picture = session.last_picture.take().unwrap();
+        let result = session.submit(&mut picture, timestamp_us, None, key);
+        session.last_picture = Some(picture);
+        result?;
+        Self::send_packets(&self.setup, session)
+    }
+
     fn open_session(
         &self,
         frame: &Frame,
@@ -1030,6 +1153,7 @@ impl Capture {
                 input_size: (frame.width(), frame.height()),
                 fill,
                 pending: BTreeMap::new(),
+                last_picture: None,
             })
         };
         let mut errors = Vec::new();
@@ -1067,9 +1191,9 @@ impl Capture {
         anyhow::bail!("no usable encoder: {}", errors.join("; "))
     }
 
-    fn send_packets(&self, session: &mut Session) -> Result<()> {
-        let (width, height) = self.setup.size;
-        let codec = match self.setup.args.codec {
+    fn send_packets(setup: &Setup, session: &mut Session) -> Result<()> {
+        let (width, height) = setup.size;
+        let codec = match setup.args.codec {
             Codec::H264 => EncodedVideoCodec::H264,
             Codec::Av1 => EncodedVideoCodec::AV1,
         };
@@ -1082,20 +1206,20 @@ impl Capture {
                 .context("unexpected encoded packet timestamp")?;
             let encode_ms = started.elapsed().as_secs_f64() * 1000.0;
             let key = packet.is_key();
-            if let Some(recorder) = &self.setup.recorder {
+            if let (Some(recorder), Some(captured_at)) = (&setup.recorder, captured_at) {
                 recorder.video(
                     replay::VideoFormat {
-                        codec: self.setup.args.codec,
+                        codec: setup.args.codec,
                         width,
                         height,
-                        fps: self.setup.args.fps,
+                        fps: setup.args.fps,
                     },
                     captured_at,
                     key,
                     payload,
                 );
             }
-            let network = &self.setup.requests.network;
+            let network = &setup.requests.network;
             let send = match network.load(Ordering::Relaxed) {
                 NETWORK_ACTIVE => true,
                 NETWORK_KEY if key => network
@@ -1109,7 +1233,7 @@ impl Capture {
                 _ => false,
             };
             if send {
-                let accepted = self.setup.source.capture_encoded_frame(&EncodedVideoFrame {
+                let accepted = setup.source.capture_encoded_frame(&EncodedVideoFrame {
                     codec,
                     payload,
                     timestamp_us,
@@ -1126,7 +1250,7 @@ impl Capture {
                     "LiveKit 0.12.0 rejected {codec:?} access unit in capture_encoded_frame"
                 );
             }
-            let mut stats = self.setup.stats.lock().unwrap();
+            let mut stats = setup.stats.lock().unwrap();
             stats.encoded += 1;
             stats.bytes += payload.len() as u64;
             stats.latency.push(encode_ms);
