@@ -62,6 +62,7 @@ export const AJUSTES: Ajuste[] = [
   { id: 'replay-ligado', pagina: 'clipes', titulo: 'Replay sempre ligado', descricao: 'Guarda os últimos segundos da sala para salvar um clipe.', apelidos: ['gravação', 'gravar', 'clipe', 'replay'] },
   { id: 'replay-tempo', pagina: 'clipes', titulo: 'Quanto tempo guardar', descricao: '30, 60 ou 120 segundos.', apelidos: ['duração', 'segundos'] },
   { id: 'replay-qualidade', pagina: 'clipes', titulo: 'Qualidade do clipe', descricao: 'Igual à transmissão ou 720p, mais leve.', apelidos: ['resolução'] },
+  { id: 'replay-agora', pagina: 'clipes', titulo: 'Gravando agora', descricao: 'Qualidade, codec e duração que o replay guarda neste momento.', apelidos: ['resolução', 'codec', 'efetivo'] },
   { id: 'replay-pasta', pagina: 'clipes', titulo: 'Pasta dos clipes', descricao: 'Onde os clipes ficam neste PC.', apelidos: ['diretório', 'salvar em'] },
   { id: 'cutucar-receber', pagina: 'cutucadas', titulo: 'Receber cutucadas de', descricao: 'Todos do grupo, só amigos ou ninguém.', apelidos: ['poke', 'cutucar', 'chamar'] },
   { id: 'cutucar-voz', pagina: 'cutucadas', titulo: 'Ler o recado em voz alta', descricao: 'Uma voz do Windows lê quem cutucou e o recado.', apelidos: ['voz', 'tts', 'falar'] },

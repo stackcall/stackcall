@@ -15,6 +15,7 @@ import { ehCelular, podeTransmitirNoNavegador, temNucleo, useCompacto, useDeitad
 import { demoScreen } from '../../lib/config';
 import { ultimoAlvo, esperaCutucar, marcarCutucada, marcarSilenciado } from '../../lib/cutucadas';
 import { replay as nucleoReplay } from '../../lib/nucleo';
+import { qualidadeDe } from '../../lib/replayTexto';
 import { lerPreferencias, salvarPreferencias } from '../../lib/preferencias';
 import { publicarQuemFala } from '../../lib/quemfala';
 import { registrarItensSala, type ItemPaleta } from '../../lib/paleta';
@@ -87,7 +88,7 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
       if (e.event === 'state') setReplayAtivo(e.ativo);
       else if (e.event === 'saved') {
         bipe('liga');
-        avisar(`Clipe de ${Math.round(e.duracao)} s salvo. Veja em Clipes, no topo.`);
+        avisar(`Clipe de ${Math.round(e.efetivo?.duracao ?? e.duracao)} s salvo${e.efetivo ? ` (${qualidadeDe(e.efetivo)})` : ''}. Veja em Clipes, no topo.`);
       } else avisar(`O replay parou. ${e.motivo}`, true);
     });
   }, []);
