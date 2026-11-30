@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { demoScreen, store } from './lib/config';
-import { modoFalso, servidorFalso } from './lib/falso';
+import { SERVIDORES_DEMO, comServidoresDemo, modoFalso, servidorFalso } from './lib/falso';
 import { ApiError, aoPerderSessao, ehConvidado, servidorReal, type Pessoa, type Sala, type Servidor, type Usuario } from './lib/servidor';
 import { codigoRecuperacao, escolherServidor, esquecerServidor, lerServidores, mesmaOrigem, ouvirDeepLinks, salvarServidor, servidorAtual } from './lib/servidores';
 import { naWeb, temNucleo, useCompacto } from './lib/ambiente';
@@ -48,8 +48,16 @@ type Estado =
 
 export function App() {
   const [falso] = useState(modoFalso);
-  const [fake] = useState(() => (falso ? servidorFalso() : null));
-  const servidorDe = useCallback((url: string) => fake ?? servidorReal(url), [fake]);
+  // Fake mode: one fake server per address (multi-server demo), like one porteiro per instance.
+  const falsos = useRef(new Map<string, Servidor>());
+  const servidorDe = useCallback((url: string) => {
+    if (!falso) return servidorReal(url);
+    const s = falsos.current.get(url) ?? servidorFalso(url);
+    falsos.current.set(url, s);
+    return s;
+  }, [falso]);
+  const [fake] = useState(() => (falso ? servidorDe('https://galera.exemplo') : null));
+  const urlFalsa = useRef(fake?.url ?? null);
   const [estado, setEstado] = useState<Estado>({ fase: 'carregando' });
   const [srv, setSrv] = useState<Servidor | null>(null);
   const [nomeServidor, setNomeServidor] = useState('');
@@ -118,7 +126,7 @@ export function App() {
 
   const iniciar = useCallback(async () => {
     setEstado({ fase: 'carregando' });
-    const url = fake?.url ?? servidorAtual();
+    const url = urlFalsa.current ?? servidorAtual();
     if (!url) return setEstado({ fase: 'entrada' });
     const s = servidorDe(url);
     if (!(await s.temSessao())) return setEstado({ fase: 'entrada' });
@@ -236,7 +244,22 @@ export function App() {
     setEstado({ fase: 'entrada' });
   }
 
+  /** Switching server leaves the call (Filippe's choice for phase 1): ask first when in one. */
+  function pedirTroca(url: string) {
+    if (!salaRef.current) return trocarServidor(url);
+    const nomeSala = salas.find((s) => s.id === salaRef.current)?.nome ?? 'uma sala';
+    setAviso({
+      tipo: 'aviso',
+      texto: `Você está na voz em ${nomeSala}, no servidor ${nomeServidor}. Trocar de servidor sai da voz.`,
+      acoes: [
+        { rotulo: 'Trocar e sair da voz', principal: true, onClick: () => { setAviso(null); trocarServidor(url); } },
+        { rotulo: 'Ficar', onClick: () => setAviso(null) },
+      ],
+    });
+  }
+
   function trocarServidor(url: string) {
+    if (falso) urlFalsa.current = url;
     escolherServidor(url);
     setSala(null);
     setOverlay(null);
@@ -359,9 +382,10 @@ export function App() {
 
   const casca = !compacto;
   // Saved servers for the bar; the open one first if it is not saved yet (demo, or before salvarServidor).
+  const salvos = falso ? [{ url: 'https://galera.exemplo', nome: 'Galera' }, ...(comServidoresDemo() ? SERVIDORES_DEMO : [])] : lerServidores();
   const itensServidor: ItemServidor[] = srv ? [
-    ...(lerServidores().some((x) => mesmaOrigem(x.url, srv.url)) ? [] : [{ url: srv.url, nome: nomeServidor || new URL(srv.url).host }]),
-    ...(naWeb() ? [] : lerServidores()),
+    ...(salvos.some((x) => mesmaOrigem(x.url, srv.url)) ? [] : [{ url: srv.url, nome: nomeServidor || new URL(srv.url).host }]),
+    ...(naWeb() ? [] : salvos),
   ].filter((x) => !naWeb() || mesmaOrigem(x.url, srv.url)).map((x) => ({ ...x, atual: mesmaOrigem(x.url, srv.url) })) : [];
   const telaPrincipal = (
     <>
@@ -432,7 +456,7 @@ export function App() {
         {comSala && srv && eu && (casca ? (
           // Desktop shell (docs/specs/multiservidor.md): server bar, rooms column, then the lobby or the room.
           <div hidden={!!corpo} className="grid h-full grid-cols-[64px_256px_minmax(0,1fr)] gap-x-4 pt-4 pb-5 pl-5 max-[1279px]:grid-cols-[64px_232px_minmax(0,1fr)]">
-            <BarraServidores servidores={itensServidor} web={naWeb()} onTrocar={trocarServidor}
+            <BarraServidores servidores={itensServidor} web={naWeb()} onTrocar={pedirTroca}
               onAdicionar={() => { setOverlay(null); setLink(null); setEstado({ fase: 'entrada', voltar: true }); }}
               onAjuda={() => { setPaginaConfig('ajuda'); setOverlay('settings'); }} />
             <ColunaSalas nomeServidor={nomeServidor} salas={visiveis} sala={sala} pessoas={pessoas} eu={eu}

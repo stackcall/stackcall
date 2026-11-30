@@ -101,3 +101,16 @@ test('a session lost on another saved server does not drop the open one', async 
   await act(() => emit('sessao-encerrada', { origem: 'https://galera.exemplo' }));
   expect(await screen.findByText(/Sua sessão neste aparelho acabou/)).toBeInTheDocument();
 });
+
+test('switching server from the bar asks first in a call, then loads the other server', async () => {
+  history.replaceState(null, '', '/?demo=1&servidores=1');
+  onTestFinished(() => history.replaceState(null, '', '/?demo=1'));
+  render(<App />);
+  await screen.findByRole('button', { name: 'Sair da sala' });
+  await userEvent.click(screen.getByRole('button', { name: 'Fivestack' }));
+  expect(screen.getByText(/Trocar de servidor sai da voz/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Trocar e sair da voz' }));
+  expect(await screen.findByRole('complementary', { name: 'Servidor Fivestack' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Fivestack, aberto' })).toHaveAttribute('aria-current', 'true');
+  expect(screen.queryByRole('button', { name: 'Sair da sala' })).toBeNull();
+});
