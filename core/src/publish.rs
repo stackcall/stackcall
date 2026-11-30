@@ -33,11 +33,15 @@ use windows_capture::{
 };
 
 type Control = CaptureControl<Capture, anyhow::Error>;
+type MonitorInventory = fn() -> Result<Vec<(Monitor, Option<String>)>>;
+const DISPLAY_SOURCE_RESELECT: &str =
+    "DISPLAY_SOURCE_RESELECT: Atualize a lista de fontes e escolha a tela novamente.";
 
 #[derive(Clone)]
 struct Setup {
     args: Publish,
     window: Option<Window>,
+    monitor_inventory: MonitorInventory,
     size: (u32, u32),
     source: NativeVideoSource,
     stats: Arc<Mutex<Stats>>,
@@ -106,6 +110,31 @@ fn stdin_commands() -> tokio::sync::mpsc::Receiver<Command> {
         }
     });
     rx
+}
+
+fn keep_game_audio<T>(result: Result<T>, notify: impl FnOnce(serde_json::Value)) -> Option<T> {
+    match result {
+        Ok(audio) => Some(audio),
+        Err(error) => {
+            eprintln!("Som do jogo indisponível: {error:#}");
+            notify(serde_json::json!({"event": "audio_unavailable"}));
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn optional_game_audio_failure_is_a_warning() {
+    let mut notices = Vec::new();
+    let audio = keep_game_audio(Ok(42), |event| notices.push(event));
+    assert_eq!(audio, Some(42));
+    assert!(notices.is_empty());
+    let audio = keep_game_audio::<u8>(Err(anyhow::anyhow!("WASAPI failed")), |event| {
+        notices.push(event)
+    });
+    assert_eq!(audio, None);
+    assert_eq!(notices, [serde_json::json!({"event": "audio_unavailable"})]);
 }
 
 #[derive(Default)]
@@ -205,7 +234,7 @@ struct Conversion {
     scaler: Option<Scaler>,
 }
 
-fn start_capture(setup: Setup) -> Result<Control> {
+fn start_capture(setup: Setup) -> Result<Option<Control>> {
     fn start<T: TryInto<GraphicsCaptureItemType> + Copy + Send + 'static>(
         target: T,
         monitor: Option<Monitor>,
@@ -248,13 +277,14 @@ fn start_capture(setup: Setup) -> Result<Control> {
             .map_err(|err| anyhow::anyhow!("{err:?}"))
     }
 
-    let start_window = |window: Window, setup| {
-        let monitor = window.monitor();
-        start(window, monitor, setup)
-    };
-    match resolve_target(&setup.args.source)? {
-        CaptureTarget::Window(window) => start_window(window, setup),
-        CaptureTarget::Monitor(monitor) => start(monitor, Some(monitor), setup),
+    if matches!(setup.args.source, Source::Display(_)) {
+        let Some(monitor) = current_monitor(&setup) else {
+            return Ok(None);
+        };
+        start(monitor, Some(monitor), setup).map(Some)
+    } else {
+        let window = resolve_window(&setup.args.source)?;
+        start(window, window.monitor(), setup).map(Some)
     }
 }
 
@@ -263,70 +293,105 @@ enum CaptureTarget {
     Monitor(Monitor),
 }
 
-fn resolve_target(source: &Source) -> Result<CaptureTarget> {
+fn resolve_window(source: &Source) -> Result<Window> {
     Ok(match source {
-        Source::Monitor(index) => {
-            let monitor = *Monitor::enumerate()?
-                .get(*index)
-                .context("monitor index out of range")?;
-            CaptureTarget::Monitor(monitor)
-        }
-        Source::Window(title) => CaptureTarget::Window(Window::from_name(title)?),
-        Source::Pid(pid) => {
-            let window = Window::enumerate()?
-                .into_iter()
-                .find(|window| window.process_id().ok() == Some(*pid))
-                .context("no capturable window for this PID")?;
-            CaptureTarget::Window(window)
-        }
+        Source::Window(title) => Window::from_name(title)?,
+        Source::Pid(pid) => Window::enumerate()?
+            .into_iter()
+            .find(|window| window.process_id().ok() == Some(*pid))
+            .context("no capturable window for this PID")?,
         Source::WindowHandle { handle, pid } => {
             let window = Window::from_raw_hwnd(*handle as *mut _);
             ensure!(
                 window.is_valid() && window.process_id().ok() == Some(*pid),
                 "A janela escolhida foi fechada."
             );
-            CaptureTarget::Window(window)
+            window
         }
-        Source::MonitorHandle(handle) => {
-            let found = Monitor::enumerate()?
-                .into_iter()
-                .find(|monitor| monitor.as_raw_hmonitor() as usize == *handle);
-            // A mode change (game in exclusive fullscreen, Parsec) can renumber the monitor.
-            let monitor = match found {
-                Some(monitor) => monitor,
-                None => Monitor::primary().context("A tela escolhida foi desconectada.")?,
-            };
-            CaptureTarget::Monitor(monitor)
-        }
+        _ => anyhow::bail!("A fonte escolhida não é uma janela."),
     })
+}
+
+fn monitor_with_key<T: Copy>(inventory: &[(T, Option<String>)], key: &str) -> Option<T> {
+    let mut matching = inventory
+        .iter()
+        .filter(|(_, id)| id.as_deref() == Some(key));
+    let (monitor, _) = matching.next()?;
+    matching.next().is_none().then_some(*monitor)
+}
+
+fn bind_monitor(
+    source: &Source,
+    inventory: &[(Monitor, Option<String>)],
+) -> Option<(Monitor, String)> {
+    let key = match source {
+        Source::Display(key) => key,
+        Source::Monitor(index) => inventory.get(*index)?.1.as_ref()?,
+        Source::MonitorHandle(handle) => inventory
+            .iter()
+            .find(|(monitor, _)| monitor.as_raw_hmonitor() as usize == *handle)?
+            .1
+            .as_ref()?,
+        _ => return None,
+    };
+    Some((monitor_with_key(inventory, key)?, key.clone()))
+}
+
+fn current_monitor(setup: &Setup) -> Option<Monitor> {
+    let Source::Display(key) = &setup.args.source else {
+        return None;
+    };
+    monitor_with_key(&(setup.monitor_inventory)().ok()?, key)
+}
+
+fn monitor_signature(setup: &Setup) -> Option<(usize, u32, u32)> {
+    let monitor = current_monitor(setup)?;
+    Some((
+        monitor.as_raw_hmonitor() as usize,
+        monitor.width().ok()?,
+        monitor.height().ok()?,
+    ))
+}
+
+fn capture_should_run(available: bool, paused: bool, recording: bool, keep_frozen: bool) -> bool {
+    available && (!paused || recording || keep_frozen)
+}
+
+#[cfg(test)]
+#[test]
+fn removed_display_can_resume_only_on_the_same_identity() {
+    let selected = "selected";
+    assert_eq!(
+        monitor_with_key(&[(11, Some(selected.into()))], selected),
+        Some(11)
+    );
+    let absent = [(11, Some("other".into())), (12, None)];
+    assert_eq!(monitor_with_key(&absent, selected), None);
+    assert!(!capture_should_run(false, false, true, true));
+    let returned = [(11, Some("other".into())), (22, Some(selected.into()))];
+    assert_eq!(monitor_with_key(&returned, selected), Some(22));
+    assert!(capture_should_run(true, false, false, false));
+    assert!(!capture_should_run(true, true, false, false));
+    let ambiguous = [(22, Some(selected.into())), (23, Some(selected.into()))];
+    assert_eq!(monitor_with_key(&ambiguous, selected), None);
 }
 
 /// Screens fill the stream exactly like the monitor shows them; a game in fullscreen does too,
 /// even at 1280×960 stretched by the monitor. Only a window smaller than its screen keeps its shape.
-fn fills_screen(source: &Source, frame: (u32, u32)) -> bool {
-    match resolve_target(source) {
-        Ok(CaptureTarget::Monitor(_)) => true,
-        Ok(CaptureTarget::Window(window)) => window
+fn fills_screen(window: Option<Window>, frame: (u32, u32)) -> bool {
+    window.is_none_or(|window| {
+        window
             .monitor()
             .and_then(|monitor| Some((monitor.width().ok()?, monitor.height().ok()?)))
             .is_some_and(|screen| {
                 screen.0.abs_diff(frame.0) <= 16 && screen.1.abs_diff(frame.1) <= 16
-            }),
-        Err(_) => false,
-    }
+            })
+    })
 }
 
 fn window_minimized(window: Option<Window>) -> bool {
     use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsIconic};
     window.is_some_and(|window| unsafe { IsIconic(HWND(window.as_raw_hwnd())).as_bool() })
-}
-
-/// Current size of a monitor source; `None` for windows (their resizes are handled per frame).
-fn monitor_dimensions(source: &Source) -> Option<(u32, u32)> {
-    match resolve_target(source).ok()? {
-        CaptureTarget::Monitor(monitor) => Some((monitor.width().ok()?, monitor.height().ok()?)),
-        CaptureTarget::Window(_) => None,
-    }
 }
 
 fn local_dimensions(target: &CaptureTarget, preset: (u32, u32)) -> Result<(u32, u32)> {
@@ -545,16 +610,16 @@ impl Light {
             let result = async {
                 let sid = publish_video(room, &setup, "screen-low").await?;
                 match start_capture(setup) {
-                    Ok(capture) => Ok((capture, sid)),
-                    Err(error) => {
+                    Ok(Some(capture)) => Ok(Some((capture, sid))),
+                    missing_or_error => {
                         let _ = room.local_participant().unpublish_track(&sid).await;
-                        Err(error)
+                        missing_or_error.map(|_| None)
                     }
                 }
             }
             .await;
             match result {
-                Ok(running) => self.running = Some(running),
+                Ok(running) => self.running = running,
                 Err(error) => self.fail(format!("{error:#}")),
             }
         }
@@ -566,7 +631,7 @@ impl Light {
     }
 }
 
-pub async fn run(mut args: Publish) -> Result<()> {
+pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Result<()> {
     media::init().context("Não foi possível carregar o FFmpeg")?;
     let nvenc_preset = args
         .nvenc_probe
@@ -584,7 +649,18 @@ pub async fn run(mut args: Publish) -> Result<()> {
         high_profile: args.hardware_quality,
         nvenc_preset,
     };
-    let target = resolve_target(&args.source)?;
+    let target = match args.source {
+        Source::Display(_) | Source::Monitor(_) | Source::MonitorHandle(_) => {
+            let (monitor, key) = bind_monitor(
+                &args.source,
+                &monitor_inventory().context(DISPLAY_SOURCE_RESELECT)?,
+            )
+            .context(DISPLAY_SOURCE_RESELECT)?;
+            args.source = Source::Display(key);
+            CaptureTarget::Monitor(monitor)
+        }
+        _ => CaptureTarget::Window(resolve_window(&args.source)?),
+    };
     let window = match &target {
         CaptureTarget::Window(window) => Some(*window),
         CaptureTarget::Monitor(_) => None,
@@ -675,7 +751,7 @@ pub async fn run(mut args: Publish) -> Result<()> {
         let stats = Arc::new(Mutex::new(Stats::default()));
         let requests = Arc::new(Requests::default());
         if !local { requests.network.store(NETWORK_ACTIVE, Ordering::Relaxed); }
-        let mut setup = Setup { args, window, source, size, stats: stats.clone(), requests: requests.clone(), tuning, recorder: Some(replay.recorder.clone()) };
+        let mut setup = Setup { args, window, monitor_inventory, source, size, stats: stats.clone(), requests: requests.clone(), tuning, recorder: Some(replay.recorder.clone()) };
         if let Some(room) = &room {
             publish_video(room, &setup, "screen").await.context("O servidor recusou a publicação da tela")?;
         }
@@ -683,16 +759,24 @@ pub async fn run(mut args: Publish) -> Result<()> {
             if local { return Err(error); }
             replay::report_error(error);
         }
-        let mut control = Some(start_capture(setup.clone()).context("Não foi possível iniciar a captura")?);
+        let mut control = Some(start_capture(setup.clone()).context("Não foi possível iniciar a captura")?
+            .context(DISPLAY_SOURCE_RESELECT)?);
         let mut alone = pause_when_alone && room.as_ref().is_some_and(|room| room.remote_participants().is_empty());
         let mut manual_pause = false;
         let mut was_paused = false;
-        let mut audio = audio::Worker::default();
+        let mut audio = None;
         let mut light = Light::default();
         let result = async {
-            if let (Some(room), Some(target)) = (&room, published_audio) {
-                audio.start(room, target, replay.recorder.clone()).await.context("Não foi possível capturar o som do jogo")?;
-            }
+            let mut audio_pending = room.is_some() && published_audio.is_some();
+            let audio_recorder = replay.recorder.clone();
+            let audio_start = async {
+                if let (Some(room), Some(target)) = (&room, published_audio) {
+                    audio::Worker::start(room, target, audio_recorder).await
+                } else {
+                    std::future::pending().await
+                }
+            };
+            tokio::pin!(audio_start);
             let start = Instant::now();
             let mut sample_start = start;
             let mut cpu_start = process_ticks();
@@ -702,13 +786,18 @@ pub async fn run(mut args: Publish) -> Result<()> {
             let signal = tokio::signal::ctrl_c();
             tokio::pin!(signal);
             let mut started = !controlled;
-            let mut monitor_size = monitor_dimensions(&setup.args.source);
+            let is_display = matches!(setup.args.source, Source::Display(_));
+            let mut display = monitor_signature(&setup);
             let mut size_check = Instant::now();
             let mut wait_from = start;
             let mut minimized = false;
             loop {
                 tokio::select! {
                     result = &mut signal => { result?; break; }
+                    result = &mut audio_start, if audio_pending => {
+                        audio_pending = false;
+                        audio = keep_game_audio(result, emit);
+                    }
                     command = async {
                         match commands.as_mut() {
                             Some(rx) => rx.recv().await,
@@ -758,9 +847,27 @@ pub async fn run(mut args: Publish) -> Result<()> {
                         }
                     }
                     _ = timer.tick() => {
-                        audio.check().await.context("A captura do som do app foi interrompida")?;
-                        // A monitor capture that ends is rebuilt below; a closed window ends the stream.
-                        if monitor_size.is_none() && control.as_ref().is_some_and(Control::is_finished) {
+                        if let Some(worker) = audio.as_mut()
+                            && let Err(error) = worker.check().await
+                        {
+                            audio = keep_game_audio(Err(error), emit);
+                        }
+                        if is_display && size_check.elapsed() >= Duration::from_secs(1) {
+                            size_check = Instant::now();
+                            let current = monitor_signature(&setup);
+                            if current != display || control.as_ref().is_some_and(Control::is_finished) {
+                                eprintln!("{}", if current.is_some() {
+                                    "A tela escolhida mudou de modo ou voltou. Refazendo a captura."
+                                } else {
+                                    "A tela escolhida não está disponível. Captura suspensa."
+                                });
+                                if let Some(capture) = control.take() { let _ = stop_capture(capture); }
+                                if let Some(room) = &room { light.stop(room).await; }
+                                light.failed = false;
+                            }
+                            display = current;
+                        }
+                        if !is_display && control.as_ref().is_some_and(Control::is_finished) {
                             if controlled { anyhow::bail!("A captura foi encerrada pela janela ou pelo codificador."); }
                             break;
                         }
@@ -792,16 +899,15 @@ pub async fn run(mut args: Publish) -> Result<()> {
                             } else {
                                 // A minimized game (CS2 behind Alt+Tab) sends no frames: wait for it
                                 // instead of failing; the 12 s only count while the window is visible.
-                                if minimized {
+                                if minimized || (is_display && display.is_none()) {
                                     wait_from = Instant::now();
-                                    continue;
+                                } else {
+                                    ensure!(wait_from.elapsed() < Duration::from_secs(12), "A captura não enviou quadros. Confira se a janela está aberta e visível.");
                                 }
-                                ensure!(wait_from.elapsed() < Duration::from_secs(12), "A captura não enviou quadros. Confira se a janela está aberta e visível.");
-                                continue;
                             }
                         }
                         let elapsed = sample_start.elapsed().as_secs_f64();
-                        if elapsed >= if controlled { 2.0 } else { 5.0 } {
+                        if started && elapsed >= if controlled { 2.0 } else { 5.0 } {
                             let mut sample = {
                                 let mut guard = stats.lock().unwrap();
                                 let sample = std::mem::take(&mut *guard);
@@ -843,38 +949,32 @@ pub async fn run(mut args: Publish) -> Result<()> {
                     was_paused = paused;
                     if controlled { emit(serde_json::json!({"event":"pause_changed", "paused": paused})); }
                 }
-                // Keep the frozen picture if the audience leaves while the window is minimized.
-                let sleep = was_paused && !replay.recorder.active() && (!minimized || control.is_none());
-                if sleep != control.is_none() {
-                    if let Some(capture) = control.take() {
-                        stop_capture(capture)?;
-                    } else {
-                        // A new encoder session sends a keyframe first. Keep the published track.
-                        control = Some(start_capture(setup.clone()).context("Não foi possível retomar a captura")?);
-                    }
+                let should_capture = capture_should_run(
+                    !is_display || display.is_some(), was_paused,
+                    replay.recorder.active(), minimized && control.is_some(),
+                );
+                if !should_capture {
+                    if let Some(capture) = control.take() { stop_capture(capture)?; }
+                } else if control.is_none() {
+                    requests.keyframe.store(true, Ordering::Relaxed);
+                    control = start_capture(setup.clone()).context("Não foi possível retomar a captura")?;
+                    if control.is_none() { display = None; }
                 }
-                // A game in exclusive fullscreen (CS2 at 1280×960) or Parsec changes the monitor mode.
-                // WGC keeps sending the old surface (black), so rebuild the capture on a new size.
-                if control.is_some() && size_check.elapsed() >= Duration::from_secs(1) {
-                    size_check = Instant::now();
-                    let current = monitor_dimensions(&setup.args.source);
-                    let finished = control.as_ref().is_some_and(Control::is_finished);
-                    if (current.is_some() && current != monitor_size) || (finished && monitor_size.is_some()) {
-                        eprintln!("A tela mudou de resolução ({monitor_size:?} -> {current:?}); refazendo a captura.");
-                        monitor_size = current;
-                        if let Some(capture) = control.take() { let _ = stop_capture(capture); }
-                        control = Some(start_capture(setup.clone()).context("Não foi possível refazer a captura da tela")?);
-                        requests.keyframe.store(true, Ordering::Relaxed);
-                    }
+                if let Some(room) = &room {
+                    if !is_display || display.is_some() { light.update(room, &setup).await; }
+                    else { light.stop(room).await; }
                 }
-                if let Some(room) = &room { light.update(room, &setup).await; }
             }
             Ok::<_, anyhow::Error>(())
         }.await;
         let capture_result = control.map_or(Ok(()), stop_capture);
         if let Some(room) = &room { light.stop(room).await; }
-        let audio_result = audio.stop().await;
-        capture_result.and(result).and(audio_result)
+        if let Some(mut worker) = audio
+            && let Err(error) = worker.stop().await
+        {
+            eprintln!("Encerrar captura do som do jogo: {error:#}");
+        }
+        capture_result.and(result)
     }.await;
     replay.close().await;
     let close = match room {
@@ -1136,7 +1236,7 @@ impl Capture {
         reusable: Option<(&'static str, Conversion)>,
     ) -> Result<Session> {
         let args = &self.setup.args;
-        let fill = args.stretch || fills_screen(&args.source, (frame.width(), frame.height()));
+        let fill = args.stretch || fills_screen(self.setup.window, (frame.width(), frame.height()));
         let open = |name, conversion: Conversion| {
             let encoder = encoder::open(
                 name,

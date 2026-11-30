@@ -3,16 +3,23 @@ use std::{sync::mpsc, thread, time::Duration};
 use anyhow::Result;
 use base64::Engine;
 use serde::Serialize;
-use windows::Win32::{
-    Foundation::{HWND, RECT},
-    Graphics::{
-        Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
-        Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow},
+use windows::{
+    Win32::{
+        Foundation::{HWND, RECT},
+        Graphics::{
+            Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+            Gdi::{
+                DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICEW, EnumDisplayDevicesW, GetMonitorInfoW,
+                HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW, MonitorFromWindow,
+            },
+        },
+        UI::WindowsAndMessaging::{
+            EDD_GET_DEVICE_INTERFACE_NAME, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetWindow,
+            GetWindowLongW, GetWindowPlacement, IsIconic, IsWindowVisible, WINDOWPLACEMENT,
+            WS_CAPTION, WS_EX_TOOLWINDOW, WS_POPUP, WS_THICKFRAME,
+        },
     },
-    UI::WindowsAndMessaging::{
-        GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetWindow, GetWindowLongW, GetWindowPlacement, IsIconic,
-        IsWindowVisible, WINDOWPLACEMENT, WS_CAPTION, WS_EX_TOOLWINDOW, WS_POPUP, WS_THICKFRAME,
-    },
+    core::PCWSTR,
 };
 use windows_capture::{
     capture::{Context, GraphicsCaptureApiHandler},
@@ -97,19 +104,83 @@ fn window_monitor_size(hwnd: HWND) -> Option<(u32, u32)> {
     Some((monitor.width().ok()?, monitor.height().ok()?))
 }
 
+fn display_key(monitor: Monitor) -> Option<String> {
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    // The extended size tells GetMonitorInfoW to fill the GDI display name.
+    if !unsafe {
+        GetMonitorInfoW(
+            HMONITOR(monitor.as_raw_hmonitor()),
+            std::ptr::from_mut(&mut info).cast(),
+        )
+    }
+    .as_bool()
+    {
+        return None;
+    }
+    let mut key = None;
+    for index in 0.. {
+        let mut device = DISPLAY_DEVICEW {
+            cb: size_of::<DISPLAY_DEVICEW>() as u32,
+            ..Default::default()
+        };
+        if !unsafe {
+            EnumDisplayDevicesW(
+                PCWSTR(info.szDevice.as_ptr()),
+                index,
+                &mut device,
+                EDD_GET_DEVICE_INTERFACE_NAME,
+            )
+        }
+        .as_bool()
+        {
+            break;
+        }
+        if device.StateFlags.0 & DISPLAY_DEVICE_ACTIVE.0 == 0 {
+            continue;
+        }
+        let end = device.DeviceID.iter().position(|&unit| unit == 0)?;
+        if key.is_some() || end == 0 {
+            return None;
+        }
+        let name = String::from_utf16(&device.DeviceID[..end]).ok()?;
+        key = Some(
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(name.to_ascii_lowercase()),
+        );
+    }
+    key
+}
+
+pub fn monitor_inventory() -> Result<Vec<(Monitor, Option<String>)>> {
+    Ok(Monitor::enumerate()?
+        .into_iter()
+        .map(|monitor| (monitor, display_key(monitor)))
+        .collect())
+}
+
 pub fn list() -> Result<Vec<SourceInfo>> {
     let app_pid = std::env::var("STACKCALL_APP_PID")
         .ok()
         .and_then(|pid| pid.parse::<u32>().ok());
     let mut sources = Vec::new();
     let mut thumbnails = Vec::new();
-    for (index, monitor) in Monitor::enumerate()?.into_iter().enumerate() {
+    let monitors = monitor_inventory()?;
+    for (index, &(monitor, ref key)) in monitors.iter().enumerate() {
+        let Some(key) = key else { continue };
+        if monitors
+            .iter()
+            .filter(|(_, other)| other.as_ref() == Some(key))
+            .count()
+            != 1
+        {
+            continue;
+        }
         let (Ok(width), Ok(height)) = (monitor.width(), monitor.height()) else {
             continue;
         };
         thumbnails.push((sources.len(), ThumbnailTarget::Monitor(monitor)));
         sources.push(SourceInfo {
-            id: format!("hmonitor:{}", monitor.as_raw_hmonitor() as usize),
+            id: format!("hmonitor:display:{key}"),
             title: format!("Tela {}", index + 1),
             process_name: None,
             pid: None,

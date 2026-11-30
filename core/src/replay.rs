@@ -414,6 +414,10 @@ impl Replay {
     }
 
     pub async fn microphone(&mut self, open: bool, device: Option<String>) {
+        let device = device
+            .filter(|_| open)
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty());
         self.mic_open = open;
         if self.mic_device != device {
             if let Some(task) = self.mic_audio.take() {
@@ -427,11 +431,17 @@ impl Replay {
     async fn update_mic(&mut self) {
         if self.mic_open && self.recorder.active() {
             if self.mic_audio.is_none() {
-                self.mic_audio = Some(AudioTask::start(
-                    self.recorder.clone(),
-                    Target::Microphone(self.mic_device.clone()),
-                    2,
-                ));
+                if let Some(device) = &self.mic_device {
+                    self.mic_audio = Some(AudioTask::start(
+                        self.recorder.clone(),
+                        Target::Microphone(device.clone()),
+                        2,
+                    ));
+                } else {
+                    report_error(
+                        "Microfone do replay: a entrada usada na voz não foi identificada.",
+                    );
+                }
             }
         } else if let Some(task) = self.mic_audio.take() {
             task.close().await;
@@ -484,6 +494,25 @@ pub fn report_error(error: impl std::fmt::Display) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn losing_the_voice_device_stops_the_old_replay_microphone() {
+        let mut replay = Replay::new(None, None, None);
+        replay.recorder.set(Some(30));
+        replay.mic_open = true;
+        replay.mic_device = Some("Headset USB".into());
+        let stopped = Arc::new(AtomicBool::new(false));
+        replay.mic_audio = Some(AudioTask {
+            stop: stopped.clone(),
+            task: tokio::spawn(async {}),
+        });
+
+        replay.microphone(true, Some("  ".into())).await;
+
+        assert!(stopped.load(Ordering::Relaxed));
+        assert!(replay.mic_device.is_none());
+        assert!(replay.mic_audio.is_none());
+    }
 
     #[test]
     fn writes_mp4_codec_configuration_records() -> Result<()> {

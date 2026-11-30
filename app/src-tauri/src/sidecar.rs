@@ -21,6 +21,8 @@ use crate::conta::Accounts;
 
 const EVENT: &str = "stackcall-stream";
 const UNAVAILABLE: &str = "O núcleo de transmissão não está disponível nesta máquina.";
+const DISPLAY_SOURCE_RESELECT: &str =
+    "DISPLAY_SOURCE_RESELECT: Atualize a lista de fontes e escolha a tela novamente.";
 const CACHE_VERSION: u32 = 4;
 
 #[derive(Default)]
@@ -49,6 +51,16 @@ struct Mic {
 }
 
 impl Mic {
+    fn selected(ativo: bool, dispositivo: Option<String>) -> Self {
+        Self {
+            ativo,
+            dispositivo: dispositivo
+                .filter(|_| ativo)
+                .map(|name| name.trim().to_owned())
+                .filter(|name| !name.is_empty()),
+        }
+    }
+
     fn command(&self) -> Value {
         json!({"cmd":"microphone", "ativo":self.ativo, "dispositivo":self.dispositivo})
     }
@@ -188,15 +200,23 @@ pub struct Publish {
     token: String,
 }
 
-fn valid_capture_source(value: &str) -> bool {
-    match value.split_once(':') {
-        Some(("hmonitor", handle)) => handle.parse::<usize>().is_ok_and(|handle| handle > 0),
+fn validate_capture_source(value: &str) -> Result<(), &'static str> {
+    let valid = match value.split_once(':') {
+        Some(("hmonitor", handle)) if handle.parse::<usize>().is_ok_and(|handle| handle > 0) => {
+            return Err(DISPLAY_SOURCE_RESELECT);
+        }
+        Some(("hmonitor", id)) => id.strip_prefix("display:").is_some_and(|key| {
+            (2..=1024).contains(&key.len())
+                && key.len() % 4 != 1
+                && key.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        }),
         Some(("hwnd", identity)) => identity.split_once(':').is_some_and(|(handle, pid)| {
             handle.parse::<usize>().is_ok_and(|handle| handle > 0)
                 && pid.parse::<u32>().is_ok_and(|pid| pid > 0)
         }),
         _ => false,
-    }
+    };
+    valid.then_some(()).ok_or("Fonte de captura inválida. Escolha uma tela ou janela na lista.")
 }
 
 fn publish_arguments(command: &mut Command, args: &Publish, report: Option<&Path>) {
@@ -264,13 +284,13 @@ pub async fn iniciar_transmissao(
         || !matches!(args.encoder.as_str(), "nvenc" | "amf" | "qsv")
         || !(1..=100_000).contains(&args.kbps)
         || !accounts.valid_livekit_url(&args.url, &args.token)
-        || !valid_capture_source(&args.source)
         || args.audio_pid == Some(0)
         || args.token.is_empty()
         || args.token.contains(['\r', '\n'])
     {
         return Err("Parâmetros da transmissão inválidos.".into());
     }
+    validate_capture_source(&args.source)?;
     let hub = &sidecar.hub;
     let prefs = hub.settings.lock().await;
     let previous = hub.active.lock().await.clone();
@@ -518,7 +538,7 @@ async fn supervise(
                             if let Some((id, _)) = live { emit(app, id, event); }
                         }
                     }
-                    Some("stats" | "pause_changed" | "light_error") => {
+                    Some(event_name) if is_stream_update(event_name) => {
                         if let Some((id, _)) = live { emit(app, id, event); }
                     }
                     Some("minimized") => {
@@ -560,6 +580,10 @@ async fn supervise(
         let _ = child.kill().await;
     }
     result
+}
+
+fn is_stream_update(event: &str) -> bool {
+    matches!(event, "stats" | "pause_changed" | "light_error" | "audio_unavailable")
 }
 
 fn emit(app: &AppHandle, id: &str, mut event: Value) {
@@ -724,11 +748,13 @@ fn validate_replay(config: &ReplayConfig) -> Result<(), String> {
             config.encoder.as_deref().unwrap_or("auto"),
             "auto" | "qsv" | "nvenc" | "amf"
         )
-        || (config.sempre && !config.fonte.as_deref().is_some_and(valid_capture_source))
     {
         return Err(
             "Configuração de replay inválida. Confira a fonte, a duração e a qualidade.".into(),
         );
+    }
+    if config.sempre {
+        validate_capture_source(config.fonte.as_deref().unwrap_or_default())?;
     }
     Ok(())
 }
@@ -796,10 +822,7 @@ pub async fn replay_microfone(
     ativo: bool,
     dispositivo: Option<String>,
 ) -> Result<(), String> {
-    let mic = Mic {
-        ativo,
-        dispositivo: dispositivo.filter(|name| !name.trim().is_empty()),
-    };
+    let mic = Mic::selected(ativo, dispositivo);
     if mic
         .dispositivo
         .as_ref()
@@ -848,7 +871,7 @@ mod tests {
     fn enables_publish_improvements_and_passes_the_probe_only_when_available() {
         let mut input = Publish {
             id: "stream".into(),
-            source: "hmonitor:1".into(),
+            source: "hmonitor:display:VGVsYQ".into(),
             resolution: "4k".into(),
             fps: 60,
             codec: "av1".into(),
@@ -872,7 +895,7 @@ mod tests {
                 "--adaptive-bitrate",
                 "--hardware-quality",
                 "--cache-cpu-scaler",
-                "--source=hmonitor:1",
+                "--source=hmonitor:display:VGVsYQ",
                 "--url=wss://example.test",
                 "--res",
                 "4k",
@@ -917,17 +940,52 @@ mod tests {
 
     #[test]
     fn accepts_only_ids_returned_by_the_capture_picker() {
-        for source in ["hmonitor:1", "hwnd:123456:100"] {
-            assert!(valid_capture_source(source));
+        for source in ["hmonitor:display:VGVsYQ", "hwnd:123456:100"] {
+            assert_eq!(validate_capture_source(source), Ok(()));
         }
+        assert_eq!(validate_capture_source("hmonitor:1"), Err(DISPLAY_SOURCE_RESELECT));
         for source in [
             "window:Game",
             "hmonitor:0",
             "hmonitor:1\n",
+            "hmonitor:display:a",
+            "hmonitor:display:ab+/",
             "hwnd:1:0",
             "hwnd:1:2:3",
         ] {
-            assert!(!valid_capture_source(source));
+            assert!(validate_capture_source(source).is_err());
         }
+    }
+
+    #[test]
+    fn saved_monitor_handles_request_reselection_for_replay_too() {
+        let config = ReplayConfig {
+            segundos: 30, sempre: true, fonte: Some("hmonitor:1".into()),
+            resolucao: None, fps: None, kbps: None, encoder: None,
+        };
+        assert_eq!(validate_replay(&config), Err(DISPLAY_SOURCE_RESELECT.into()));
+    }
+
+    #[test]
+    fn audio_unavailable_is_forwarded_as_an_update_even_while_starting() {
+        assert!(is_stream_update("audio_unavailable"));
+        assert!(!is_stream_update("started"));
+        assert!(!is_stream_update("error"));
+    }
+
+    #[test]
+    fn replay_microphone_ipc_keeps_the_live_track_label_and_clears_it_on_close() {
+        assert_eq!(
+            Mic::selected(true, Some(" Headset USB ".into())).command(),
+            json!({"cmd":"microphone", "ativo":true, "dispositivo":"Headset USB"})
+        );
+        assert_eq!(
+            Mic::selected(false, Some("Headset USB".into())).command(),
+            json!({"cmd":"microphone", "ativo":false, "dispositivo":null})
+        );
+        assert_eq!(
+            Mic::selected(true, Some("  ".into())).command(),
+            json!({"cmd":"microphone", "ativo":true, "dispositivo":null})
+        );
     }
 }

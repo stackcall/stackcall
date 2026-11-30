@@ -135,6 +135,7 @@ pub enum Source {
     Pid(u32),
     WindowHandle { handle: usize, pid: u32 },
     MonitorHandle(usize),
+    Display(String),
 }
 
 impl std::str::FromStr for Source {
@@ -161,12 +162,26 @@ impl std::str::FromStr for Source {
                 let pid = pid.parse().ok().filter(|pid| *pid > 0).ok_or(invalid)?;
                 Ok(Self::WindowHandle { handle, pid })
             }
-            Some(("hmonitor", handle)) => handle
-                .parse()
-                .ok()
-                .filter(|handle| *handle > 0)
-                .map(Self::MonitorHandle)
-                .ok_or(invalid),
+            Some(("hmonitor", id)) => {
+                if let Some(key) = id.strip_prefix("display:") {
+                    if (2..=1024).contains(&key.len())
+                        && key.len() % 4 != 1
+                        && key
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                    {
+                        Ok(Self::Display(key.into()))
+                    } else {
+                        Err(invalid)
+                    }
+                } else {
+                    id.parse()
+                        .ok()
+                        .filter(|handle| *handle > 0)
+                        .map(Self::MonitorHandle)
+                        .ok_or(invalid)
+                }
+            }
             _ => Err(invalid),
         }
     }
@@ -202,6 +217,19 @@ mod tests {
         assert_eq!(Resolution::P1440.dimensions(), (2560, 1440));
         assert_eq!(Resolution::P4k.dimensions(), (3840, 2160));
         assert_eq!(bits_per_second(18_000), 18_000_000);
+    }
+
+    #[test]
+    fn parses_the_picker_display_identity() {
+        assert!("hmonitor:display:VGVsYQ".parse::<Source>().is_ok());
+        for source in [
+            "hmonitor:display:",
+            "hmonitor:display:a",
+            "hmonitor:display:ab+/",
+            "hmonitor:display:ab==",
+        ] {
+            assert!(source.parse::<Source>().is_err(), "{source}");
+        }
     }
 
     #[test]
