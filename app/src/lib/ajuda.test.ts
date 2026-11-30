@@ -33,3 +33,16 @@ test('the palette hint follows the keyboard: ⌘K on a Mac, Ctrl+K elsewhere', a
   expect(teclaPaleta()).toBe('Ctrl+K');
   ua.mockRestore();
 });
+
+test('"Baixe o app" shows only in a Windows browser and hides for 30 days after "Agora não"', async () => {
+  const { mostrarBaixarApp, adiarBaixarApp } = await import('./ajuda');
+  localStorage.clear();
+  const win = 'Mozilla/5.0 (Windows NT 10.0) Chrome/130';
+  expect(mostrarBaixarApp('navegador', win, 1000)).toBe(true);
+  expect(mostrarBaixarApp('navegador', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) Safari/605', 1000)).toBe(false);
+  expect(mostrarBaixarApp('celular', win, 1000)).toBe(false);
+  expect(mostrarBaixarApp('app', win, 1000)).toBe(false);
+  adiarBaixarApp(1000);
+  expect(mostrarBaixarApp('navegador', win, 1000 + 29 * 86_400_000)).toBe(false);
+  expect(mostrarBaixarApp('navegador', win, 1000 + 30 * 86_400_000)).toBe(true);
+});

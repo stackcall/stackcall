@@ -3,6 +3,7 @@ import { Avatar } from '../components/Avatar';
 import { FaixaCutucada } from '../components/FaixaCutucada';
 import { Icone } from '../components/Icone';
 import { PrimeirosPassos } from '../components/PrimeirosPassos';
+import { BaixarApp } from '../components/BaixarApp';
 import { Topo } from '../components/Topo';
 import type { PaginaId } from '../lib/buscaConfig';
 import type { Cutucada } from '../lib/cutucar';
@@ -89,6 +90,7 @@ export function Saguao(props: Props) {
         </header>
 
         {props.onPasso && <PrimeirosPassos onAbrir={props.onPasso} />}
+        <BaixarApp />
 
         {salas.length === 0 ? (
           <div className="janela flex flex-col items-start gap-3 p-5">
