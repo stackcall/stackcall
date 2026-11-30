@@ -4,7 +4,7 @@ import { Topo } from '../components/Topo';
 import type { Cutucada } from '../lib/cutucar';
 import { esperaCutucar, marcarCutucada, somSilenciado } from '../lib/cutucadas';
 import { abrir } from '../lib/paleta';
-import { temNucleo } from '../lib/ambiente';
+import { temNucleo, useCompacto } from '../lib/ambiente';
 import { ehConvidado, type Pessoa, type Sala, type Servidor, type Usuario } from '../lib/servidor';
 import type { CriarConvite } from '../components/Convidar';
 import { useDemoRoom } from '../room/demo';
@@ -42,6 +42,7 @@ export type ComSala = Omit<RoomProps, 'sala'> & { sala: Sala };
 export function RoomScreen(props: RoomProps) {
   const ativa = props.salas.find((s) => s.id === props.sala);
   const { cutucada, onFecharCutucada } = props;
+  const compacto = useCompacto();
   const deVolta = async (para: string) => {
     if (esperaCutucar(para) > 0) return onFecharCutucada?.();
     await props.servidor.cutucar(para, '').then(() => {
@@ -50,9 +51,11 @@ export function RoomScreen(props: RoomProps) {
     }, () => undefined);
   };
   return (
-    <div className={`grid h-full grid-cols-[minmax(0,1fr)] gap-4 overflow-hidden px-5 pt-4 pb-5 max-md:gap-2 max-md:px-2.5 max-md:pt-2 max-md:pb-2 ${cutucada ? 'grid-rows-[auto_auto_minmax(0,1fr)]' : 'grid-rows-[auto_minmax(0,1fr)]'}`}>
-      <Topo nomeServidor={props.nomeServidor} salas={props.salas} sala={props.sala} pessoas={props.pessoas} eu={props.eu}
-        onSala={props.onSala} onConfig={props.onConfig} onPerfil={props.onPerfil} onBusca={() => abrir('paleta')} onClipes={temNucleo() ? () => abrir('clipes') : undefined} onBora={props.onBora} />
+    <div className={`grid h-full grid-cols-[minmax(0,1fr)] gap-4 overflow-hidden ${compacto ? 'px-5 pt-4 pb-5 max-md:gap-2 max-md:px-2.5 max-md:pt-2 max-md:pb-2' : 'pr-5'}`}
+      style={{ gridTemplateRows: `${compacto ? 'auto ' : ''}${cutucada ? 'auto ' : ''}minmax(0,1fr)` }}>
+      {/* Desktop: the server bar and rooms column (App) replace the top bar. */}
+      {compacto && <Topo nomeServidor={props.nomeServidor} salas={props.salas} sala={props.sala} pessoas={props.pessoas} eu={props.eu}
+        onSala={props.onSala} onConfig={props.onConfig} onPerfil={props.onPerfil} onBusca={() => abrir('paleta')} onClipes={temNucleo() ? () => abrir('clipes') : undefined} onBora={props.onBora} />}
       {cutucada && onFecharCutucada && (
         <FaixaCutucada cutucada={cutucada} silenciado={somSilenciado()} onFechar={onFecharCutucada}
           onEntrar={cutucada.salaId && cutucada.salaId !== props.sala ? () => { props.onSala(cutucada.salaId); onFecharCutucada(); } : undefined}

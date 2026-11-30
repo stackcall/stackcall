@@ -1,3 +1,4 @@
+import { useCompacto } from '../lib/ambiente';
 import { useEffect, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { FaixaCutucada } from '../components/FaixaCutucada';
@@ -68,11 +69,13 @@ export function Saguao(props: Props) {
   const galera = pessoas.filter((p) => p.id !== eu.id)
     .sort((a, b) => Number(b.online) - Number(a.online) || Number(!!b.jogo) - Number(!!a.jogo) || a.nome.localeCompare(b.nome));
   const nomeSala = (id: string | null) => salas.find((s) => s.id === id)?.nome;
+  const compacto = useCompacto();
 
   return (
-    <div className="grid h-full grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-4 overflow-hidden px-5 pt-4 pb-5 max-md:gap-2 max-md:px-2.5 max-md:pt-2 max-md:pb-2">
-      <Topo nomeServidor={props.nomeServidor} salas={salas} sala={null} pessoas={pessoas} eu={eu}
-        onSala={onSala} onConfig={props.onConfig} onPerfil={props.onPerfil} onBora={props.onBora} />
+    <div className={`grid h-full grid-cols-[minmax(0,1fr)] gap-4 overflow-hidden ${compacto ? 'grid-rows-[auto_minmax(0,1fr)] px-5 pt-4 pb-5 max-md:gap-2 max-md:px-2.5 max-md:pt-2 max-md:pb-2' : 'grid-rows-[minmax(0,1fr)] pr-5'}`}>
+      {/* Desktop: the server bar and rooms column (App) replace the top bar. */}
+      {compacto && <Topo nomeServidor={props.nomeServidor} salas={salas} sala={null} pessoas={pessoas} eu={eu}
+        onSala={onSala} onConfig={props.onConfig} onPerfil={props.onPerfil} onBora={props.onBora} />}
       <main className="flex min-h-0 flex-col gap-4 overflow-y-auto">
         {props.cutucada && (
           <FaixaCutucada cutucada={props.cutucada} silenciado={false} onFechar={props.onFecharCutucada}
