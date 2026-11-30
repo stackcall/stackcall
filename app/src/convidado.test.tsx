@@ -107,6 +107,6 @@ test('the invite says what works in the beta, for who receives it and for who se
   render(<Entrada link={{ servidor: 'https://galera.test', codigo: 'abcdefgh', aparelho: false }} servidorDe={() => servidor}
     onLink={() => undefined} onEntrou={() => undefined} onConfig={() => undefined} />);
   const beta = await screen.findByRole('region', { name: 'Beta · o que esperar' });
-  expect(beta).toHaveTextContent('Transmitir a tela: só pelo app do Windows (o navegador e o celular só assistem)');
+  expect(beta).toHaveTextContent('Som do jogo na transmissão: só pelo app do Windows. O celular só assiste');
   expect(beta).toHaveTextContent('Achou um problema? Fale com quem te convidou.');
 });
