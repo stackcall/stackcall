@@ -46,4 +46,7 @@ test('"Primeiros passos": counts what is done, opens the right page and hides fo
   render(<Saguao nomeServidor="Galera" eu={eu} salas={[]} pessoas={[]} cutucada={null} onSala={vi.fn()} onConfig={vi.fn()}
     onPasso={abrir} onPerfil={vi.fn()} onCartao={vi.fn()} onFecharCutucada={vi.fn()} />);
   expect(screen.queryByRole('region', { name: 'Primeiros passos' })).toBeNull();
+  // Hidden steps still leave the way to "Como usar".
+  await userEvent.click(screen.getByRole('button', { name: 'Como usar o Stackcall' }));
+  expect(abrir).toHaveBeenLastCalledWith('ajuda');
 });

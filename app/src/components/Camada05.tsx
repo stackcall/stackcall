@@ -53,6 +53,8 @@ export function Camada05({ servidor, eu, pessoas, salas, sala, onSala, onConfig,
       ...itensSala(),
       { id: 'tema', grupo: 'acoes', rotulo: tema === 'escuro' ? 'Tema claro' : 'Tema escuro', onde: 'aparência', icone: 'ajustes', apelidos: ['tema', 'dark', 'claro', 'escuro'],
         executar: () => setTema(tema === 'escuro' ? 'claro' : 'escuro'), configurar: abrirPagina('aparencia') },
+      { id: 'ajuda', grupo: 'acoes', rotulo: 'Como usar o Stackcall', onde: 'ajuda', icone: 'ajustes', apelidos: ['ajuda', 'tutorial', 'como usar', 'como faço', 'manual', '?'],
+        executar: abrirPagina('ajuda') },
       { id: 'clipes', grupo: 'acoes', rotulo: 'Abrir os clipes', onde: 'clipes', icone: 'filme', apelidos: ['galeria', 'replay'],
         executar: () => setClipes(true), configurar: abrirPagina('clipes') },
       ...salas.map((s): ItemPaleta => ({
