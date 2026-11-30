@@ -384,6 +384,22 @@ html[data-janela='quemfala'] body {
   animation: brilho-skeleton 1.4s ease-in-out infinite;
 }
 
+/* Entradas curtas (DESIGN.md): "No ar" corta da esquerda, o canal novo sobe 4 px. Reduced-motion e data-parado valem. */
+@keyframes entra-corte {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+@keyframes entra-sobe {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+@utility entra-corte {
+  animation: entra-corte 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@utility entra-sobe {
+  animation: entra-sobe 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 /* Janela fora da tela ou modo jogo: nada se mexe (src/lib/leveza.ts). */
 html[data-parado] *,
 html[data-parado] *::before,
