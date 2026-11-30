@@ -18,7 +18,7 @@ mod web;
 use axum::{
     Json, Router,
     extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Request, State},
-    http::{HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::Response,
     routing::get,
@@ -79,6 +79,7 @@ struct Config {
     account_attempts: Mutex<Attempts>,
     token_requests: Mutex<Attempts>,
     token_attempts: Mutex<Attempts>,
+    accounts: auth::Accounts,
     uploads: upload::Uploads,
     require_media_session: bool,
     image_jobs: Arc<tokio::sync::Semaphore>,
@@ -89,11 +90,11 @@ fn valid_name(value: &str) -> bool {
         && !value.chars().any(|ch| ch.is_control() || ch == ':')
 }
 
-fn client_ip(config: &Config, peer: SocketAddr, request: &Request) -> Result<IpAddr, StatusCode> {
+fn client_ip(config: &Config, peer: SocketAddr, headers: &HeaderMap) -> Result<IpAddr, StatusCode> {
     let mut ip = peer.ip();
     if Some(ip) == config.trusted_proxy {
         // O Caddy substitui o cabecalho pelo IP da conexao.
-        if let Some(forwarded) = request.headers().get("x-forwarded-for") {
+        if let Some(forwarded) = headers.get("x-forwarded-for") {
             ip = forwarded
                 .to_str()
                 .ok()
@@ -147,23 +148,42 @@ async fn api_policy(
     let device = method == Method::POST && path == "/api/aparelhos/entrar";
     let invite_limit = path.starts_with("/c/") || preview || accept || device;
     let api_limit = path.starts_with("/api/")
+        && !path.starts_with("/api/recuperacoes/")
         && !matches!(
             path,
-            "/api/health" | "/api/rtt" | "/api/upload-test" | "/api/versao-minima-app"
+            "/api/health"
+                | "/api/rtt"
+                | "/api/upload-test"
+                | "/api/versao-minima-app"
+                | "/api/entrar/senha"
+                | "/api/entrar/codigo"
+                | "/api/entrar/codigo/consulta"
+                | "/api/entrar/passkey"
+                | "/api/entrar/passkey/opcoes"
         );
-    let no_cache = path.starts_with("/api/") || path.starts_with("/c/");
+    let no_cache = path.starts_with("/api/") || path.starts_with("/c/") || path.starts_with("/r/");
     let token_route = method == Method::POST
         && path
             .strip_prefix("/api/salas/")
             .and_then(|route| route.split_once('/'))
             .is_some_and(|(_, action)| matches!(action, "token" | "cs2/token"));
-    if (invite_limit || api_limit) && *method != Method::OPTIONS {
+    let private_media = config.require_media_session && path.starts_with("/media/");
+    let mut cookie_use = None;
+    if private_media && *method != Method::OPTIONS {
+        let (mut parts, body) = request.into_parts();
+        let user = auth::User::from_request_parts(&mut parts, &config).await;
+        if let Ok(user) = &user {
+            cookie_use = user.cookie_use(&parts);
+        }
+        parts.extensions.insert(user);
+        request = Request::from_parts(parts, body);
+    } else if (invite_limit || api_limit) && *method != Method::OPTIONS {
         let peer = request
             .extensions()
             .get::<ConnectInfo<SocketAddr>>()
             .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?
             .0;
-        let ip = client_ip(&config, peer, &request)?;
+        let ip = client_ip(&config, peer, request.headers())?;
         if invite_limit {
             allow(&config.invite_attempts, ip.into(), 10)?;
         } else {
@@ -171,6 +191,7 @@ async fn api_policy(
             let user = auth::User::from_request_parts(&mut parts, &config).await;
             match &user {
                 Ok(user) => {
+                    cookie_use = user.cookie_use(&parts);
                     let key = RateKey::Account(user.id.clone());
                     if token_route {
                         allow(&config.token_requests, key, 60)?;
@@ -186,6 +207,24 @@ async fn api_policy(
         }
     }
     let mut response = next.run(request).await;
+    if response.status().is_success()
+        && !response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .any(|value| {
+                value
+                    .as_bytes()
+                    .strip_prefix(auth::COOKIE.as_bytes())
+                    .is_some_and(|rest| rest.starts_with(b"="))
+            })
+        && let Some(cookie) = cookie_use
+        && let Ok(Some(header_value)) = auth::renew_cookie(config, cookie).await
+    {
+        response
+            .headers_mut()
+            .append(header::SET_COOKIE, header_value);
+    }
     if no_cache {
         response
             .headers_mut()
@@ -391,6 +430,7 @@ async fn main() -> std::io::Result<()> {
         .transpose()
         .map_err(std::io::Error::other)?;
     let listener = tokio::net::TcpListener::bind(address).await?;
+    auth::expire_device_requests(&conn).map_err(std::io::Error::other)?;
     if strict_lan && trusted_proxy.is_none() && !listener.local_addr()?.ip().is_loopback() {
         return Err(std::io::Error::other(
             "PORTEIRO_ADDR deve usar loopback ou um proxy TLS configurado",
@@ -409,6 +449,7 @@ async fn main() -> std::io::Result<()> {
         account_attempts: Mutex::default(),
         token_requests: Mutex::default(),
         token_attempts: Mutex::default(),
+        accounts: auth::Accounts::new(),
         uploads: upload::Uploads::new(flag("PORTEIRO_EXIGIR_AUTORIZACAO_UPLOAD")?),
         require_media_session: flag("PORTEIRO_EXIGIR_SESSAO_MIDIA")?,
         image_jobs: Arc::new(tokio::sync::Semaphore::new(1)),

@@ -24,3 +24,9 @@ SIL Open Font License 1.1, e Permanent Marker sob Apache License 2.0.
 Os avisos de autoria e os textos dessas licenças estão na pasta licenses
 da instalação do Stackcall. As mesmas fontes estão no protótipo de design
 (docs/design/v05/fontes/), com as mesmas licenças.
+
+Porteiro (servidor), passkeys: webauthn-rs, webauthn-rs-core, webauthn-rs-proto,
+webauthn-attestation-ca 0.6.2 e crypto-glue 0.2.3, licença MPL-2.0, (c) William Brown, Michael Farrell,
+James Hodgkinson e colaboradores, usadas como dependências sem modificação.
+https://github.com/kanidm/webauthn-rs
+Texto da licença: https://www.mozilla.org/en-US/MPL/2.0/

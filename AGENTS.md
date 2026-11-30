@@ -12,6 +12,7 @@ Leia `docs/PLANO.md` antes de qualquer tarefa. As decisões D1 a D6 já estão t
 O código é privado agora e vai ser aberto depois. Por isso:
 
 1. Copie código só de projetos MIT, Apache-2.0, BSD ou zlib, com atribuição no arquivo `NOTICE`.
+1a. Dependência MPL-2.0 só sem modificação, com atribuição no `NOTICE` (decisão do Filippe em 30/11/2026, para o `webauthn-rs`). Arquivos MPL alterados exigiriam publicar as alterações; não altere.
 2. Projetos AGPL ou GPL (Fluxer, Element Call, Stoat, Spacebar, OwnCord, Vesktop) entram só como ideia. Nunca copie trechos.
 3. Nada do Discord: nem código, nem recursos, nem textos. O mapeamento do Discord serve só como referência de arquitetura.
 4. Dependências fechadas ou pagas (por exemplo, Krisp) são proibidas: elas impedem a assinatura grátis da SignPath no futuro.

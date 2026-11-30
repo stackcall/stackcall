@@ -72,7 +72,12 @@ for (const layout of ['stackcall', 'selfhost-routes']) {
         res.writeHead(200).end();
         return;
       }
-      if (req.url.startsWith('/c/') || req.url.startsWith('/api/convites/')) {
+      if (req.url.startsWith('/r/')) {
+        res.writeHead(302, { Location: '/app/#recuperar=fixture-recuperacao' }).end();
+        return;
+      }
+      if (req.url.startsWith('/c/') || req.url.startsWith('/api/convites/') ||
+          req.url.startsWith('/api/recuperacoes/') || req.url.startsWith('/api/aparelhos/autorizar/')) {
         res.writeHead(404).end();
         return;
       }
@@ -158,6 +163,9 @@ for (const layout of ['stackcall', 'selfhost-routes']) {
     assert.equal(await get(port, '/internal/livekit-join?access_token=fixture'), 404);
     assert.equal(await get(port, '/c/fixture-convite'), 404);
     assert.equal(await get(port, '/api/convites/fixture-convite/aceitar'), 404);
+    assert.equal(await get(port, '/r/fixture-recuperacao'), 302);
+    assert.equal(await get(port, '/api/recuperacoes/fixture-recuperacao'), 404);
+    assert.equal(await get(port, '/api/aparelhos/autorizar/fixture-aparelho'), 404);
     assert.equal(await get(port, '/api/health?log=sentinela'), 200);
     const logDeadline = Date.now() + 3000;
     while (!accessLogs.includes('log=sentinela')) {
@@ -165,6 +173,8 @@ for (const layout of ['stackcall', 'selfhost-routes']) {
       await delay(20);
     }
     assert.ok(!accessLogs.includes('fixture-convite'), 'Invite codes must stay out of access logs');
+    assert.ok(!accessLogs.includes('fixture-recuperacao'), 'Recovery codes must stay out of access logs');
+    assert.ok(!accessLogs.includes('fixture-aparelho'), 'Device codes must stay out of access logs');
     assert.deepEqual(upstreamPaths, [
       '/rtc?access_token=fixture', '/rtc?access_token=fixture', '/rtc/v1', '/rtc/v1/validate?access_token=fixture',
     ]);

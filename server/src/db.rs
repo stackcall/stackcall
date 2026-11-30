@@ -19,6 +19,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/011.sql"),
     include_str!("../migrations/012.sql"),
     include_str!("../migrations/013.sql"),
+    include_str!("../migrations/014.sql"),
 ];
 
 pub fn open(path: impl AsRef<Path>) -> rusqlite::Result<Connection> {
@@ -95,6 +96,44 @@ pub fn settings(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn upgrading_from_thirteen_preserves_accounts_sessions_and_invites() {
+        let mut conn = super::Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        for migration in &super::MIGRATIONS[..13] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 13).unwrap();
+        conn.execute_batch(
+            "INSERT INTO usuarios (id, nome, papel, criado_em, convidado_ate) VALUES
+                ('owner', 'Dono', 'dono', 5, NULL), ('member', 'Amigo', 'membro', 6, NULL),
+                ('guest', 'Visita', 'membro', 7, 1000);
+             INSERT INTO sessoes (id, usuario_id, token_hash, nome_aparelho, criado_em, ultimo_uso)
+                VALUES ('device', 'member', X'01', 'PC', 10, 20);
+             INSERT INTO convites (id, criado_por, codigo_hash, expira_em, usos_max, usos)
+                VALUES ('invite', 'owner', X'02', 200, 4, 1);",
+        )
+        .unwrap();
+        super::migrate(&mut conn).unwrap();
+        let state: (i64, i64, i64, i64) = conn
+            .query_row(
+                "SELECT (SELECT count(*) FROM usuarios WHERE login IS NULL AND senha_hash IS NULL),
+                    (SELECT ultimo_uso FROM sessoes WHERE id = 'device'),
+                    (SELECT cookie_renovado_em FROM sessoes WHERE id = 'device'),
+                    (SELECT usos FROM convites WHERE id = 'invite')",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(state, (3, 20, 0, 1));
+        assert!(
+            conn.execute("UPDATE usuarios SET login = 'guest' WHERE id = 'guest'", [])
+                .is_err()
+        );
+        assert!(conn.execute("INSERT INTO passkeys (id, usuario_id, credential_id, chave_publica, contador, nome)
+            VALUES ('key', 'guest', X'03', X'04', 0, 'PC')", []).is_err());
+    }
+
+    #[test]
     fn upgrading_from_version_ten_preserves_sessions_and_invalidates_legacy_pairing_codes() {
         let mut conn = super::Connection::open_in_memory().unwrap();
         conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
@@ -168,7 +207,8 @@ mod tests {
         );
         assert!(
             db.execute(
-                "INSERT INTO sessoes VALUES ('s', 'missing', 'hash', 'PC', 0, 0)",
+                "INSERT INTO sessoes (id, usuario_id, token_hash, nome_aparelho, criado_em, ultimo_uso)
+                 VALUES ('s', 'missing', 'hash', 'PC', 0, 0)",
                 []
             )
             .is_err()
