@@ -578,7 +578,7 @@ function ControlesTela({ model, stream, videoRef, alvo, zoom, setZoom, mini = fa
     else await v.requestPictureInPicture?.().catch(() => undefined);
   };
   // Phone (compacto): 44 px touch targets; desktop and the grid keep the mouse sizes.
-  const ctrl = `inline-flex ${mini ? 'h-[30px] min-w-[30px]' : compacto ? 'h-11 min-w-11' : 'h-9 min-w-9'} items-center justify-center gap-2 border border-[#4a4a50] bg-[#101012] px-2 text-[13px] text-[#f4f4f1] hover:border-[#f4f4f1]`;
+  const ctrl = `inline-flex ${mini ? 'h-[30px] min-w-[30px]' : compacto ? 'h-11 min-w-11' : 'h-9 min-w-9'} items-center justify-center gap-2 border border-borda-palco bg-palco px-2 text-[13px] text-sobre-palco-forte hover:border-sobre-palco-forte`;
   return (
     <div role="toolbar" aria-label={`Controles da tela de ${stream.owner.isLocal ? 'você' : stream.owner.name}`}
       className={`absolute ${mini ? 'inset-x-2 bottom-2' : 'inset-x-3 bottom-3'} z-10 flex items-center justify-end gap-1.5 opacity-100 transition-opacity [@media(hover:hover)]:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100`}>
@@ -586,7 +586,7 @@ function ControlesTela({ model, stream, videoRef, alvo, zoom, setZoom, mini = fa
         <button type="button" className={`${ctrl} ${curto ? 'mr-auto' : ''}`} title="Qualidade que você recebe"
           aria-label={`Você recebe: ${nomeQ}. Trocar para ${q === 'leve' ? 'Original' : 'Leve'}`}
           onClick={() => model.setQualidade!(stream.owner.id, q === 'leve' ? 'original' : 'leve')}>
-          <span className="font-mono text-[12px] text-[#b3b3ab] uppercase">{curto ? 'Recebe' : 'Você recebe'}</span><b>{nomeQ}</b>
+          <span className="font-mono text-[12px] text-sobre-palco uppercase">{curto ? 'Recebe' : 'Você recebe'}</span><b>{nomeQ}</b>
           {!curto && <Icone nome="dir" tamanho={14} />}
         </button>
       )}
@@ -618,9 +618,9 @@ function ControlesTela({ model, stream, videoRef, alvo, zoom, setZoom, mini = fa
 function AvisoMinimizada({ nome, compacto = false }: { nome: string; compacto?: boolean }) {
   return (
     <div role="status" className="pointer-events-none absolute inset-x-3 top-1/2 z-[6] flex -translate-y-1/2 justify-center">
-      <p className={`m-0 flex max-w-[420px] flex-col gap-1 border border-[#4a4a50] bg-[#101012] text-center text-[#f4f4f1] ${compacto ? 'px-3 py-2' : 'px-4 py-3'}`}>
+      <p className={`m-0 flex max-w-[420px] flex-col gap-1 border border-borda-palco bg-palco text-center text-sobre-palco-forte ${compacto ? 'px-3 py-2' : 'px-4 py-3'}`}>
         <b className={compacto ? 'text-[14px]' : 'text-[16px]'}>{nome} saiu do jogo, volta já</b>
-        {!compacto && <span className="text-[13px] text-[#b3b3ab]">A imagem continua quando o jogo voltar.</span>}
+        {!compacto && <span className="text-[13px] text-sobre-palco">A imagem continua quando o jogo voltar.</span>}
       </p>
     </div>
   );
@@ -761,7 +761,7 @@ export function Palco({ model, stage, reconexao, jogo, onPick, onRetry, compacto
         )}
         {model.redeRuim && !stage.owner.isLocal && <VozPrimeiro model={model} />}
         {model.state === 'reconnecting' && (
-          <span role="status" className="absolute top-3 left-1/2 z-10 -translate-x-1/2 border border-[#4a4a50] bg-[#101012] px-2 py-1 font-mono text-[12px] text-[#f4f4f1]">
+          <span role="status" className="absolute top-3 left-1/2 z-10 -translate-x-1/2 border border-borda-palco bg-palco px-2 py-1 font-mono text-[12px] text-sobre-palco-forte">
             Reconectando…
           </span>
         )}
@@ -803,7 +803,7 @@ function SeloLeve({ model, stream, className }: { model: RoomModel & RoomActions
   if (stream.owner.isLocal || model.qualidade?.[stream.owner.id] !== 'leve' || !model.setQualidade) return null;
   return (
     <button type="button" title="Você está recebendo a versão leve desta tela"
-      className={`absolute z-10 inline-flex h-8 items-center gap-2 border border-[#4a4a50] bg-[#101012] px-2 text-[13px] text-[#f4f4f1] hover:border-[#f4f4f1] ${className}`}
+      className={`absolute z-10 inline-flex h-8 items-center gap-2 border border-borda-palco bg-palco px-2 text-[13px] text-sobre-palco-forte hover:border-sobre-palco-forte ${className}`}
       onClick={(e) => { e.stopPropagation(); model.setQualidade!(stream.owner.id, 'original'); }}>
       <b className="text-lima">Leve 720p</b><span>Ver em Original</span>
     </button>

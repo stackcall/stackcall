@@ -152,7 +152,7 @@ function Tile({ source: s, on, tabStop, disabled, register, onSelect }: {
       <span className="relative block aspect-video w-full overflow-hidden border-b border-texto bg-palco">
         {s.thumbnail && !s.minimized
           ? <img alt="" className={`absolute inset-0 size-full ${fit}`} src={`data:image/png;base64,${s.thumbnail}`} />
-          : <span className="absolute inset-0 flex items-center justify-center px-2 text-center text-[12px] text-[#b3b3ab]">{s.minimized ? 'Minimizada' : 'Sem prévia'}</span>}
+          : <span className="absolute inset-0 flex items-center justify-center px-2 text-center text-[12px] text-sobre-palco">{s.minimized ? 'Minimizada' : 'Sem prévia'}</span>}
         {on && <span className="absolute top-0 left-0 bg-destaque px-1.5 py-0.5 font-mono text-[12px] font-bold uppercase text-sobre-destaque">Escolhida</span>}
       </span>
       <span className="flex h-9 min-w-0 items-center gap-2 px-2.5">
