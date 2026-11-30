@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.10.0
+
+### Novidades
+
+- Conta de verdade: entre em qualquer navegador com passkey (digital, rosto ou PIN) ou com usuário e senha
+- No app do Windows, "Entrar pelo navegador" mostra um código curto para confirmar num navegador onde você já está logado
+- Configurações › Segurança: crie seu usuário, suas passkeys e uma senha opcional
+- O dono ou um admin gera um link de recuperação para quem perdeu o acesso
+- Configurações › Como usar explica cada função, e a busca e o Ctrl+K encontram tarefas como transmitir, cutucar e diagnóstico
+- O convite aberto no navegador explica o que funciona ali e oferece copiar o link para o app ou baixar o app
+
+### Correções
+
+- A sessão não vence mais por tempo total: só depois de 30 dias sem usar
+- O link de convite abre direto no app web, sem a página intermediária
+- O campo em foco não parece mais um erro
+
 ## v0.9.0
 
 ### Novidades

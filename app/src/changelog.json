@@ -1,5 +1,57 @@
 [
   {
+    "version": "0.10.0",
+    "date": "2026-11-30",
+    "categories": [
+      {
+        "name": "Novidades",
+        "items": [
+          {
+            "message": "Conta de verdade: entre em qualquer navegador com passkey (digital, rosto ou PIN) ou com usuário e senha",
+            "breaking": false
+          },
+          {
+            "message": "No app do Windows, \"Entrar pelo navegador\" mostra um código curto para confirmar num navegador onde você já está logado",
+            "breaking": false
+          },
+          {
+            "message": "Configurações › Segurança: crie seu usuário, suas passkeys e uma senha opcional",
+            "breaking": false
+          },
+          {
+            "message": "O dono ou um admin gera um link de recuperação para quem perdeu o acesso",
+            "breaking": false
+          },
+          {
+            "message": "Configurações › Como usar explica cada função, e a busca e o Ctrl+K encontram tarefas como transmitir, cutucar e diagnóstico",
+            "breaking": false
+          },
+          {
+            "message": "O convite aberto no navegador explica o que funciona ali e oferece copiar o link para o app ou baixar o app",
+            "breaking": false
+          }
+        ]
+      },
+      {
+        "name": "Correções",
+        "items": [
+          {
+            "message": "A sessão não vence mais por tempo total: só depois de 30 dias sem usar",
+            "breaking": false
+          },
+          {
+            "message": "O link de convite abre direto no app web, sem a página intermediária",
+            "breaking": false
+          },
+          {
+            "message": "O campo em foco não parece mais um erro",
+            "breaking": false
+          }
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.9.0",
     "date": "2026-11-30",
     "categories": [
