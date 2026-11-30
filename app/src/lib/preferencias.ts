@@ -24,6 +24,8 @@ export type Preferencias = {
   cutucarVolume: number;
   cutucarMesmoSilenciado: boolean;
   cutucarAvisoWindows: boolean;
+  /** Multi-server: a notice when a friend joins a call in another saved server. */
+  avisoCallOutros: boolean;
   somEntradaSaida: boolean;
   /** 0 to 100. */
   somEntradaSaidaVolume: number;
@@ -50,6 +52,7 @@ export const PREFERENCIAS_PADRAO: Preferencias = {
   cutucarVolume: 70,
   cutucarMesmoSilenciado: true,
   cutucarAvisoWindows: true,
+  avisoCallOutros: true,
   somEntradaSaida: true,
   somEntradaSaidaVolume: 60,
   quemFalaMostrar: false,
@@ -79,6 +82,7 @@ const REGRAS: { [K in keyof Preferencias]: Validar<Preferencias[K]> } = {
   cutucarVolume: faixa(0, 100),
   cutucarMesmoSilenciado: bool,
   cutucarAvisoWindows: bool,
+  avisoCallOutros: bool,
   somEntradaSaida: bool,
   somEntradaSaidaVolume: faixa(0, 100),
   quemFalaMostrar: bool,

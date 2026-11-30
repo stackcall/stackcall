@@ -1,3 +1,4 @@
+import { temNucleo } from '../../lib/ambiente';
 import { useEffect, useState } from 'react';
 import { Cabecalho, Chave, Deslizante, Linha, Segmento } from '../../components/Controles';
 import { Faixa } from '../../components/Faixa';
@@ -172,6 +173,12 @@ export function PaginaSons({ destaque }: Pagina) {
       <Linha ajuste="som-entrada" titulo="Som de entrada e saída" descricao="Toca quando alguém entra ou sai da sua sala." destaque={destaque === 'som-entrada'}>
         <Chave rotulo="Som de entrada e saída" ligado={p.somEntradaSaida} onMudar={(somEntradaSaida) => mudar({ somEntradaSaida })} />
       </Linha>
+      {temNucleo() && (
+        <Linha ajuste="aviso-outros" titulo="Amigo entrou em call em outro servidor" destaque={destaque === 'aviso-outros'}
+          descricao="Aviso do Windows quando um amigo entra numa sala de outro servidor em que você está. Cutucadas e Bora? de lá avisam sempre.">
+          <Chave rotulo="Amigo entrou em call em outro servidor" ligado={p.avisoCallOutros} onMudar={(avisoCallOutros) => mudar({ avisoCallOutros })} />
+        </Linha>
+      )}
       <Linha ajuste="som-entrada" titulo="Volume dos sons" descricao="Baixo de propósito: toca por cima do jogo.">
         <span className="flex items-center gap-3">
           <Deslizante rotulo="Volume dos sons de entrada e saída" valor={p.somEntradaSaidaVolume} min={0} max={100} passo={5} onMudar={(somEntradaSaidaVolume) => mudar({ somEntradaSaidaVolume })} disabled={!p.somEntradaSaida} />
