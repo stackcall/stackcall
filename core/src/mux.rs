@@ -281,14 +281,8 @@ fn write(path: &Path, mut clip: Clip) -> Result<f64> {
         .filter(|frame| frame.key)
         .context("Clipe sem quadro-chave")?;
     let start = first.at;
-    let tail = 1_000_000 / i64::from(clip.format.fps);
-    let duration = micros(
-        clip.video
-            .last()
-            .unwrap()
-            .at
-            .saturating_duration_since(start),
-    ) + tail;
+    let duration =
+        crate::replay::video_duration_us(start, clip.video.last().unwrap().at, clip.format.fps);
     let mux = Mux::new(path)?;
     let video = mux.stream(c"Tela", VIDEO_TIME, true)?;
     let (codec, tag) = match clip.format.codec {

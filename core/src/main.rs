@@ -33,13 +33,14 @@ fn main() -> Result<()> {
         cli::Command::Sources => println!("{}", serde_json::to_string(&sources::list()?)?),
         cli::Command::Publish(options) => {
             let controlled = options.control_stdin;
+            let measure = options.measure;
             let result = tokio::runtime::Runtime::new()?
                 .block_on(publish::run(*options, sources::monitor_inventory));
             match &result {
                 Ok(()) => eprintln!("Fim: transmissão encerrada."),
                 Err(error) => eprintln!("Fim com erro: {error:#}"),
             }
-            if controlled {
+            if controlled || (measure && result.is_err()) {
                 match &result {
                     Ok(()) => println!("{}", serde_json::json!({"event": "stopped"})),
                     Err(error) => println!(

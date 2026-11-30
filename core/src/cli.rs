@@ -21,13 +21,15 @@ pub struct Probe {
     pub cbr: bool,
     #[arg(long, help = "Test H.264 High and measure headroom for NVENC p4/p3")]
     pub hardware_quality: bool,
+    #[arg(long, help = "JSON list of capture presets and bitrates in kbps")]
+    pub presets_json: Option<String>,
 }
 
 #[derive(Args, Clone)]
 pub struct Publish {
-    #[arg(long, required_unless_present = "local_replay")]
+    #[arg(long, required_unless_present_any = ["local_replay", "measure"])]
     pub url: Option<String>,
-    #[arg(long, required_unless_present_any = ["control_stdin", "local_replay"])]
+    #[arg(long, required_unless_present_any = ["control_stdin", "local_replay", "measure"])]
     pub token: Option<String>,
     #[arg(long)]
     pub control_stdin: bool,
@@ -70,6 +72,8 @@ pub struct Publish {
     pub app_pid: Option<u32>,
     #[arg(long, requires_all = ["control_stdin", "replay_seconds", "replay_dir"], conflicts_with = "url")]
     pub local_replay: bool,
+    #[arg(long, conflicts_with_all = ["url", "token", "control_stdin", "local_replay", "replay_seconds", "audio_pid"], help = "Measure four seconds of capture and encoding without connecting to a room")]
+    pub measure: bool,
     #[arg(long, requires = "replay_dir", value_parser = parse_replay_seconds)]
     pub replay_seconds: Option<u32>,
     #[arg(long)]

@@ -208,6 +208,8 @@ fn open_exact(
         }
     }
     if name.starts_with("h264") {
+        // The pinned pre-encoded SDK signals 42e01f and rejects High in SDP.
+        // Keep High on air for quality until a strict decoder requires matching SDP.
         let profile = if tuning.high_profile {
             "high"
         } else if name.ends_with("_amf") {

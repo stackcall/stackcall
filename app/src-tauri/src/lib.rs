@@ -245,7 +245,13 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "abrir" => mostrar(app),
-                    "sair" => app.exit(0),
+                    "sair" => {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            app.state::<sidecar::Sidecar>().stop_for_exit().await;
+                            app.exit(0);
+                        });
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {

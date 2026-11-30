@@ -36,6 +36,7 @@ type Control = CaptureControl<Capture, anyhow::Error>;
 type MonitorInventory = fn() -> Result<Vec<(Monitor, Option<String>)>>;
 const DISPLAY_SOURCE_RESELECT: &str =
     "DISPLAY_SOURCE_RESELECT: Atualize a lista de fontes e escolha a tela novamente.";
+const LIGHT_TRACK: &str = "screen-low";
 
 #[derive(Clone)]
 struct Setup {
@@ -158,7 +159,7 @@ struct Capture {
     next_frame_deadline: Option<u128>,
     kbps: u32,
     limit_kbps: u32,
-    pending_kbps: Option<u32>,
+    pending_kbps: Option<(u32, Instant)>,
     last_bitrate_change: Instant,
     qsv_reset_supported: bool,
 }
@@ -415,18 +416,16 @@ fn local_dimensions(target: &CaptureTarget, preset: (u32, u32)) -> Result<(u32, 
     ))
 }
 
-async fn publish_video(room: &Room, setup: &Setup, name: &str) -> Result<TrackSid> {
+async fn publish_video(room: &Room, setup: &Setup, name: &str) -> Result<LocalVideoTrack> {
     let video_codec = match setup.args.codec {
         Codec::H264 => VideoCodec::H264,
         Codec::Av1 => VideoCodec::AV1,
     };
-    let publication = room
-        .local_participant()
+    let track =
+        LocalVideoTrack::create_video_track(name, RtcVideoSource::Native(setup.source.clone()));
+    room.local_participant()
         .publish_track(
-            LocalTrack::Video(LocalVideoTrack::create_video_track(
-                name,
-                RtcVideoSource::Native(setup.source.clone()),
-            )),
+            LocalTrack::Video(track.clone()),
             TrackPublishOptions {
                 source: TrackSource::Screenshare,
                 stream: "screen".into(),
@@ -441,7 +440,7 @@ async fn publish_video(room: &Room, setup: &Setup, name: &str) -> Result<TrackSi
             },
         )
         .await?;
-    Ok(publication.sid())
+    Ok(track)
 }
 
 fn capture_interval_us(fps: u32, refresh: Option<u32>) -> u64 {
@@ -547,8 +546,27 @@ fn freeze_clock_limits_repeats_and_keeps_timestamps_increasing() {
 #[derive(Default)]
 struct Light {
     viewers: HashMap<String, Instant>,
-    running: Option<(Control, TrackSid)>,
+    running: Option<(Control, LocalVideoTrack)>,
     failed: bool,
+}
+
+fn orphaned_light(name: &str, sid: &TrackSid, active_sid: Option<&TrackSid>) -> bool {
+    name == LIGHT_TRACK && Some(sid) != active_sid
+}
+
+#[cfg(test)]
+#[test]
+fn reconnection_keeps_only_the_live_light_publication() {
+    let previous = TrackSid::try_from("TR_previous".to_string()).unwrap();
+    let republished = TrackSid::try_from("TR_republished".to_string()).unwrap();
+    assert!(orphaned_light(LIGHT_TRACK, &previous, Some(&republished)));
+    assert!(!orphaned_light(
+        LIGHT_TRACK,
+        &republished,
+        Some(&republished)
+    ));
+    assert!(orphaned_light(LIGHT_TRACK, &republished, None));
+    assert!(!orphaned_light("screen", &republished, None));
 }
 
 impl Light {
@@ -564,17 +582,52 @@ impl Light {
     }
 
     async fn stop(&mut self, room: &Room) {
-        if let Some((control, sid)) = self.running.take() {
+        if let Some((control, track)) = self.running.take() {
             if let Err(error) = stop_capture(control) {
                 eprintln!("Faixa leve: {error:#}");
             }
-            if let Err(error) = room.local_participant().unpublish_track(&sid).await {
-                eprintln!("Encerrar faixa leve: {error:#}");
+            self.unpublish(room, &track.sid()).await;
+        }
+    }
+
+    async fn unpublish(&self, room: &Room, sid: &TrackSid) {
+        let participant = room.local_participant();
+        if room.connection_state() == ConnectionState::Connected
+            && participant.track_publications().contains_key(sid)
+            && let Err(error) = participant.unpublish_track(sid).await
+        {
+            eprintln!("Encerrar faixa leve: {error:#}");
+        }
+    }
+
+    async fn reconcile(&mut self, room: &Room) {
+        let present = room.remote_participants();
+        self.viewers.retain(|identity, _| {
+            present
+                .keys()
+                .any(|participant| participant.as_str() == identity)
+        });
+        let active_sid = self.running.as_ref().map(|(_, track)| track.sid());
+        let publications = room.local_participant().track_publications();
+        if active_sid
+            .as_ref()
+            .is_some_and(|sid| !publications.contains_key(sid))
+        {
+            self.stop(room).await;
+            self.failed = false;
+        }
+        // A full reconnect can have copied a publication just before stop() took it.
+        for (sid, publication) in publications {
+            if orphaned_light(&publication.name(), &sid, active_sid.as_ref()) {
+                self.unpublish(room, &sid).await;
             }
         }
     }
 
     async fn update(&mut self, room: &Room, main: &Setup) {
+        if room.connection_state() != ConnectionState::Connected {
+            return;
+        }
         self.viewers
             .retain(|_, last| last.elapsed() < Duration::from_secs(45));
         if self.viewers.is_empty() {
@@ -595,6 +648,7 @@ impl Light {
             setup.args.fps = 30;
             setup.args.limit_capture_fps = true;
             setup.args.nvenc_probe = None;
+            setup.tuning.nvenc_preset = encoder::NvencPreset::default();
             setup.size = setup.args.res.dimensions();
             setup.source = NativeVideoSource::new_encoded(VideoResolution {
                 width: setup.size.0,
@@ -608,11 +662,11 @@ impl Light {
                 .store(NETWORK_ACTIVE, Ordering::Relaxed);
             setup.recorder = None;
             let result = async {
-                let sid = publish_video(room, &setup, "screen-low").await?;
+                let track = publish_video(room, &setup, LIGHT_TRACK).await?;
                 match start_capture(setup) {
-                    Ok(Some(capture)) => Ok(Some((capture, sid))),
+                    Ok(Some(capture)) => Ok(Some((capture, track))),
                     missing_or_error => {
-                        let _ = room.local_participant().unpublish_track(&sid).await;
+                        self.unpublish(room, &track.sid()).await;
                         missing_or_error.map(|_| None)
                     }
                 }
@@ -637,11 +691,19 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
         .nvenc_probe
         .as_deref()
         .map(|path| {
-            crate::probe::nvenc_recommendation(path, args.codec, args.res, args.fps, args.cbr)
-                .unwrap_or_else(|error| {
-                    eprintln!("Aviso: não foi possível ler o relatório do probe: {error:#}");
-                    Default::default()
-                })
+            crate::probe::nvenc_recommendation(
+                path,
+                args.codec,
+                args.res,
+                args.fps,
+                args.bitrate,
+                args.hardware_quality,
+                args.cbr,
+            )
+            .unwrap_or_else(|error| {
+                eprintln!("Aviso: não foi possível ler o relatório do probe: {error:#}");
+                Default::default()
+            })
         })
         .unwrap_or_default();
     let tuning = encoder::Tuning {
@@ -690,7 +752,11 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
         width: size.0,
         height: size.1,
     });
-    let duration = args.duration.map(Duration::from_secs);
+    let measure = args.measure;
+    let duration = args
+        .duration
+        .or(measure.then_some(4))
+        .map(Duration::from_secs);
     let published_audio = args.audio_pid.map(|pid| AudioTarget::Process {
         pid,
         include: !args.audio_exclude,
@@ -750,7 +816,7 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
     let result = async {
         let stats = Arc::new(Mutex::new(Stats::default()));
         let requests = Arc::new(Requests::default());
-        if !local { requests.network.store(NETWORK_ACTIVE, Ordering::Relaxed); }
+        if !local && !measure { requests.network.store(NETWORK_ACTIVE, Ordering::Relaxed); }
         let mut setup = Setup { args, window, monitor_inventory, source, size, stats: stats.clone(), requests: requests.clone(), tuning, recorder: Some(replay.recorder.clone()) };
         if let Some(room) = &room {
             publish_video(room, &setup, "screen").await.context("O servidor recusou a publicação da tela")?;
@@ -759,6 +825,7 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
             if local { return Err(error); }
             replay::report_error(error);
         }
+        let capture_start = Instant::now();
         let mut control = Some(start_capture(setup.clone()).context("Não foi possível iniciar a captura")?
             .context(DISPLAY_SOURCE_RESELECT)?);
         let mut alone = pause_when_alone && room.as_ref().is_some_and(|room| room.remote_participants().is_empty());
@@ -789,6 +856,7 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
             let is_display = matches!(setup.args.source, Source::Display(_));
             let mut display = monitor_signature(&setup);
             let mut size_check = Instant::now();
+            let mut replay_status_at = Instant::now();
             let mut wait_from = start;
             let mut minimized = false;
             loop {
@@ -829,11 +897,17 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
                                 anyhow::bail!("A conexão com a sala caiu.");
                             }
                             Some(RoomEvent::ParticipantDisconnected(participant)) => {
-                                light.viewers.remove(&participant.identity().to_string());
+                                if room.connection_state() == ConnectionState::Connected {
+                                    light.viewers.remove(&participant.identity().to_string());
+                                }
+                                if pause_when_alone { alone = room.remote_participants().is_empty(); }
+                            }
+                            Some(RoomEvent::Reconnected) => {
+                                light.reconcile(room).await;
                                 if pause_when_alone { alone = room.remote_participants().is_empty(); }
                             }
                             Some(RoomEvent::ParticipantConnected(_) |
-                                RoomEvent::Reconnecting | RoomEvent::Reconnected) if pause_when_alone => {
+                                RoomEvent::Reconnecting) if pause_when_alone => {
                                 // The public SDK reports joins and leaves, but no last-subscriber event.
                                 alone = room.connection_state() == ConnectionState::Connected
                                     && room.remote_participants().is_empty();
@@ -847,6 +921,10 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
                         }
                     }
                     _ = timer.tick() => {
+                        if replay.recorder.active() && replay_status_at.elapsed() >= Duration::from_secs(1) {
+                            replay_status_at = Instant::now();
+                            replay.emit_state();
+                        }
                         if let Some(worker) = audio.as_mut()
                             && let Err(error) = worker.check().await
                         {
@@ -907,7 +985,7 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
                             }
                         }
                         let elapsed = sample_start.elapsed().as_secs_f64();
-                        if started && elapsed >= if controlled { 2.0 } else { 5.0 } {
+                        if !measure && started && elapsed >= if controlled { 2.0 } else { 5.0 } {
                             let mut sample = {
                                 let mut guard = stats.lock().unwrap();
                                 let sample = std::mem::take(&mut *guard);
@@ -974,7 +1052,19 @@ pub async fn run(mut args: Publish, monitor_inventory: MonitorInventory) -> Resu
         {
             eprintln!("Encerrar captura do som do jogo: {error:#}");
         }
-        capture_result.and(result)
+        capture_result.and(result)?;
+        if measure {
+            let mut stats = stats.lock().unwrap();
+            ensure!(stats.encoded > 0, "A fonte não produziu vídeo na calibração.");
+            let (_, p95_ms) = encoder::percentiles(&mut stats.latency);
+            emit(serde_json::json!({"calibracao": {
+                "fps": stats.encoded as f64 / capture_start.elapsed().as_secs_f64(),
+                "p95_ms": p95_ms,
+                "encoder": stats.encoder,
+                "caminho": if stats.cpu_path { "cpu" } else { "gpu" },
+            }}));
+        }
+        Ok(())
     }.await;
     replay.close().await;
     let close = match room {
@@ -1075,12 +1165,21 @@ impl GraphicsCaptureApiHandler for Capture {
                 (rate.target_bitrate_bps / 1000).clamp(1, u64::from(self.limit_kbps)) as u32
             });
         let update = if args.adaptive_bitrate {
-            if let Some(target) = (manual != 0).then_some(manual).or(requested) {
-                self.pending_kbps = Some(target);
+            if !online {
+                self.pending_kbps = None;
             }
-            self.pending_kbps.filter(|&target| {
-                bitrate_change_due(self.kbps, target, self.last_bitrate_change.elapsed())
-            })
+            let requested = (manual != 0).then_some(manual).or(requested);
+            if manual != 0 && manual < self.kbps {
+                Some(manual)
+            } else {
+                adaptive_target(
+                    &mut self.pending_kbps,
+                    self.kbps,
+                    requested,
+                    self.last_bitrate_change,
+                    Instant::now(),
+                )
+            }
         } else if manual != 0 && manual != self.kbps {
             Some(manual)
         } else {
@@ -1150,7 +1249,7 @@ impl GraphicsCaptureApiHandler for Capture {
                     Some(scaler) => scaler,
                     None => cache.insert(Scaler::new(dimensions, self.setup.size, session.fill)?),
                 };
-                cpu_convert(frame, scaler)?
+                cpu_convert(frame, scaler, session.last_picture.take())?
             }
         };
         let (width, height) = self.setup.size;
@@ -1179,7 +1278,7 @@ impl GraphicsCaptureApiHandler for Capture {
             return Ok(());
         }
         result?;
-        if self.setup.window.is_some() && !args.local_replay {
+        if session.conversion.gpu.is_none() || (self.setup.window.is_some() && !args.local_replay) {
             session.last_picture = Some(picture);
         }
         self.session = Some(session);
@@ -1187,19 +1286,55 @@ impl GraphicsCaptureApiHandler for Capture {
     }
 }
 
-fn bitrate_change_due(current: u32, target: u32, elapsed: Duration) -> bool {
-    elapsed >= Duration::from_secs(3) && target.abs_diff(current) * 5 >= current
+fn adaptive_target(
+    pending: &mut Option<(u32, Instant)>,
+    current: u32,
+    requested: Option<u32>,
+    last_change: Instant,
+    now: Instant,
+) -> Option<u32> {
+    let is_recovery = |kbps: u32| kbps.saturating_sub(current) * 5 >= current;
+    if let Some(target) = requested {
+        let since = pending
+            .filter(|(previous, _)| is_recovery(*previous) && is_recovery(target))
+            .map_or(now, |(_, since)| since);
+        *pending = Some((target, since));
+    }
+    let (target, since) = (*pending)?;
+    let elapsed = now.saturating_duration_since(last_change);
+    if current.saturating_sub(target) * 5 >= current {
+        (elapsed >= Duration::from_millis(500)).then_some(target)
+    } else if is_recovery(target) {
+        (elapsed.min(now.saturating_duration_since(since)) >= Duration::from_secs(3))
+            .then_some(target)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
 #[test]
-fn bitrate_hysteresis_is_inclusive_and_bidirectional() {
-    let ready = Duration::from_secs(3);
-    assert!(!bitrate_change_due(5000, 4000, Duration::from_millis(2999)));
-    assert!(!bitrate_change_due(5000, 4001, ready));
-    assert!(!bitrate_change_due(5000, 5999, ready));
-    assert!(bitrate_change_due(5000, 4000, ready));
-    assert!(bitrate_change_due(5000, 6000, ready));
+fn bitrate_drops_quickly_and_raises_after_sustained_recovery() {
+    let start = Instant::now();
+    let mut pending = None;
+    let mut step = |when, target| {
+        adaptive_target(
+            &mut pending,
+            5000,
+            target,
+            start,
+            start + Duration::from_millis(when),
+        )
+    };
+    assert_eq!(step(0, Some(4000)), None);
+    assert_eq!(step(499, None), None);
+    assert_eq!(step(500, None), Some(4000));
+    assert_eq!(step(600, Some(4001)), None);
+    assert_eq!(step(700, Some(7000)), None);
+    assert_eq!(step(3000, Some(5999)), None);
+    assert_eq!(step(3100, Some(6000)), None);
+    assert_eq!(step(6000, Some(6500)), None);
+    assert_eq!(step(6100, None), Some(6500));
 }
 
 impl Capture {
@@ -1353,7 +1488,11 @@ impl Capture {
             let mut stats = setup.stats.lock().unwrap();
             stats.encoded += 1;
             stats.bytes += payload.len() as u64;
-            stats.latency.push(encode_ms);
+            stats.latency.push(if setup.args.measure {
+                captured_at.map_or(encode_ms, |at| at.elapsed().as_secs_f64() * 1000.0)
+            } else {
+                encode_ms
+            });
             stats.nvenc = session.name.ends_with("_nvenc");
             stats.encoder = Some(session.name);
             stats.cpu_path = session.conversion.gpu.is_none();
@@ -1362,11 +1501,71 @@ impl Capture {
     }
 }
 
-fn cpu_convert(frame: &mut Frame, scaler: &mut Scaler) -> Result<AvFrame> {
+fn cpu_convert(
+    frame: &mut Frame,
+    scaler: &mut Scaler,
+    recycled: Option<AvFrame>,
+) -> Result<AvFrame> {
     let mut buffer = frame.buffer()?;
     let pitch = buffer.row_pitch() as usize;
-    scaler.copy_bgra(buffer.as_raw_buffer(), pitch);
-    scaler.scale_nv12()
+    scaler.scale_nv12(buffer.as_raw_buffer(), pitch, recycled)
+}
+
+#[tokio::test]
+#[ignore = "requires a local LiveKit server and a development publisher token"]
+async fn full_reconnect_removes_the_republished_light_track_without_capture() -> Result<()> {
+    let url = std::env::var("STACKCALL_TEST_LIVEKIT_URL")?;
+    let token = std::env::var("STACKCALL_TEST_PUBLISH_TOKEN")?;
+    let (room, mut events) = Room::connect(&url, &token, RoomOptions::default()).await?;
+    let participant = room.local_participant();
+    for name in ["screen", LIGHT_TRACK] {
+        let source = NativeVideoSource::new_encoded(VideoResolution {
+            width: 1280,
+            height: 720,
+        });
+        let track = LocalVideoTrack::create_video_track(name, RtcVideoSource::Native(source));
+        participant
+            .publish_track(
+                LocalTrack::Video(track),
+                TrackPublishOptions {
+                    video_codec: VideoCodec::H264,
+                    video_encoder: VideoEncoderBackend::PreEncoded,
+                    simulcast: false,
+                    ..Default::default()
+                },
+            )
+            .await?;
+    }
+    let old = participant
+        .track_publications()
+        .into_values()
+        .find(|publication| publication.name() == LIGHT_TRACK)
+        .unwrap()
+        .sid();
+    room.simulate_scenario(livekit::SimulateScenario::FullReconnect)
+        .await?;
+    tokio::time::timeout(Duration::from_secs(35), async {
+        while let Some(event) = events.recv().await {
+            if matches!(event, RoomEvent::Reconnected) {
+                return Ok(());
+            }
+        }
+        anyhow::bail!("room closed before full reconnect")
+    })
+    .await??;
+    let new = participant
+        .track_publications()
+        .into_values()
+        .find(|publication| publication.name() == LIGHT_TRACK)
+        .unwrap()
+        .sid();
+    assert_ne!(old, new, "a full reconnect must assign a new SID");
+    Light::default().reconcile(&room).await;
+    let remaining = participant.track_publications();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining.values().next().unwrap().name(), "screen");
+    room.close().await?;
+    Ok(())
 }
 
 #[tokio::test]
