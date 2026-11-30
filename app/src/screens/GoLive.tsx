@@ -366,9 +366,10 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
 
       <footer className="flex flex-col">
         {reserva !== null && (
-          <div role="status" className="flex min-h-9 items-center gap-3 border-t border-texto bg-superficie-alta px-8 py-1.5 text-[13px]">
+          <div role="status" className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 border-t border-texto bg-superficie-alta px-8 py-1.5 text-[13px] max-md:px-3">
             <b className="shrink-0">Modo de reserva (WebView2)</b>
-            <span className="min-w-0 flex-1 truncate text-texto-fraco" title={reserva}>{reserva || 'Transmissão nativa só no app instalado.'} Vai até 1080p60.</span>
+            {/* Whole text, wrapped: a title tooltip never opens by keyboard or screen reader. */}
+            <span className="min-w-0 flex-1 break-words text-texto-fraco">{reserva || 'Transmissão nativa só no app instalado.'} Vai até 1080p60.</span>
             {canNative && (
               <button type="button" className="shrink-0 border-0 bg-transparent p-0 text-[13px] font-bold underline" disabled={busy}
                 onClick={() => { setError(undefined); setReserva(null); }}>Tentar o modo nativo</button>
@@ -376,8 +377,8 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
           </div>
         )}
         {error && (
-          <div role="alert" className="flex min-h-9 items-center gap-3 border-t border-perigo bg-destaque-fraco px-8 py-1.5 text-[13px] text-perigo">
-            <span className="min-w-0 flex-1 truncate" title={error.text}>{error.text}</span>
+          <div role="alert" className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 border-t border-perigo bg-destaque-fraco px-8 py-1.5 text-[13px] text-perigo max-md:px-3">
+            <span className="min-w-0 flex-1 basis-[240px] break-words">{error.text}</span>
             {error.retry && (
               <button type="button" className="shrink-0 border-0 bg-transparent p-0 text-[13px] font-bold text-perigo underline" disabled={busy}
                 onClick={error.retry}>Tentar de novo</button>
