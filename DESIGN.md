@@ -12,6 +12,16 @@ Tema claro por padrão; escuro como opção (Configurações › Aparência, cha
 - **Selo**: rótulo mono com borda (convidado, este aparelho, dono, você). Sem cor de fundo.
 - **Pincel**: no máximo uma palavra por tela ("ao vivo!", "voz primeiro").
 
+## Organização da tela (desde a fase 1 do multi-servidor)
+
+Inspirada na organização de salas de voz do Discord e do Fluxer, só como referência: nada de código, ícone ou texto deles.
+
+- **Desktop** (768 px ou mais): barra de servidores (64 px) · coluna de salas (256 px; 232 px abaixo de 1280) · palco no meio · conversa à direita (320 px).
+  - Abaixo de 1280 px, a conversa abre pelo botão "Conversa" no cabeçalho da sala, com o selo de novas.
+- **Barra de servidores** (`components/BarraServidores.tsx`): quadrado de 44 px com as iniciais em Anton sobre a cor do endereço (`corDe`). O servidor aberto tem contorno e uma barra de tinta de 4 px à esquerda; nunca vermelho. Quadradinho lima no canto: tem gente em call. Número em tinta sobre lima: cutucadas e Bora? não vistos. Depois: `+` (outro servidor) e `?` (Como usar). Na web, só o servidor do endereço, sem `+`.
+- **Coluna de salas** (`components/ColunaSalas.tsx`): nome do servidor com busca, clipes e configurações; Bora?; cada sala com quem está nela; a Galera fora de call (recolhível); o "Você" (microfone, som, Transmitir) e o perfil no pé, sempre no mesmo lugar.
+- **Celular** (menos de 768 px): o topo de antes, com as salas em abas. Tocar no nome do servidor abre a lista de servidores.
+
 ## Regras que valem aqui
 
 - Celular: alvos de 44 px e nada de rolagem para o lado em 390 px. Safari usa `dvh`, não `vh`.
