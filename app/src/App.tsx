@@ -335,13 +335,17 @@ export function App() {
     return () => { v.parar(); vigia.current = null; };
   }, [estado.fase, srv, falso, servidorDe]);
 
-  /** Switching server leaves the call (Filippe's choice for phase 1): ask first when in one. */
+  /**
+   * Switching server or community leaves the call and stops the screen (Filippe's choice for phases 1 and 2):
+   * ask first when in one. Unmounting the room ends voice and the native transmission (useLiveRoom).
+   */
   function pedirTroca(url: string, comunidade?: string) {
     if (!salaRef.current) return trocarServidor(url, comunidade);
     const nomeSala = salas.find((s) => s.id === salaRef.current)?.nome ?? 'uma sala';
+    const qual = srv && mesmaOrigem(url, srv.url) && comunidade ? 'comunidade' : 'servidor';
     setAviso({
       tipo: 'aviso',
-      texto: `Você está na voz em ${nomeSala}, no servidor ${nomeServidor}. Trocar de servidor sai da voz.`,
+      texto: `Você está na voz em ${nomeSala}, em ${nomeServidor}. Trocar de ${qual} sai da voz e para a sua transmissão.`,
       acoes: [
         { rotulo: 'Trocar e sair da voz', principal: true, onClick: () => { setAviso(null); trocarServidor(url, comunidade); } },
         { rotulo: 'Ficar', onClick: () => setAviso(null) },
@@ -354,9 +358,15 @@ export function App() {
     vigia.current?.limpar(chaveServidor(url, comunidade));
     escolherServidor(url);
     if (comunidade) escolherComunidade(url, comunidade);
+    const saiuDe = salaRef.current ? `${salas.find((s) => s.id === salaRef.current)?.nome ?? 'a sala'}, em ${nomeServidor}` : null;
+    // Nothing of the old community stays on screen: rooms, people, the chat (it lives in the room) and pokes.
     setSala(null);
+    setSubSalaAtual(null);
+    setSalas([]);
+    setPessoas([]);
+    setCutucada(null);
     setOverlay(null);
-    void iniciar();
+    void iniciar().then(() => saiuDe && setAviso({ tipo: 'aviso', texto: `Você saiu da voz em ${saiuDe}. Se estava transmitindo, a transmissão parou.` }));
   }
 
   const criarConvite: CriarConvite = async ({ tipo, salaId }) => {
