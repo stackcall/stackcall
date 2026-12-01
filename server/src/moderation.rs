@@ -13,8 +13,13 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+mod members;
+pub(crate) use members::retry as retry_members;
+
 pub fn routes() -> Router<Arc<Config>> {
-    Router::new().route("/api/salas/{sala}/moderacao/{acao}", post(moderate))
+    Router::new()
+        .route("/api/salas/{sala}/moderacao/{acao}", post(moderate))
+        .merge(members::routes())
 }
 
 #[derive(Deserialize)]

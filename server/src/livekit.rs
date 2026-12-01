@@ -13,11 +13,29 @@ use url::Url;
 const TOKEN_TTL: Duration = Duration::from_secs(600);
 
 pub struct LiveKit {
+    pub(crate) membership_sync: tokio::sync::Mutex<()>,
     key: String,
     secret: String,
     public_url: String,
     internal_url: Url,
     client: Client,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum MemberEffect {
+    Remove,
+    Microphone { muted: bool, guest: bool },
+}
+
+fn voice_sources(guest: bool, muted: bool) -> impl Iterator<Item = &'static str> {
+    [
+        (!muted).then_some("microphone"),
+        Some("camera"),
+        (!guest).then_some("screen_share"),
+        (!guest).then_some("screen_share_audio"),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 #[derive(Serialize)]
@@ -107,6 +125,7 @@ impl LiveKit {
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self {
+            membership_sync: tokio::sync::Mutex::new(()),
             key,
             secret,
             public_url,
@@ -115,7 +134,7 @@ impl LiveKit {
         })
     }
 
-    pub fn verify_join_token(&self, token: &str) -> Result<(String, String), StatusCode> {
+    pub fn verify_join_token(&self, token: &str) -> Result<(String, String, bool), StatusCode> {
         if token.len() > 16 * 1024 {
             return Err(StatusCode::UNAUTHORIZED);
         }
@@ -130,7 +149,10 @@ impl LiveKit {
         {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        Ok((claims.sub, claims.video.room))
+        let sources = &claims.video.can_publish_sources;
+        let microphone = claims.video.can_publish != Some(false)
+            && (sources.is_empty() || sources.iter().any(|source| source == "microphone"));
+        Ok((claims.sub, claims.video.room, microphone))
     }
 
     pub fn tokens(
@@ -139,6 +161,7 @@ impl LiveKit {
         name: &str,
         room: String,
         guest_deadline: Option<i64>,
+        muted: bool,
     ) -> Result<Tokens, StatusCode> {
         let grants = VideoGrants {
             room_join: true,
@@ -154,12 +177,16 @@ impl LiveKit {
             if remaining <= 0 {
                 return Err(StatusCode::UNAUTHORIZED);
             }
-            voice.can_publish = Some(true);
-            voice.can_publish_sources = vec!["microphone".into(), "camera".into()];
             TOKEN_TTL.min(Duration::from_secs(remaining as u64))
         } else {
             TOKEN_TTL
         };
+        if guest_deadline.is_some() || muted {
+            voice.can_publish = Some(true);
+            voice.can_publish_sources = voice_sources(guest_deadline.is_some(), muted)
+                .map(str::to_owned)
+                .collect();
+        }
         let token = AccessToken::with_api_key(&self.key, &self.secret)
             .with_identity(user_id)
             .with_name(name)
@@ -407,6 +434,42 @@ impl LiveKit {
             .collect()
             .await;
         results.into_iter().collect()
+    }
+
+    pub(crate) async fn apply_member(
+        &self,
+        server: &str,
+        legacy_rooms: &HashSet<String>,
+        user: &str,
+        effect: MemberEffect,
+    ) -> Result<(), StatusCode> {
+        let prefix = format!("sc:{server}:");
+        let rooms = self.active_rooms().await?;
+        stream::iter(rooms.into_iter().filter(|room| {
+            room.name.starts_with(&prefix)
+                || legacy_rooms.contains(crate::rooms::parent_id(&room.name))
+        }))
+        .map(|room| async move {
+            match effect {
+                MemberEffect::Remove => self.remove_from_room(&room.name, user).await,
+                MemberEffect::Microphone { muted, guest } => {
+                    let sources: Vec<_> = voice_sources(guest, muted)
+                        .map(str::to_ascii_uppercase)
+                        .collect();
+                    let reply = self.room_call("UpdateParticipant", &room.name, json!({
+                        "room": room.name, "identity": user, "permission": {
+                            "canPublish": true, "canPublishData": true, "canSubscribe": true,
+                            "canUpdateMetadata": true, "canPublishSources": sources
+                        }
+                    })).await?;
+                    room_action_status(reply.status())
+                }
+            }
+        })
+        .buffer_unordered(4)
+        .try_collect::<Vec<_>>()
+        .await?;
+        Ok(())
     }
 }
 

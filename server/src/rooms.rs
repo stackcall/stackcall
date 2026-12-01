@@ -1,7 +1,7 @@
 use crate::{
     Config,
     auth::{self, User},
-    db, sleep, valid_name,
+    communities, db, sleep, valid_name,
 };
 use axum::{
     Json, Router,
@@ -64,21 +64,23 @@ async fn authorize_signal(
     let token = bearer
         .or(query_token.as_deref())
         .ok_or(StatusCode::UNAUTHORIZED)?;
-    let (identity, room) = config.livekit.verify_join_token(token)?;
+    let (identity, room, microphone) = config.livekit.verify_join_token(token)?;
     let user_id = identity.strip_suffix(":tela").unwrap_or(&identity);
     if !auth::is_hex(user_id, 32) {
         return Err(StatusCode::UNAUTHORIZED);
     }
+    let screen = identity != user_id;
     let user_id = user_id.to_owned();
     db::run(config, move |conn| {
-        let active = conn
-            .query_row(
-                "SELECT EXISTS (SELECT 1 FROM membros_padrao WHERE usuario_id = ?1)",
-                [user_id],
-                |row| row.get::<_, bool>(0),
-            )
-            .map_err(db::internal)?;
-        if !active {
+        let server = communities::default_id(conn)?;
+        let member = communities::membership(conn, &server, &user_id).map_err(|status| {
+            if status == StatusCode::NOT_FOUND {
+                StatusCode::UNAUTHORIZED
+            } else {
+                status
+            }
+        })?;
+        if (member.silenced && microphone) || (screen && member.guest_deadline.is_some()) {
             return Err(StatusCode::UNAUTHORIZED);
         }
         ensure_exists(conn, &room).map_err(|status| {
@@ -365,15 +367,21 @@ async fn issue_token(config: Arc<Config>, user: User, id: String) -> Result<Resp
     let tokens = db::run(config.clone(), move |conn| {
         user.current_role(conn)?;
         ensure_exists(conn, &room)?;
+        let server = communities::default_id(conn)?;
+        let member = communities::membership(conn, &server, &user.id)?;
         // Waiting for LiveKit to wake does not spend the issuance quota.
         crate::allow(
             &config.token_attempts,
             crate::RateKey::Account(user.id.clone()),
             12,
         )?;
-        config
-            .livekit
-            .tokens(&user.id, &name, room, user.convidado_ate)
+        config.livekit.tokens(
+            &user.id,
+            &name,
+            room,
+            member.guest_deadline,
+            member.silenced,
+        )
     })
     .await?;
     Ok(Json(tokens).into_response())

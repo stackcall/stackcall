@@ -2,6 +2,7 @@ use super::*;
 
 mod communities;
 mod community_invites;
+mod community_moderation;
 use axum::{
     body::{Body, to_bytes},
     http::Request,
@@ -20,6 +21,7 @@ struct Fixture {
     subrooms: Arc<Mutex<HashMap<String, Vec<String>>>>,
     commands: Arc<Mutex<Vec<&'static str>>>,
     kicked: Arc<Mutex<Vec<String>>>,
+    member_media: Arc<Mutex<Vec<Value>>>,
     kick_status: Arc<AtomicU16>,
     deleted_rooms: Arc<Mutex<Vec<String>>>,
     delete_status: Arc<AtomicU16>,
@@ -56,6 +58,7 @@ async fn fixture_with_flags(
     let subrooms = Arc::new(Mutex::new(HashMap::<String, Vec<String>>::new()));
     let commands = Arc::new(Mutex::new(Vec::new()));
     let kicked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let member_media = Arc::new(Mutex::new(Vec::<Value>::new()));
     let kick_status = Arc::new(AtomicU16::new(200));
     let deleted_rooms = Arc::new(Mutex::new(Vec::new()));
     let delete_status = Arc::new(AtomicU16::new(200));
@@ -64,6 +67,7 @@ async fn fixture_with_flags(
         let subrooms = subrooms.clone();
         let commands = commands.clone();
         let kicked = kicked.clone();
+        let member_media = member_media.clone();
         let kick_status = kick_status.clone();
         let deleted_rooms = deleted_rooms.clone();
         let delete_status = delete_status.clone();
@@ -192,9 +196,20 @@ async fn fixture_with_flags(
                     ),
                 )
                 .route(
+                    "/twirp/livekit.RoomService/UpdateParticipant",
+                    post({
+                        let member_media = member_media.clone();
+                        let kick_status = kick_status.clone();
+                        move |Json(body): Json<Value>| async move {
+                            member_media.lock().unwrap().push(body);
+                            StatusCode::from_u16(kick_status.load(Ordering::Relaxed)).unwrap()
+                        }
+                    }),
+                )
+                .route(
                     "/twirp/livekit.RoomService/RemoveParticipant",
                     post(move |Json(body): Json<Value>| async move {
-                        assert_eq!(body["room"], "room-in-use");
+                        member_media.lock().unwrap().push(body.clone());
                         kicked
                             .lock()
                             .unwrap()
@@ -246,6 +261,7 @@ async fn fixture_with_flags(
         subrooms,
         commands,
         kicked,
+        member_media,
         kick_status,
         deleted_rooms,
         delete_status,
@@ -3274,7 +3290,7 @@ async fn livekit_signaling_rechecks_the_account_for_voice_screen_and_renewed_tok
     let tokens = fixture
         .config
         .livekit
-        .tokens(id(&member), "Membro", room.clone(), None)
+        .tokens(id(&member), "Membro", room.clone(), None, false)
         .unwrap();
     let tokens = serde_json::to_value(tokens).unwrap();
     let voice = tokens["token"].as_str().unwrap();
@@ -3589,7 +3605,7 @@ async fn deleting_a_room_blocks_existing_tokens_and_persistently_closes_its_cs2_
         let tokens_for_room = fixture
             .config
             .livekit
-            .tokens(id(&owner), "Dono", room.clone(), None)
+            .tokens(id(&owner), "Dono", room.clone(), None, false)
             .unwrap();
         tokens.push(serde_json::to_value(tokens_for_room).unwrap());
     }
