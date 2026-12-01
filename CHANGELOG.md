@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.12.0
+
+### Novidades
+
+- Comunidades: qualquer conta cria a sua comunidade no mesmo servidor (até 3), com salas, cargos e convites próprios
+- Botão + na barra: criar comunidade ou colar convite; o convite mostra a comunidade e entra com a sua conta, sem criar outra
+- Moderação por comunidade: tirar da sala, bloquear o microfone, expulsar e banir, com lista de banidos
+- Configurações da comunidade (nome, quem convida) e do servidor (quem pode criar comunidades e o limite)
+- Detalhes da imagem: quem assiste toca no i do palco e vê fps, perdas, travadas e se decodifica na placa ou no processador
+
+### Correções
+
+- Trocar de comunidade sai da voz e para a transmissão, com aviso
+- Cutucadas, Bora? e avisos abrem a comunidade certa
+
 ## v0.11.0
 
 ### Novidades
