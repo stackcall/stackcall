@@ -134,7 +134,8 @@ async fn create(
         }
         let room: Option<(String, String)> = match &input.sala {
             Some(id) => Some(
-                tx.query_row("SELECT id, nome FROM salas WHERE id = ?1", [id], |row| {
+                tx.query_row("SELECT id, nome FROM salas WHERE id = ?1
+                    AND servidor_id = (SELECT id FROM servidores WHERE padrao = 1)", [id], |row| {
                     Ok((row.get(0)?, row.get(1)?))
                 })
                 .optional()

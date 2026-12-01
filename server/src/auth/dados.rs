@@ -69,13 +69,25 @@ async fn export(State(config): State<Arc<Config>>, user: User) -> Result<Respons
 }
 
 fn removable(conn: &Connection, user: &User) -> Result<(), StatusCode> {
-    if user.current_role(conn)? == "dono" {
-        return Err(StatusCode::CONFLICT);
+    match user.require_instance_owner(conn) {
+        Ok(()) => return Err(StatusCode::CONFLICT),
+        Err(StatusCode::FORBIDDEN) => {}
+        Err(status) => return Err(status),
+    }
+    if super::owns_community(conn, &user.id).map_err(db::internal)? {
+        return Err(StatusCode::LOCKED);
     }
     Ok(())
 }
 
 fn deletion_error(status: StatusCode) -> Error {
+    if status == StatusCode::LOCKED {
+        return Error::new(
+            StatusCode::CONFLICT,
+            "A conta ainda é dona de uma comunidade",
+        )
+        .with_code("transferencia_comunidade_necessaria");
+    }
     if status == StatusCode::CONFLICT {
         Error::new(
             status,
@@ -191,7 +203,7 @@ async fn remove(
 fn erase_user(conn: &Connection, id: &str) -> rusqlite::Result<()> {
     let Some((role, avatar, banner)) = conn
         .query_row(
-            "SELECT papel, avatar, banner FROM usuarios WHERE id = ?1",
+            "SELECT papel_instancia, avatar, banner FROM usuarios WHERE id = ?1",
             [id],
             |row| {
                 Ok((
@@ -205,7 +217,7 @@ fn erase_user(conn: &Connection, id: &str) -> rusqlite::Result<()> {
     else {
         return Ok(());
     };
-    if role == "dono" {
+    if role == "dono" || super::owns_community(conn, id)? {
         return Err(rusqlite::Error::InvalidQuery);
     }
     for query in [

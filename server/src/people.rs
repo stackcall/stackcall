@@ -262,15 +262,22 @@ async fn revoke(
     id: String,
     remove_person: bool,
 ) -> Result<(), StatusCode> {
-    user.manager()?;
+    if remove_person || id == user.id {
+        user.manager()?;
+    }
     db::run(config, move |conn| {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db::internal)?;
-        let actor_role = user.ensure_manager(&tx)?;
+        let own = id == user.id;
+        let actor_role = if remove_person || own {
+            user.ensure_manager(&tx)?
+        } else {
+            user.require_instance_owner(&tx)?;
+            "dono".into()
+        };
         let (role, removed): (String, bool) = tx.query_row(
             "SELECT papel, removido_em IS NOT NULL FROM usuarios WHERE id = ?1",
             [&id], |row| Ok((row.get(0)?, row.get(1)?)),
         ).optional().map_err(db::internal)?.ok_or(StatusCode::NOT_FOUND)?;
-        let own = id == user.id;
         if (remove_person && (own || role == "dono"))
             || (!own && actor_role != "dono" && role != "membro")
         {
@@ -278,6 +285,9 @@ async fn revoke(
         }
         if removed && !remove_person {
             return Err(StatusCode::NOT_FOUND);
+        }
+        if remove_person && auth::owns_community(&tx, &id).map_err(db::internal)? {
+            return Err(StatusCode::CONFLICT);
         }
         tx.execute("DELETE FROM sessoes WHERE usuario_id = ?1 AND (NOT ?2 OR token_hash <> ?3)",
             params![id, own, user.token_hash]).map_err(db::internal)?;

@@ -25,6 +25,7 @@ mod recuperacao;
 mod senha;
 
 pub(crate) use codigos::expire_pending as expire_device_requests;
+pub(crate) use conta::creation_access;
 pub(crate) use conta::{Accounts, login_conflict, valid_login};
 pub(crate) use dados::{purge_expired_guests, replay_erasures, transfer_owner};
 
@@ -44,6 +45,30 @@ pub struct User {
 }
 
 impl User {
+    pub(crate) fn require_instance_owner(&self, conn: &Connection) -> Result<(), StatusCode> {
+        self.ensure_active(conn)?;
+        let owner: bool = conn
+            .query_row(
+                "SELECT papel_instancia = 'dono' FROM usuarios WHERE id = ?1",
+                [&self.id],
+                |row| row.get(0),
+            )
+            .map_err(db::internal)?;
+        if owner {
+            Ok(())
+        } else {
+            Err(StatusCode::FORBIDDEN)
+        }
+    }
+
+    pub(crate) fn protect_write(
+        &self,
+        config: &Config,
+        headers: &axum::http::HeaderMap,
+    ) -> Result<(), StatusCode> {
+        conta::web_write(config, headers, self.used_cookie)
+    }
+
     pub fn manager(&self) -> Result<(), StatusCode> {
         self.not_guest()?;
         if matches!(self.role.as_str(), "dono" | "admin") {
@@ -104,6 +129,15 @@ impl User {
             Err(StatusCode::UNAUTHORIZED)
         }
     }
+}
+
+pub(crate) fn owns_community(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM membros_servidor WHERE usuario_id = ?1
+            AND papel = 'dono' AND removido_em IS NULL AND banido_em IS NULL)",
+        [id],
+        |row| row.get(0),
+    )
 }
 
 impl FromRequestParts<Arc<Config>> for User {
@@ -238,7 +272,7 @@ pub const PROFILE_FIELDS: &str = "id, nome, papel, criado_em,
 pub struct Profile {
     pub id: String,
     nome: String,
-    papel: String,
+    papel: Option<String>,
     criado_em: i64,
     avatar: Option<String>,
     banner: Option<String>,

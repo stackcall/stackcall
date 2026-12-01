@@ -2,6 +2,7 @@
 mod api_tests;
 mod auth;
 mod boras;
+mod communities;
 mod db;
 mod invites;
 mod livekit;
@@ -69,9 +70,7 @@ impl From<IpAddr> for RateKey {
 struct Config {
     livekit: livekit::LiveKit,
     sleep: Option<sleep::Sleep>,
-    server_name: String,
     public_url: Url,
-    members_can_invite: bool,
     db: Mutex<rusqlite::Connection>,
     erasure_log: std::path::PathBuf,
     trusted_proxy: Option<IpAddr>,
@@ -234,14 +233,20 @@ async fn api_policy(
     Ok(response)
 }
 
-async fn server_info(State(config): State<Arc<Config>>) -> Json<serde_json::Value> {
-    Json(json!({
-        "nome": config.server_name,
+async fn server_info(
+    State(config): State<Arc<Config>>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let (name, invites) = db::run(config.clone(), |conn| {
+        db::default_settings(conn).map_err(db::internal)
+    })
+    .await?;
+    Ok(Json(json!({
+        "nome": name,
         "versao": env!("CARGO_PKG_VERSION"),
         "versao_minima_app": MIN_APP_VERSION,
-        "membros_convidam": config.members_can_invite,
+        "membros_convidam": invites,
         "dorme": sleep::status(&config).await,
-    }))
+    })))
 }
 
 fn app(config: Arc<Config>) -> Router {
@@ -253,6 +258,7 @@ fn app(config: Arc<Config>) -> Router {
         .merge(people::routes())
         .merge(pokes::routes())
         .merge(boras::routes())
+        .merge(communities::routes())
         .merge(push::routes())
         .merge(web::routes())
         .merge(profile::routes())
@@ -444,7 +450,7 @@ async fn main() -> std::io::Result<()> {
             "revise SERVIDOR_NOME e MEMBROS_CONVIDAM",
         ));
     }
-    let (server_name, members_can_invite) = db::settings(
+    db::settings(
         &mut conn,
         configured_name.as_deref().map(str::trim),
         configured_members.as_deref(),
@@ -465,9 +471,7 @@ async fn main() -> std::io::Result<()> {
     let config = Arc::new(Config {
         livekit,
         sleep,
-        server_name,
         public_url,
-        members_can_invite,
         trusted_proxy,
         db: Mutex::new(conn),
         erasure_log,
