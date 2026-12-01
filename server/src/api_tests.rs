@@ -1,6 +1,7 @@
 use super::*;
 
 mod communities;
+mod community_invites;
 use axum::{
     body::{Body, to_bytes},
     http::Request,
@@ -2689,6 +2690,12 @@ async fn pokes_enforce_pair_and_sender_limits_across_concurrent_requests() {
             db.execute(
                 "INSERT INTO usuarios (id, nome, papel, criado_em)
                  VALUES (?1, 'Destinatário', 'membro', 0)",
+                [recipient],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO membros_servidor (servidor_id, usuario_id, papel)
+                 SELECT id, ?1, 'membro' FROM servidores WHERE padrao",
                 [recipient],
             )
             .unwrap();

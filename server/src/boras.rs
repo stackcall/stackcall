@@ -89,7 +89,7 @@ async fn list(
     user: User,
 ) -> Result<Json<Vec<Bora>>, StatusCode> {
     db::run(config, move |conn| {
-        user.ensure_active(conn)?;
+        user.current_role(conn)?;
         open_calls(conn).map(Json).map_err(db::internal)
     })
     .await
@@ -121,7 +121,7 @@ async fn create(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db::internal)?;
-        user.ensure_active(&tx)?;
+        user.current_role(&tx)?;
         let recent: i64 = tx
             .query_row(
                 "SELECT count(*) FROM boras WHERE autor_id = ?1 AND criado_em > unixepoch() - 600",
@@ -175,7 +175,8 @@ async fn create(
         let targets = {
             let mut query = tx
                 .prepare(
-                    "SELECT u.id FROM usuarios u WHERE u.removido_em IS NULL AND u.id <> ?1
+                    "SELECT u.id FROM membros_padrao m JOIN usuarios u ON u.id = m.usuario_id
+                     WHERE u.id <> ?1
                        AND (u.receber_cutucadas = 'todos' OR (u.receber_cutucadas = 'amigos' AND EXISTS (
                            SELECT 1 FROM amizades WHERE usuario_id = u.id AND amigo_id = ?1)))",
                 )
@@ -218,7 +219,7 @@ async fn answer(
         return Err(StatusCode::BAD_REQUEST);
     }
     db::run(config, move |conn| {
-        user.ensure_active(conn)?;
+        user.current_role(conn)?;
         let open: bool = conn
             .query_row(
                 "SELECT EXISTS (SELECT 1 FROM boras WHERE id = ?1 AND expira_em > unixepoch())",

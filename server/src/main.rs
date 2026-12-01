@@ -143,7 +143,11 @@ async fn api_policy(
         method == Method::GET && invite.is_some_and(|code| !code.is_empty() && !code.contains('/'));
     let accept = method == Method::POST
         && invite
-            .and_then(|route| route.strip_suffix("/aceitar"))
+            .and_then(|route| {
+                route
+                    .strip_suffix("/aceitar")
+                    .or_else(|| route.strip_suffix("/participar"))
+            })
             .is_some_and(|code| !code.is_empty() && !code.contains('/'));
     let device = method == Method::POST && path == "/api/aparelhos/entrar";
     let invite_limit = path.starts_with("/c/") || preview || accept || device;

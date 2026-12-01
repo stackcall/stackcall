@@ -73,10 +73,7 @@ async fn authorize_signal(
     db::run(config, move |conn| {
         let active = conn
             .query_row(
-                "SELECT EXISTS (
-                SELECT 1 FROM usuarios WHERE id = ?1 AND removido_em IS NULL
-                    AND (convidado_ate IS NULL OR convidado_ate > unixepoch())
-            )",
+                "SELECT EXISTS (SELECT 1 FROM membros_padrao WHERE usuario_id = ?1)",
                 [user_id],
                 |row| row.get::<_, bool>(0),
             )
@@ -97,11 +94,19 @@ async fn authorize_signal(
 }
 
 pub fn ensure_exists(conn: &rusqlite::Connection, id: &str) -> Result<(), StatusCode> {
+    ensure_exists_in(conn, id, None)
+}
+
+pub fn ensure_exists_in(
+    conn: &rusqlite::Connection,
+    id: &str,
+    community: Option<&str>,
+) -> Result<(), StatusCode> {
     let exists: bool = conn
         .query_row(
             "SELECT EXISTS (SELECT 1 FROM salas WHERE id = ?1
-                AND servidor_id = (SELECT id FROM servidores WHERE padrao = 1))",
-            [parent_id(id)],
+                AND servidor_id = COALESCE(?2, (SELECT id FROM servidores WHERE padrao = 1)))",
+            params![parent_id(id), community],
             |row| row.get(0),
         )
         .map_err(db::internal)?;
@@ -187,7 +192,7 @@ async fn list(
     user: User,
 ) -> Result<Json<Vec<Room>>, StatusCode> {
     let rooms = db::run(config.clone(), move |conn| {
-        user.ensure_active(conn)?;
+        user.current_role(conn)?;
         let mut query = conn
             .prepare("SELECT id, nome, ordem FROM salas
                 WHERE servidor_id = (SELECT id FROM servidores WHERE padrao = 1) ORDER BY ordem, id")
@@ -334,7 +339,7 @@ async fn team_token(
 
 async fn issue_token(config: Arc<Config>, user: User, id: String) -> Result<Response, StatusCode> {
     let (user, name, room) = db::run(config.clone(), move |conn| {
-        user.ensure_active(conn)?;
+        user.current_role(conn)?;
         let name: String = conn
             .query_row(
                 "SELECT u.nome FROM usuarios u WHERE u.id = ?1 AND u.removido_em IS NULL
@@ -358,7 +363,7 @@ async fn issue_token(config: Arc<Config>, user: User, id: String) -> Result<Resp
             .into_response());
     }
     let tokens = db::run(config.clone(), move |conn| {
-        user.ensure_active(conn)?;
+        user.current_role(conn)?;
         ensure_exists(conn, &room)?;
         // Waiting for LiveKit to wake does not spend the issuance quota.
         crate::allow(

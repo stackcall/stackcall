@@ -43,7 +43,7 @@ async fn list(
 ) -> Result<Json<Vec<Person>>, StatusCode> {
     let online = sleep::presence(&config).await;
     db::run(config, move |conn| {
-        user.ensure_active(conn)?;
+        user.current_role(conn)?;
         let mut people = {
             let mut friends = conn
                 .prepare("SELECT amigo_id FROM amizades WHERE usuario_id = ?1")
@@ -56,8 +56,8 @@ async fn list(
             let mut users = conn
                 .prepare(&format!(
                     "SELECT {}, CASE WHEN jogo_expira_em > unixepoch() THEN jogo END
-                     FROM usuarios WHERE removido_em IS NULL
-                         AND (convidado_ate IS NULL OR convidado_ate > unixepoch()) ORDER BY nome, id",
+                     FROM usuarios WHERE id IN (SELECT usuario_id FROM membros_padrao)
+                     ORDER BY nome, id",
                     auth::PROFILE_FIELDS,
                 ))
                 .map_err(db::internal)?;
@@ -109,7 +109,7 @@ async fn set_game(
     }
     let game = game.to_owned();
     db::run(config, move |conn| {
-        user.ensure_active(conn)?;
+        user.current_role(conn)?;
         conn.execute(
             "UPDATE usuarios SET jogo = NULLIF(?1, ''),
              jogo_expira_em = CASE WHEN ?1 <> '' THEN unixepoch() + 120 END WHERE id = ?2",
@@ -148,10 +148,10 @@ async fn change_friend(
         return Err(StatusCode::BAD_REQUEST);
     }
     db::run(config, move |conn| {
-        user.ensure_active(conn)?;
+        user.current_role(conn)?;
         let active: bool = conn
             .query_row(
-                "SELECT EXISTS (SELECT 1 FROM usuarios WHERE id = ?1 AND removido_em IS NULL)",
+                "SELECT EXISTS (SELECT 1 FROM membros_padrao WHERE usuario_id = ?1)",
                 [&id],
                 |row| row.get(0),
             )
@@ -206,7 +206,8 @@ async fn change_role(
         }
         let (current, guest): (String, bool) = tx
             .query_row(
-                "SELECT papel, convidado_ate IS NOT NULL FROM usuarios WHERE id = ?1 AND removido_em IS NULL",
+                "SELECT m.papel, u.convidado_ate IS NOT NULL FROM membros_padrao m
+                 JOIN usuarios u ON u.id = m.usuario_id WHERE u.id = ?1",
                 [&id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -275,8 +276,10 @@ async fn revoke(
             "dono".into()
         };
         let (role, removed): (String, bool) = tx.query_row(
-            "SELECT papel, removido_em IS NOT NULL FROM usuarios WHERE id = ?1",
-            [&id], |row| Ok((row.get(0)?, row.get(1)?)),
+            "SELECT papel, removido_em IS NOT NULL FROM usuarios WHERE id = ?1 AND
+             (NOT ?2 OR EXISTS (SELECT 1 FROM membros_servidor m JOIN servidores s ON s.id = m.servidor_id
+              WHERE s.padrao AND m.usuario_id = ?1))",
+            params![id, remove_person], |row| Ok((row.get(0)?, row.get(1)?)),
         ).optional().map_err(db::internal)?.ok_or(StatusCode::NOT_FOUND)?;
         if (remove_person && (own || role == "dono"))
             || (!own && actor_role != "dono" && role != "membro")
@@ -286,8 +289,15 @@ async fn revoke(
         if removed && !remove_person {
             return Err(StatusCode::NOT_FOUND);
         }
-        if remove_person && auth::owns_community(&tx, &id).map_err(db::internal)? {
-            return Err(StatusCode::CONFLICT);
+        if remove_person {
+            let another_membership: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM membros_servidor m JOIN servidores s ON s.id = m.servidor_id
+                  WHERE NOT s.padrao AND m.usuario_id = ?1)",
+                [&id], |row| row.get(0),
+            ).map_err(db::internal)?;
+            if another_membership {
+                return Err(StatusCode::CONFLICT);
+            }
         }
         tx.execute("DELETE FROM sessoes WHERE usuario_id = ?1 AND (NOT ?2 OR token_hash <> ?3)",
             params![id, own, user.token_hash]).map_err(db::internal)?;

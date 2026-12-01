@@ -99,7 +99,7 @@ async fn moderate(
             }
             let exists: bool = conn
                 .query_row(
-                    "SELECT EXISTS (SELECT 1 FROM usuarios WHERE id = ?1 AND removido_em IS NULL)",
+                    "SELECT EXISTS (SELECT 1 FROM membros_padrao WHERE usuario_id = ?1)",
                     [&target.usuario_id],
                     |row| row.get(0),
                 )

@@ -63,7 +63,7 @@ fn upgrades_a_disposable_v15_snapshot_without_losing_data() {
         .execute("VACUUM INTO ?1", [&snapshot.0.to_string_lossy()])
         .unwrap();
     let conn = open(&snapshot.0).unwrap();
-    assert_eq!(number(&conn, "PRAGMA user_version"), 16);
+    assert_eq!(number(&conn, "PRAGMA user_version"), 17);
     for (sql, expected) in [
         ("SELECT count(*) FROM pragma_foreign_key_check", 0),
         (
