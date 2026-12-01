@@ -211,11 +211,12 @@ pub(crate) async fn retry_livekit_disconnects(config: Arc<Config>) -> Result<(),
     {
         return Ok(());
     }
+    crate::moderation::retry_members(&config).await?;
     let pending = db::run(config.clone(), |conn| {
         let mut query = conn
             .prepare(
                 "SELECT usuario_id AS id, confirmar, 0 AS excluir_sala, proxima_tentativa
-                 FROM livekit_desconexoes WHERE proxima_tentativa <= unixepoch()
+                 FROM livekit_desconexoes WHERE auditoria_id IS NULL AND proxima_tentativa <= unixepoch()
                  UNION ALL
                  SELECT sala_id, confirmar, 1, proxima_tentativa
                  FROM livekit_salas_exclusoes WHERE proxima_tentativa <= unixepoch()
@@ -260,15 +261,17 @@ pub(crate) async fn retry_livekit_disconnects(config: Arc<Config>) -> Result<(),
                 ("livekit_desconexoes", "usuario_id")
             };
             if confirm && success {
-                tx.execute(&format!("DELETE FROM {table} WHERE {key} = ?1"), [id])
+                let scope = if delete_room { "" } else { " AND auditoria_id IS NULL" };
+                tx.execute(&format!("DELETE FROM {table} WHERE {key} = ?1{scope}"), [id])
                     .map_err(db::internal)?;
             } else {
                 // Check again after any previously authorized signaling handshake can finish.
                 let delay = if success { 10 } else { 5 };
+                let scope = if delete_room { "" } else { " AND auditoria_id IS NULL" };
                 tx.execute(
                     &format!(
                         "UPDATE {table}
-                     SET proxima_tentativa = unixepoch() + ?2, confirmar = ?3 WHERE {key} = ?1"
+                     SET proxima_tentativa = unixepoch() + ?2, confirmar = ?3 WHERE {key} = ?1{scope}"
                     ),
                     params![id, delay, confirm || success],
                 )

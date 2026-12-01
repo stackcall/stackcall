@@ -23,6 +23,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/015.sql"),
     include_str!("../migrations/016.sql"),
     include_str!("../migrations/017.sql"),
+    include_str!("../migrations/018.sql"),
 ];
 
 pub fn open(path: impl AsRef<Path>) -> rusqlite::Result<Connection> {
@@ -64,7 +65,10 @@ pub fn internal(_: impl std::fmt::Debug) -> StatusCode {
 
 pub fn queue_livekit_disconnect(conn: &Connection, user_id: &str) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO livekit_desconexoes (usuario_id) VALUES (?1) ON CONFLICT(servidor_id, usuario_id) DO NOTHING",
+        "INSERT INTO livekit_desconexoes (usuario_id) VALUES (?1)
+         ON CONFLICT(servidor_id, usuario_id) DO UPDATE SET auditoria_id = NULL,
+            proxima_tentativa = unixepoch(), confirmar = 0
+         WHERE livekit_desconexoes.auditoria_id IS NOT NULL",
         [user_id],
     )?;
     Ok(())

@@ -60,6 +60,52 @@ const ACTIVE_MEMBERSHIP: &str = "SELECT s.id, s.nome, m.papel, u.convidado_ate, 
     FROM membros_servidor m JOIN servidores s ON s.id = m.servidor_id JOIN usuarios u ON u.id = m.usuario_id
     WHERE m.usuario_id = ?1 AND m.removido_em IS NULL AND m.banido_em IS NULL";
 
+pub(crate) struct Membership {
+    pub role: String,
+    pub silenced: bool,
+    pub guest_deadline: Option<i64>,
+}
+
+pub(crate) fn default_id(conn: &Connection) -> Result<String, StatusCode> {
+    conn.query_row("SELECT id FROM servidores WHERE padrao", [], |row| {
+        row.get(0)
+    })
+    .map_err(db::internal)
+}
+
+pub(crate) fn membership(
+    conn: &Connection,
+    server: &str,
+    user: &str,
+) -> Result<Membership, StatusCode> {
+    conn.query_row(
+        "SELECT m.papel, m.silenciado_em IS NOT NULL, u.convidado_ate
+         FROM membros_servidor m JOIN usuarios u ON u.id = m.usuario_id
+         WHERE m.servidor_id = ?1 AND m.usuario_id = ?2 AND m.removido_em IS NULL
+               AND m.banido_em IS NULL AND u.removido_em IS NULL
+               AND (u.convidado_ate IS NULL OR u.convidado_ate > unixepoch())",
+        params![server, user],
+        |row| {
+            Ok(Membership {
+                role: row.get(0)?,
+                silenced: row.get(1)?,
+                guest_deadline: row.get(2)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(db::internal)?
+    .ok_or(StatusCode::NOT_FOUND)
+}
+
+pub(crate) fn manager(role: &str) -> Result<(), StatusCode> {
+    if matches!(role, "dono" | "admin") {
+        Ok(())
+    } else {
+        Err(StatusCode::FORBIDDEN)
+    }
+}
+
 fn current_community(conn: &Connection, user: &User, id: &str) -> Result<Community, StatusCode> {
     user.ensure_active(conn)?;
     conn.query_row(

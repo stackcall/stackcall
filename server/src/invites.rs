@@ -428,6 +428,17 @@ fn join_existing(
         _ => {
             invite.consume(conn)?;
             conn.execute(
+                "UPDATE moderacao_log SET resultado = 'superado' WHERE resultado = 'pendente' AND id = (
+                    SELECT auditoria_id FROM livekit_desconexoes WHERE servidor_id = ?1 AND usuario_id = ?2
+                ) AND acao IN ('expulsar', 'banir')",
+                params![invite.server, user.id],
+            ).map_err(db::internal)?;
+            conn.execute(
+                "DELETE FROM livekit_desconexoes WHERE servidor_id = ?1 AND usuario_id = ?2
+                  AND auditoria_id IN (SELECT id FROM moderacao_log WHERE acao IN ('expulsar', 'banir'))",
+                params![invite.server, user.id],
+            ).map_err(db::internal)?;
+            conn.execute(
                 "INSERT INTO membros_servidor (servidor_id, usuario_id, papel)
                  VALUES (?1, ?2, 'membro')
                  ON CONFLICT(servidor_id, usuario_id) DO UPDATE SET
@@ -451,12 +462,17 @@ async fn join(
     user: Option<User>,
     legacy: bool,
 ) -> Result<Response, InviteError> {
+    let _serialized = if user.is_some() {
+        Some(config.livekit.membership_sync.lock().await)
+    } else {
+        None
+    };
     let web = input.web
         || headers
             .get(auth::WEB_HEADER)
             .is_some_and(|value| value == "1");
     let hash = invite_hash(&code).map_err(InviteError)?;
-    db::run(config, move |conn| {
+    db::run(config.clone(), move |conn| {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db::internal)?;
         let invite = tx.query_row(
             "SELECT c.id, c.servidor_id, c.sala_id, c.inicial, c.tipo = 'convidado', s.padrao, c.usos < c.usos_max
