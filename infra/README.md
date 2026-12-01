@@ -139,6 +139,12 @@ Na homologação, identifique o caminho da mídia na rede do contêiner e na int
 
 Este repositório documenta o procedimento. A instalação no host e a aferição são feitas pelo operador.
 
+### Acesso a avatar e banner
+
+Com comunidades adicionais, o porteiro exige sessão em `/media/{hash}.webp`. A sessão pode buscar a própria mídia ou a de um perfil com vínculo ativo em comum. A URL mantém o hash, e a resposta usa `Cache-Control: private, no-store`.
+
+Em instalações com uma única comunidade, `PORTEIRO_EXIGIR_SESSAO_MIDIA=true` aplica a mesma proteção. Sem essa configuração, a compatibilidade pública permanece enquanto só existir a comunidade padrão. Um cliente antigo pode ter uma cópia já baixada no cache. Na homologação, confira as duas formas de autenticação e carregue avatar e banner antes e depois de remover o vínculo compartilhado.
+
 ## Backup diário do porteiro
 
 No host Linux com Python 3 e systemd, rode os comandos a partir da raiz do repositório. Use o mesmo projeto e os mesmos argumentos do Compose que já opera o porteiro.

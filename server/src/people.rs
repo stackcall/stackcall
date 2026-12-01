@@ -6,7 +6,7 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     routing::{delete, get, post, put},
 };
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
@@ -21,6 +21,19 @@ pub fn routes() -> Router<Arc<Config>> {
         .route("/api/pessoas/{id}", delete(remove_person))
         .route("/api/pessoas/{id}/cargo", put(change_role))
         .route("/api/pessoas/{id}/aparelhos", delete(remove_devices))
+        .route("/api/servidores/{servidor_id}/pessoas", get(list_scoped))
+        .route(
+            "/api/servidores/{servidor_id}/eu/jogo",
+            put(set_game_scoped),
+        )
+        .route(
+            "/api/servidores/{servidor_id}/amigos/{id}",
+            post(add_friend).delete(remove_friend),
+        )
+        .route(
+            "/api/servidores/{servidor_id}/pessoas/{id}/cargo",
+            put(change_role),
+        )
 }
 
 #[derive(Serialize)]
@@ -31,6 +44,7 @@ struct Person {
     online: bool,
     sala: Option<String>,
     jogo: Option<String>,
+    silenciado: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     cutucadas: Option<Vec<pokes::Poke>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -41,57 +55,51 @@ async fn list(
     State(config): State<Arc<Config>>,
     user: User,
 ) -> Result<Json<Vec<Person>>, StatusCode> {
+    list_in(config, user, None).await
+}
+
+async fn list_scoped(
+    State(config): State<Arc<Config>>,
+    user: User,
+    Path(server): Path<String>,
+) -> Result<Json<Vec<Person>>, StatusCode> {
+    list_in(config, user, Some(server)).await
+}
+
+async fn list_in(
+    config: Arc<Config>,
+    user: User,
+    requested: Option<String>,
+) -> Result<Json<Vec<Person>>, StatusCode> {
     let online = sleep::presence(&config).await;
     db::run(config, move |conn| {
-        user.current_role(conn)?;
-        let server = communities::default_id(conn)?;
+        let (server, _) = communities::member_for(conn, &user, requested.as_deref())?;
         let mut people = {
-            let mut friends = conn
-                .prepare("SELECT amigo_id FROM amizades WHERE usuario_id = ?1")
+            let mut friends = conn.prepare("SELECT amigo_id FROM amizades WHERE usuario_id = ?1 AND servidor_id = ?2")
                 .map_err(db::internal)?;
-            let friends = friends
-                .query_map([&user.id], |row| row.get(0))
-                .map_err(db::internal)?
-                .collect::<rusqlite::Result<HashSet<String>>>()
-                .map_err(db::internal)?;
-            let mut users = conn
-                .prepare(&format!(
-                    "SELECT {}, CASE WHEN jogo_expira_em > unixepoch() THEN jogo END
-                     FROM usuarios WHERE id IN (SELECT usuario_id FROM membros_padrao)
-                     ORDER BY nome, id",
-                    auth::PROFILE_FIELDS,
-                ))
-                .map_err(db::internal)?;
-            users
-                .query_map([], |row| Ok((Profile::from_row(row)?, row.get(10)?)))
-                .map_err(db::internal)?
-                .map(|row| {
-                    row.map(|(profile, jogo)| {
-                        let sala = online.room_for(&profile.id, &server);
-                        Person {
-                            amigo: friends.contains(&profile.id),
-                            online: sala.is_some(),
-                            sala: sala.map(str::to_owned),
-                            jogo,
-                            cutucadas: None,
-                            profile,
-                            mudanca_sala: None,
-                        }
-                    })
+            let friends = friends.query_map(params![user.id, server], |row| row.get(0))
+                .map_err(db::internal)?.collect::<rusqlite::Result<HashSet<String>>>().map_err(db::internal)?;
+            let mut users = conn.prepare(&format!(
+                "SELECT {}, CASE WHEN m.jogo_expira_em > unixepoch() THEN m.jogo END, m.papel, m.silenciado_em IS NOT NULL
+                 FROM membros_ativos m JOIN usuarios u ON u.id = m.usuario_id WHERE m.servidor_id = ?1
+                 ORDER BY u.nome, u.id", auth::PROFILE_FIELDS,
+            )).map_err(db::internal)?;
+            users.query_map([&server], |row| {
+                let mut profile = Profile::from_row(row)?;
+                profile.papel = Some(row.get(11)?);
+                let sala = online.room_for(&profile.id, &server);
+                Ok(Person {
+                    amigo: friends.contains(&profile.id), online: sala.is_some(), sala: sala.map(str::to_owned),
+                    jogo: row.get(10)?, silenciado: row.get(12)?, cutucadas: None, profile, mudanca_sala: None,
                 })
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(db::internal)?
+            }).map_err(db::internal)?.collect::<rusqlite::Result<Vec<_>>>().map_err(db::internal)?
         };
-        if let Some(own) = people
-            .iter_mut()
-            .find(|person| person.profile.id == user.id)
-        {
+        if let Some(own) = people.iter_mut().find(|person| person.profile.id == user.id) {
             own.mudanca_sala = moderation::pending_move(conn, &server, &user.id)?;
-            own.cutucadas = Some(pokes::take(conn, &user.id)?);
+            own.cutucadas = Some(pokes::take(conn, &server, &user.id)?);
         }
         Ok(Json(people))
-    })
-    .await
+    }).await
 }
 
 #[derive(Deserialize)]
@@ -102,7 +110,29 @@ struct Game {
 async fn set_game(
     State(config): State<Arc<Config>>,
     user: User,
+    headers: HeaderMap,
     Json(input): Json<Game>,
+) -> Result<StatusCode, StatusCode> {
+    user.protect_write(&config, &headers)?;
+    set_game_in(config, user, None, input).await
+}
+
+async fn set_game_scoped(
+    State(config): State<Arc<Config>>,
+    user: User,
+    Path(server): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<Game>,
+) -> Result<StatusCode, StatusCode> {
+    user.protect_write(&config, &headers)?;
+    set_game_in(config, user, Some(server), input).await
+}
+
+async fn set_game_in(
+    config: Arc<Config>,
+    user: User,
+    requested: Option<String>,
+    input: Game,
 ) -> Result<StatusCode, StatusCode> {
     let game = input.jogo.trim();
     if game.chars().count() > 60 || input.jogo.chars().any(char::is_control) {
@@ -110,66 +140,67 @@ async fn set_game(
     }
     let game = game.to_owned();
     db::run(config, move |conn| {
-        user.current_role(conn)?;
-        conn.execute(
-            "UPDATE usuarios SET jogo = NULLIF(?1, ''),
-             jogo_expira_em = CASE WHEN ?1 <> '' THEN unixepoch() + 120 END WHERE id = ?2",
-            params![game, user.id],
-        )
-        .map_err(db::internal)?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db::internal)?;
+        let (server, _) = communities::member_for(&tx, &user, requested.as_deref())?;
+        tx.execute(
+            "UPDATE membros_servidor SET jogo = NULLIF(?1, ''),
+             jogo_expira_em = CASE WHEN ?1 <> '' THEN unixepoch() + 120 END WHERE usuario_id = ?2 AND servidor_id = ?3",
+            params![game, user.id, server],
+        ).map_err(db::internal)?;
+        tx.commit().map_err(db::internal)?;
         Ok(StatusCode::NO_CONTENT)
-    })
-    .await
+    }).await
+}
+
+#[derive(Deserialize)]
+struct PersonPath {
+    servidor_id: Option<String>,
+    id: String,
 }
 
 async fn add_friend(
     State(config): State<Arc<Config>>,
     user: User,
-    Path(id): Path<String>,
+    Path(path): Path<PersonPath>,
+    headers: HeaderMap,
 ) -> Result<StatusCode, StatusCode> {
+    user.protect_write(&config, &headers)?;
     user.not_guest()?;
-    change_friend(config, user, id, true).await
+    change_friend(config, user, path, true).await
 }
 
 async fn remove_friend(
     State(config): State<Arc<Config>>,
     user: User,
-    Path(id): Path<String>,
+    Path(path): Path<PersonPath>,
+    headers: HeaderMap,
 ) -> Result<StatusCode, StatusCode> {
-    change_friend(config, user, id, false).await
+    user.protect_write(&config, &headers)?;
+    change_friend(config, user, path, false).await
 }
 
 async fn change_friend(
     config: Arc<Config>,
     user: User,
-    id: String,
+    path: PersonPath,
     add: bool,
 ) -> Result<StatusCode, StatusCode> {
-    if id == user.id {
+    if path.id == user.id {
         return Err(StatusCode::BAD_REQUEST);
     }
     db::run(config, move |conn| {
-        user.current_role(conn)?;
-        let active: bool = conn
-            .query_row(
-                "SELECT EXISTS (SELECT 1 FROM membros_padrao WHERE usuario_id = ?1)",
-                [&id],
-                |row| row.get(0),
-            )
-            .map_err(db::internal)?;
-        if !active {
-            return Err(StatusCode::NOT_FOUND);
-        }
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db::internal)?;
+        let (server, _) = communities::member_for(&tx, &user, path.servidor_id.as_deref())?;
+        communities::membership(&tx, &server, &path.id)?;
         let sql = if add {
-            "INSERT INTO amizades (usuario_id, amigo_id, criado_em) VALUES (?1, ?2, unixepoch()) ON CONFLICT DO NOTHING"
+            "INSERT INTO amizades (usuario_id, amigo_id, criado_em, servidor_id) VALUES (?1, ?2, unixepoch(), ?3) ON CONFLICT DO NOTHING"
         } else {
-            "DELETE FROM amizades WHERE usuario_id = ?1 AND amigo_id = ?2"
+            "DELETE FROM amizades WHERE usuario_id = ?1 AND amigo_id = ?2 AND servidor_id = ?3"
         };
-        conn.execute(sql, params![user.id, id])
-            .map_err(db::internal)?;
+        tx.execute(sql, params![user.id, path.id, server]).map_err(db::internal)?;
+        tx.commit().map_err(db::internal)?;
         Ok(StatusCode::NO_CONTENT)
-    })
-    .await
+    }).await
 }
 
 #[derive(Deserialize)]
@@ -187,11 +218,13 @@ struct RoleInput {
 async fn change_role(
     State(config): State<Arc<Config>>,
     user: User,
-    Path(id): Path<String>,
+    Path(path): Path<PersonPath>,
+    headers: HeaderMap,
     Json(input): Json<RoleInput>,
 ) -> Result<StatusCode, StatusCode> {
+    user.protect_write(&config, &headers)?;
     user.not_guest()?;
-    if user.role != "dono" {
+    if path.servidor_id.is_none() && user.role != "dono" {
         return Err(StatusCode::FORBIDDEN);
     }
     let (role, action) = match input.cargo {
@@ -202,32 +235,27 @@ async fn change_role(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db::internal)?;
-        if user.current_role(&tx)? != "dono" {
+        let (server, author) = communities::member_for(&tx, &user, path.servidor_id.as_deref())?;
+        if author.role != "dono" {
             return Err(StatusCode::FORBIDDEN);
         }
-        let (current, guest): (String, bool) = tx
-            .query_row(
-                "SELECT m.papel, u.convidado_ate IS NOT NULL FROM membros_padrao m
-                 JOIN usuarios u ON u.id = m.usuario_id WHERE u.id = ?1",
-                [&id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()
-            .map_err(db::internal)?
-            .ok_or(StatusCode::NOT_FOUND)?;
-        if current == "dono" || (guest && role == "admin") {
+        let target = communities::membership(&tx, &server, &path.id)?;
+        if target.role == "dono" || (target.guest_deadline.is_some() && role == "admin") {
             return Err(StatusCode::FORBIDDEN);
         }
-        if current != role {
+        if target.role != role {
             tx.execute(
-                "UPDATE usuarios SET papel = ?1 WHERE id = ?2",
-                params![role, id],
+                "UPDATE membros_servidor SET papel = ?1 WHERE usuario_id = ?2 AND servidor_id = ?3",
+                params![role, path.id, server],
             )
             .map_err(db::internal)?;
+            if server == communities::default_id(&tx)? {
+                tx.execute("UPDATE usuarios SET papel = ?1 WHERE id = ?2", params![role,path.id]).map_err(db::internal)?;
+            }
             tx.execute(
-                "INSERT INTO moderacao_log (autor_id, acao, sala_id, usuario_id, resultado)
-                 VALUES (?1, ?2, '', ?3, 'ok')",
-                params![user.id, action, id],
+                "INSERT INTO moderacao_log (autor_id, acao, sala_id, usuario_id, resultado, servidor_id)
+                 VALUES (?1, ?2, '', ?3, 'ok', ?4)",
+                params![user.id, action, path.id, server],
             )
             .map_err(db::internal)?;
         }

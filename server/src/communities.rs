@@ -80,17 +80,25 @@ pub(crate) fn scope_id(conn: &Connection, requested: Option<&str>) -> Result<Str
     }
 }
 
+pub(crate) fn member_for(
+    conn: &Connection,
+    user: &User,
+    requested: Option<&str>,
+) -> Result<(String, Membership), StatusCode> {
+    user.ensure_active(conn)?;
+    let server = scope_id(conn, requested)?;
+    let member = membership(conn, &server, &user.id)?;
+    Ok((server, member))
+}
+
 pub(crate) fn membership(
     conn: &Connection,
     server: &str,
     user: &str,
 ) -> Result<Membership, StatusCode> {
     conn.query_row(
-        "SELECT m.papel, m.silenciado_em IS NOT NULL, u.convidado_ate
-         FROM membros_servidor m JOIN usuarios u ON u.id = m.usuario_id
-         WHERE m.servidor_id = ?1 AND m.usuario_id = ?2 AND m.removido_em IS NULL
-               AND m.banido_em IS NULL AND u.removido_em IS NULL
-               AND (u.convidado_ate IS NULL OR u.convidado_ate > unixepoch())",
+        "SELECT papel, silenciado_em IS NOT NULL, convidado_ate FROM membros_ativos
+         WHERE servidor_id = ?1 AND usuario_id = ?2",
         params![server, user],
         |row| {
             Ok(Membership {

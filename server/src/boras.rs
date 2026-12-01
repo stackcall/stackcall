@@ -3,12 +3,12 @@
 use crate::{
     Config,
     auth::{self, User},
-    db, push,
+    communities, db, push,
 };
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     routing::{delete, get, post},
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -23,6 +23,15 @@ pub fn routes() -> Router<Arc<Config>> {
         .route("/api/boras", get(list).post(create))
         .route("/api/boras/{id}", delete(close))
         .route("/api/boras/{id}/resposta", post(answer))
+        .route(
+            "/api/servidores/{servidor_id}/boras",
+            get(list_scoped).post(create_scoped),
+        )
+        .route("/api/servidores/{servidor_id}/boras/{id}", delete(close))
+        .route(
+            "/api/servidores/{servidor_id}/boras/{id}/resposta",
+            post(answer),
+        )
 }
 
 #[derive(Serialize)]
@@ -35,6 +44,7 @@ struct Resposta {
 #[derive(Serialize)]
 struct Bora {
     id: String,
+    servidor_id: String,
     autor: String,
     sala: Option<String>,
     recado: String,
@@ -43,21 +53,22 @@ struct Bora {
     respostas: Vec<Resposta>,
 }
 
-fn open_calls(conn: &Connection) -> rusqlite::Result<Vec<Bora>> {
+fn open_calls(conn: &Connection, server: &str) -> rusqlite::Result<Vec<Bora>> {
     let mut query = conn.prepare(
         "SELECT b.id, b.autor_id, b.sala_id, b.recado, b.criado_em, b.expira_em
-         FROM boras b JOIN usuarios u ON u.id = b.autor_id AND u.removido_em IS NULL
-         WHERE b.expira_em > unixepoch() ORDER BY b.criado_em DESC LIMIT 20",
+         FROM boras b JOIN membros_ativos m ON m.usuario_id = b.autor_id AND m.servidor_id = b.servidor_id
+         WHERE b.servidor_id = ?1 AND b.expira_em > unixepoch() ORDER BY b.criado_em DESC LIMIT 20",
     )?;
     let mut answers = conn.prepare(
         "SELECT r.usuario_id, r.resposta, r.em FROM bora_respostas r
-         JOIN usuarios u ON u.id = r.usuario_id AND u.removido_em IS NULL
+         JOIN membros_ativos m ON m.usuario_id = r.usuario_id AND m.servidor_id = ?2
          WHERE r.bora_id = ?1 ORDER BY r.em, r.rowid",
     )?;
     let calls = query
-        .query_map([], |row| {
+        .query_map([server], |row| {
             Ok(Bora {
                 id: row.get(0)?,
+                servidor_id: server.to_owned(),
                 autor: row.get(1)?,
                 sala: row.get(2)?,
                 recado: row.get(3)?,
@@ -71,7 +82,7 @@ fn open_calls(conn: &Connection) -> rusqlite::Result<Vec<Bora>> {
         .into_iter()
         .map(|mut call| {
             call.respostas = answers
-                .query_map([&call.id], |row| {
+                .query_map(params![call.id, server], |row| {
                     Ok(Resposta {
                         usuario: row.get(0)?,
                         resposta: row.get(1)?,
@@ -88,9 +99,25 @@ async fn list(
     State(config): State<Arc<Config>>,
     user: User,
 ) -> Result<Json<Vec<Bora>>, StatusCode> {
+    list_in(config, user, None).await
+}
+
+async fn list_scoped(
+    State(config): State<Arc<Config>>,
+    user: User,
+    Path(server): Path<String>,
+) -> Result<Json<Vec<Bora>>, StatusCode> {
+    list_in(config, user, Some(server)).await
+}
+
+async fn list_in(
+    config: Arc<Config>,
+    user: User,
+    requested: Option<String>,
+) -> Result<Json<Vec<Bora>>, StatusCode> {
     db::run(config, move |conn| {
-        user.current_role(conn)?;
-        open_calls(conn).map(Json).map_err(db::internal)
+        let (server, _) = communities::member_for(conn, &user, requested.as_deref())?;
+        open_calls(conn, &server).map(Json).map_err(db::internal)
     })
     .await
 }
@@ -106,7 +133,29 @@ struct NewCall {
 async fn create(
     State(config): State<Arc<Config>>,
     user: User,
+    headers: HeaderMap,
     Json(input): Json<NewCall>,
+) -> Result<(StatusCode, Json<serde_json::Value>), StatusCode> {
+    user.protect_write(&config, &headers)?;
+    create_in(config, user, None, input).await
+}
+
+async fn create_scoped(
+    State(config): State<Arc<Config>>,
+    user: User,
+    Path(server): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<NewCall>,
+) -> Result<(StatusCode, Json<serde_json::Value>), StatusCode> {
+    user.protect_write(&config, &headers)?;
+    create_in(config, user, Some(server), input).await
+}
+
+async fn create_in(
+    config: Arc<Config>,
+    user: User,
+    requested: Option<String>,
+    input: NewCall,
 ) -> Result<(StatusCode, Json<serde_json::Value>), StatusCode> {
     user.not_guest()?;
     let recado = input.recado.trim().to_owned();
@@ -117,11 +166,12 @@ async fn create(
         return Err(StatusCode::BAD_REQUEST);
     }
     let notify_config = config.clone();
-    let (id, author, room, targets) = db::run(config, move |conn| {
+    let notifier = user.id.clone();
+    let (server, id, author, room, targets) = db::run(config, move |conn| {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db::internal)?;
-        user.current_role(&tx)?;
+        let (server, _) = communities::member_for(&tx, &user, requested.as_deref())?;
         let recent: i64 = tx
             .query_row(
                 "SELECT count(*) FROM boras WHERE autor_id = ?1 AND criado_em > unixepoch() - 600",
@@ -135,7 +185,7 @@ async fn create(
         let room: Option<(String, String)> = match &input.sala {
             Some(id) => Some(
                 tx.query_row("SELECT id, nome FROM salas WHERE id = ?1
-                    AND servidor_id = (SELECT id FROM servidores WHERE padrao = 1)", [id], |row| {
+                    AND servidor_id = ?2", params![id,server], |row| {
                     Ok((row.get(0)?, row.get(1)?))
                 })
                 .optional()
@@ -146,8 +196,9 @@ async fn create(
         };
         // One open call per person: a new one replaces the previous.
         tx.execute(
-            "UPDATE boras SET expira_em = unixepoch() WHERE autor_id = ?1 AND expira_em > unixepoch()",
-            [&user.id],
+            "UPDATE boras SET expira_em = unixepoch()
+             WHERE autor_id = ?1 AND servidor_id = ?2 AND expira_em > unixepoch()",
+            params![user.id,server],
         )
         .map_err(db::internal)?;
         tx.execute(
@@ -157,9 +208,9 @@ async fn create(
         .map_err(db::internal)?;
         let id = auth::id();
         tx.execute(
-            "INSERT INTO boras (id, autor_id, sala_id, recado, criado_em, expira_em)
-             VALUES (?1, ?2, ?3, ?4, unixepoch(), unixepoch() + ?5)",
-            params![id, user.id, room.as_ref().map(|r| &r.0), recado, DURACAO],
+            "INSERT INTO boras (id, autor_id, sala_id, recado, criado_em, expira_em, servidor_id)
+             VALUES (?1, ?2, ?3, ?4, unixepoch(), unixepoch() + ?5, ?6)",
+            params![id, user.id, room.as_ref().map(|r| &r.0), recado, DURACAO, server],
         )
         .map_err(db::internal)?;
         // The author counts as in.
@@ -171,28 +222,24 @@ async fn create(
         let author: String = tx
             .query_row("SELECT nome FROM usuarios WHERE id = ?1", [&user.id], |row| row.get(0))
             .map_err(db::internal)?;
-        // Same rule as pokes: "ninguem" gets nothing, "amigos" only from friends.
         let targets = {
             let mut query = tx
-                .prepare(
-                    "SELECT u.id FROM membros_padrao m JOIN usuarios u ON u.id = m.usuario_id
-                     WHERE u.id <> ?1
-                       AND (u.receber_cutucadas = 'todos' OR (u.receber_cutucadas = 'amigos' AND EXISTS (
-                           SELECT 1 FROM amizades WHERE usuario_id = u.id AND amigo_id = ?1)))",
-                )
+                .prepare("SELECT usuario_id FROM membros_ativos WHERE servidor_id = ?1 AND usuario_id <> ?2")
                 .map_err(db::internal)?;
             query
-                .query_map([&user.id], |row| row.get::<_, String>(0))
+                .query_map(params![server,user.id], |row| row.get::<_, String>(0))
                 .map_err(db::internal)?
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .map_err(db::internal)?
         };
         tx.commit().map_err(db::internal)?;
-        Ok((id, author, room.map(|r| r.1), targets))
+        Ok((server, id, author, room.map(|r| r.1), targets))
     })
     .await?;
     push::notify(
         notify_config,
+        server.clone(),
+        notifier,
         targets,
         json!({
             "tipo": "bora",
@@ -201,7 +248,10 @@ async fn create(
             "texto": room.map_or_else(|| "Toque para responder.".to_owned(), |room| format!("Sala {room}. Toque para responder.")),
         }),
     );
-    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({ "id": id, "servidor_id": server })),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -209,33 +259,45 @@ struct Answer {
     resposta: String,
 }
 
+#[derive(Deserialize)]
+struct BoraPath {
+    servidor_id: Option<String>,
+    id: String,
+}
+
 async fn answer(
     State(config): State<Arc<Config>>,
     user: User,
-    Path(id): Path<String>,
+    Path(BoraPath { servidor_id, id }): Path<BoraPath>,
+    headers: HeaderMap,
     Json(input): Json<Answer>,
 ) -> Result<StatusCode, StatusCode> {
+    user.protect_write(&config, &headers)?;
     if !auth::is_hex(&id, 32) || !matches!(input.resposta.as_str(), "dentro" | "10min" | "nao") {
         return Err(StatusCode::BAD_REQUEST);
     }
     db::run(config, move |conn| {
-        user.current_role(conn)?;
-        let open: bool = conn
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db::internal)?;
+        let (server, _) = communities::member_for(&tx, &user, servidor_id.as_deref())?;
+        let open: bool = tx
             .query_row(
-                "SELECT EXISTS (SELECT 1 FROM boras WHERE id = ?1 AND expira_em > unixepoch())",
-                [&id],
+                "SELECT EXISTS (SELECT 1 FROM boras b JOIN membros_ativos m
+                  ON m.usuario_id = b.autor_id AND m.servidor_id = b.servidor_id
+                  WHERE b.id = ?1 AND b.servidor_id = ?2 AND expira_em > unixepoch())",
+                params![id,server],
                 |row| row.get(0),
             )
             .map_err(db::internal)?;
         if !open {
             return Err(StatusCode::NOT_FOUND);
         }
-        conn.execute(
+        tx.execute(
             "INSERT INTO bora_respostas (bora_id, usuario_id, resposta, em) VALUES (?1, ?2, ?3, unixepoch())
              ON CONFLICT (bora_id, usuario_id) DO UPDATE SET resposta = ?3, em = unixepoch()",
             params![id, user.id, input.resposta],
         )
         .map_err(db::internal)?;
+        tx.commit().map_err(db::internal)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -244,27 +306,32 @@ async fn answer(
 async fn close(
     State(config): State<Arc<Config>>,
     user: User,
-    Path(id): Path<String>,
+    Path(BoraPath { servidor_id, id }): Path<BoraPath>,
+    headers: HeaderMap,
 ) -> Result<StatusCode, StatusCode> {
+    user.protect_write(&config, &headers)?;
     if !auth::is_hex(&id, 32) {
         return Err(StatusCode::BAD_REQUEST);
     }
     db::run(config, move |conn| {
-        let role = user.current_role(conn)?;
-        let changed = conn
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db::internal)?;
+        let (server, member) = communities::member_for(&tx, &user, servidor_id.as_deref())?;
+        let changed = tx
             .execute(
                 "UPDATE boras SET expira_em = unixepoch()
-                 WHERE id = ?1 AND expira_em > unixepoch() AND (autor_id = ?2 OR ?3)",
+                 WHERE id = ?1 AND expira_em > unixepoch() AND (autor_id = ?2 OR ?3) AND servidor_id = ?4",
                 params![
                     id,
                     user.id,
-                    user.convidado_ate.is_none() && matches!(role.as_str(), "dono" | "admin")
+                    communities::manager(&member.role).is_ok(),
+                    server
                 ],
             )
             .map_err(db::internal)?;
         if changed == 0 {
             return Err(StatusCode::NOT_FOUND);
         }
+        tx.commit().map_err(db::internal)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await

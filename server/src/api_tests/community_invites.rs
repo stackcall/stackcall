@@ -1,6 +1,6 @@
 use super::*;
 
-async fn create_community(app: &Router, owner: &Value) -> String {
+pub(super) async fn create_community(app: &Router, owner: &Value) -> String {
     let (status, created) = send(
         app,
         Method::POST,
@@ -13,7 +13,7 @@ async fn create_community(app: &Router, owner: &Value) -> String {
     created["id"].as_str().unwrap().to_owned()
 }
 
-async fn create_invite(app: &Router, owner: &Value, server: &str, body: Value) -> Value {
+pub(super) async fn create_invite(app: &Router, owner: &Value, server: &str, body: Value) -> Value {
     let (status, invite) = send(
         app,
         Method::POST,

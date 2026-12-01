@@ -207,7 +207,8 @@ async fn instance_roles_do_not_grant_community_access_or_recovery() {
     );
     assert_eq!(create(manager_token).await.0, StatusCode::FORBIDDEN);
     let (_, info) = send(app, Method::GET, "/api/servidor", None, Value::Null).await;
-    assert!(info.get("comunidades").is_none());
+    assert_eq!(info["comunidades"], true);
+    assert_eq!(info["servidor_padrao_id"], TEST_DEFAULT_SERVER);
 
     let room: String = fixture
         .config

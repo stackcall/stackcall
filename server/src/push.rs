@@ -174,6 +174,7 @@ async fn unsubscribe(
 }
 
 struct Target {
+    user: String,
     endpoint: String,
     p256dh: Vec<u8>,
     auth: Vec<u8>,
@@ -247,9 +248,41 @@ fn vapid_header(key: &SecretKey, endpoint: &str, subject: &str) -> Option<String
     ))
 }
 
+pub(crate) fn accepts_notice(
+    conn: &Connection,
+    server: &str,
+    sender: &str,
+    recipient: &str,
+) -> rusqlite::Result<Option<bool>> {
+    conn.query_row(
+        "SELECT u.receber_cutucadas = 'todos' OR (u.receber_cutucadas = 'amigos' AND EXISTS (
+             SELECT 1 FROM amizades WHERE usuario_id = ?3 AND amigo_id = ?2 AND servidor_id = ?1
+         ))
+         FROM membros_ativos m JOIN usuarios u ON u.id = m.usuario_id
+         WHERE m.servidor_id = ?1 AND m.usuario_id = ?3 AND EXISTS (
+             SELECT 1 FROM membros_ativos WHERE servidor_id = ?1 AND usuario_id = ?2
+         )",
+        params![server, sender, recipient],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+fn scoped_payload(mut message: Value, origin: &str, server: &str) -> Value {
+    message["origem"] = json!(origin);
+    message["servidor_id"] = json!(server);
+    message
+}
+
 /// Sends `message` to every phone of these people that turned the notices on. Runs in the
 /// background: a slow push service never delays the request that triggered it.
-pub fn notify(config: Arc<Config>, users: Vec<String>, message: Value) {
+pub fn notify(
+    config: Arc<Config>,
+    server: String,
+    sender: String,
+    users: Vec<String>,
+    message: Value,
+) {
     if users.is_empty() {
         return;
     }
@@ -274,6 +307,7 @@ pub fn notify(config: Arc<Config>, users: Vec<String>, message: Value) {
                 for (endpoint, p256dh, auth) in rows.flatten() {
                     if let (Ok(p256dh), Ok(auth)) = (B64.decode(p256dh), B64.decode(auth)) {
                         targets.push(Target {
+                            user: user.clone(),
                             endpoint,
                             p256dh,
                             auth,
@@ -292,7 +326,7 @@ pub fn notify(config: Arc<Config>, users: Vec<String>, message: Value) {
         else {
             return;
         };
-        let payload = message.to_string();
+        let payload = scoped_payload(message, &subject, &server).to_string();
         let mut gone = Vec::new();
         for target in targets {
             if !allowed_endpoint(&target.endpoint) {
@@ -304,6 +338,16 @@ pub fn notify(config: Arc<Config>, users: Vec<String>, message: Value) {
             ) else {
                 continue;
             };
+            let server = server.clone();
+            let sender = sender.clone();
+            let user = target.user;
+            let allowed = db::run(config.clone(), move |conn| {
+                accepts_notice(conn, &server, &sender, &user).map_err(db::internal)
+            })
+            .await;
+            if allowed != Ok(Some(true)) {
+                continue;
+            }
             let response = client
                 .post(&target.endpoint)
                 .header("TTL", "3600")

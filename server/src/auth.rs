@@ -292,8 +292,8 @@ pub fn device(value: String) -> Result<String, StatusCode> {
     Ok(name.to_owned())
 }
 
-pub const PROFILE_FIELDS: &str = "id, nome, papel, criado_em,
-    '/media/' || avatar || '.webp', '/media/' || banner || '.webp', bio, tema_perfil, cor, convidado_ate";
+pub const PROFILE_FIELDS: &str = "u.id, u.nome, u.papel, u.criado_em,
+    '/media/' || u.avatar || '.webp', '/media/' || u.banner || '.webp', u.bio, u.tema_perfil, u.cor, u.convidado_ate";
 
 #[derive(Serialize)]
 pub struct Profile {
@@ -328,7 +328,9 @@ impl Profile {
 
 pub fn profile(conn: &Connection, id: &str) -> rusqlite::Result<Profile> {
     conn.query_row(
-        &format!("SELECT {PROFILE_FIELDS} FROM usuarios WHERE id = ?1 AND removido_em IS NULL"),
+        &format!(
+            "SELECT {PROFILE_FIELDS} FROM usuarios u WHERE u.id = ?1 AND u.removido_em IS NULL"
+        ),
         [id],
         Profile::from_row,
     )
