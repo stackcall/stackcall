@@ -27,3 +27,23 @@ test('no recovery link for a guest; an admin gets it only for members', async ()
   expect(screen.queryByRole('button', { name: 'Gerar link de recuperação de Nanda' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Gerar link de recuperação de Caio' })).toBeInTheDocument();
 });
+
+test('phase 2: a manager kicks or bans in this community, and unbans from the list; recovery is the instance owner\'s', async () => {
+  history.replaceState(null, '', '/?demo=1&comunidades=1');
+  onTestFinished(() => history.replaceState(null, '', '/'));
+  const s = servidorFalso('https://galera.exemplo', { id: 'galera', padrao: true });
+  const banir = vi.spyOn(s, 'banir');
+  const onPessoas = vi.fn();
+  render(<PaginaMembros servidor={s} eu={{ ...eu('admin'), papelInstancia: 'conta' }} pessoas={await gente()} onPessoas={onPessoas} />);
+  expect(screen.queryByRole('button', { name: /Gerar link de recuperação/ })).toBeNull();
+  const caio = screen.getByText('Caio').closest('li')!;
+  await userEvent.click(within(caio).getByRole('button', { name: 'Banir' }));
+  await userEvent.click(within(caio).getByRole('button', { name: 'Confirmar banir Caio' }));
+  expect(banir).toHaveBeenCalledWith('caio', true);
+  expect(onPessoas).toHaveBeenCalled();
+  const banidos = await screen.findByRole('region', { name: 'Banidos' });
+  await userEvent.click(await within(banidos).findByRole('button', { name: 'Desbanir Zeca' }));
+  expect(banir).toHaveBeenCalledWith('zeca', false);
+  // An admin does not moderate another admin.
+  expect(within(screen.getByText('Nanda').closest('li')!).queryByRole('button', { name: 'Expulsar' })).toBeNull();
+});

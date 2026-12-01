@@ -8,6 +8,8 @@ type Props = {
   pessoa: Usuario | Pessoa;
   souEu?: boolean;
   podeRemover?: boolean;
+  /** Phase 2: removing kicks from this community only. */
+  comunidade?: boolean;
   onAmigo?(sim: boolean): void;
   onRemover?(): void;
   onEditar?(): void;
@@ -15,7 +17,7 @@ type Props = {
   comoDialogo?: boolean;
 };
 
-export function CartaoPerfil({ pessoa, souEu = false, podeRemover = false, onAmigo, onRemover, onEditar, onFechar, comoDialogo = true }: Props) {
+export function CartaoPerfil({ pessoa, souEu = false, podeRemover = false, comunidade = false, onAmigo, onRemover, onEditar, onFechar, comoDialogo = true }: Props) {
   const [confirma, setConfirma] = useState(false);
   const banner = useMidia(pessoa.banner);
   const ref = useRef<HTMLDivElement>(null);
@@ -62,9 +64,9 @@ export function CartaoPerfil({ pessoa, souEu = false, podeRemover = false, onAmi
           )}
           {podeRemover && !souEu &&
             (confirma ? (
-              <button type="button" className="btn border-perigo text-perigo" onClick={onRemover}>Confirmar remoção</button>
+              <button type="button" className="btn border-perigo text-perigo" onClick={onRemover}>{comunidade ? 'Confirmar expulsão' : 'Confirmar remoção'}</button>
             ) : (
-              <button type="button" className="btn btn-fant" onClick={() => setConfirma(true)}>Remover do servidor</button>
+              <button type="button" className="btn btn-fant" onClick={() => setConfirma(true)}>{comunidade ? 'Expulsar da comunidade' : 'Remover do servidor'}</button>
             ))}
         </div>
       </div>

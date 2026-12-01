@@ -15,6 +15,10 @@ export type AcoesMenuPessoa = {
   onSilenciarParaMim(): void;
   onMover(destinoId: string): void;
   onTirar(): void;
+  /** Phase 2 community moderation (absent on an older instance): kick, ban, block the microphone here. */
+  onExpulsar?(): void;
+  onBanir?(): void;
+  onSilenciarMic?(silenciado: boolean): void;
 };
 
 /**
@@ -24,7 +28,8 @@ export type AcoesMenuPessoa = {
 export function MenuPessoa({ ancora, person, perfil, eu, salas, salaAtual, esperaCutucar, silenciadoParaMim, onFechar, ...a }: AcoesMenuPessoa & {
   ancora: Ancora; person: Person; perfil?: Pessoa; eu: Usuario; salas: Sala[]; salaAtual: string; esperaCutucar: number; silenciadoParaMim: boolean; onFechar(): void;
 }) {
-  const [sub, setSub] = useState<'mover' | 'tirar' | null>(null);
+  const [sub, setSub] = useState<'mover' | 'tirar' | 'expulsar' | 'banir' | null>(null);
+  const silenciado = !!perfil?.silenciado;
   const opcoes = opcoesMenuPessoa({ meuPapel: eu.papel, papelDela: perfil?.papel, noAr: person.live });
   const pct = Math.round(person.volume * 100);
   const rede = person.rede;
@@ -96,6 +101,26 @@ export function MenuPessoa({ ancora, person, perfil, eu, salas, salaAtual, esper
                 </span>
               </div>
             ) : item('sair', 'Tirar da sala…', () => setSub('tirar'), { perigo: true })}
+            {a.onSilenciarMic && item(silenciado ? 'mic' : 'mic-off', silenciado ? 'Liberar o microfone' : 'Bloquear o microfone',
+              fazer(() => a.onSilenciarMic?.(!silenciado)), { dica: 'nesta comunidade' })}
+            {a.onExpulsar && (sub === 'expulsar' ? (
+              <div role="alertdialog" aria-label={`Expulsar ${person.name} da comunidade`} className="mx-2 my-1 flex flex-col gap-2 border border-perigo p-2.5">
+                <span className="text-[13px]">Expulsar <b>{person.name}</b>? Sai da voz e da comunidade. Volta só com um convite novo.</span>
+                <span className="flex gap-2">
+                  <button type="button" role="menuitem" className="btn btn-sm border-perigo text-perigo" onClick={fazer(a.onExpulsar)}>Expulsar</button>
+                  <button type="button" role="menuitem" className="btn btn-sm" onClick={() => setSub(null)}>Cancelar</button>
+                </span>
+              </div>
+            ) : item('fechar', 'Expulsar…', () => setSub('expulsar'), { perigo: true }))}
+            {a.onBanir && (sub === 'banir' ? (
+              <div role="alertdialog" aria-label={`Banir ${person.name} da comunidade`} className="mx-2 my-1 flex flex-col gap-2 border border-perigo p-2.5">
+                <span className="text-[13px]">Banir <b>{person.name}</b>? Sai agora e não volta nem com convite, até alguém desbanir em Membros.</span>
+                <span className="flex gap-2">
+                  <button type="button" role="menuitem" className="btn btn-sm border-perigo text-perigo" onClick={fazer(a.onBanir)}>Banir</button>
+                  <button type="button" role="menuitem" className="btn btn-sm" onClick={() => setSub(null)}>Cancelar</button>
+                </span>
+              </div>
+            ) : item('escudo', 'Banir…', () => setSub('banir'), { perigo: true }))}
           </>
         )}
       </div>
