@@ -645,6 +645,11 @@ export function App() {
             onClose={() => { setOverlay(null); setPaginaConfig(undefined); }} onNotes={() => setOverlay({ novidades: null })} onPerfil={() => setOverlay('perfil')}
             pagina={paginaConfig ?? (falso ? (new URLSearchParams(location.search).get('pagina') as PaginaId | null) ?? undefined : undefined)}
             onSalas={setSalas} onPessoas={setPessoas} onSair={() => void sairDoAparelho()} onTrocar={trocarServidor} onEu={setEu} onContaExcluida={contaExcluida}
+            onComunidade={(c) => {
+              setComunidades((cs) => cs?.map((x) => (x.id === c.id ? { ...x, nome: c.nome } : x)) ?? cs);
+              setNomeServidor(c.nome);
+              setMembrosConvidam(!!c.membrosConvidam);
+            }}
             onColarConvite={() => { setOverlay(null); setLink(null); setEstado({ fase: 'entrada', voltar: !!srv }); }}
           />
         )}

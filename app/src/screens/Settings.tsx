@@ -11,9 +11,10 @@ import { Icone } from '../components/Icone';
 import { Faixa } from '../components/Faixa';
 import { Cabecalho, Segmento } from '../components/Controles';
 import { probeMachine } from '../lib/sidecar';
-import { ehConvidado, type Banido, type Convite, type Dorme, type Pessoa, type Sala, type Servidor, type Usuario } from '../lib/servidor';
+import { ehConvidado, type Banido, type Comunidade, type Convite, type Dorme, type Pessoa, type Sala, type Servidor, type Usuario } from '../lib/servidor';
 import { PaginaSeguranca } from './config/Seguranca';
 import { PaginaAjuda } from './config/Ajuda';
+import { ConfigComunidade, ConfigInstancia } from './config/Comunidade';
 import { CopiarLinkApp, LinkExterno } from '../components/CopiarLinkApp';
 import { LINK_BAIXAR, LINK_VERSOES, linkNotas } from '../lib/ajuda';
 import { escolherServidor, lerServidores, servidorAtual } from '../lib/servidores';
@@ -63,6 +64,8 @@ type Props = {
   onEu?(u: Usuario): void;
   /** The account was deleted on this server (204): back to the entry, without calling the server again. */
   onContaExcluida?(): void;
+  /** Phase 2: the owner renamed this community or changed who invites. */
+  onComunidade?(c: Comunidade): void;
 };
 
 /**
@@ -164,7 +167,7 @@ export function Settings(props: Props) {
               {atual === 'quemfala' && <PaginaQuemFala destaque={destaque} />}
               {atual === 'cs2' && <PaginaCs2 destaque={destaque} />}
               {atual === 'aparencia' && <SecaoAparencia destaque={destaque} />}
-              {atual === 'geral' && props.servidor && props.eu && <PaginaGeral servidor={props.servidor} eu={props.eu} />}
+              {atual === 'geral' && props.servidor && props.eu && <PaginaGeral servidor={props.servidor} eu={props.eu} onComunidade={props.onComunidade} />}
               {atual === 'salas' && props.servidor && <PaginaSalas servidor={props.servidor} salas={props.salas} onSalas={props.onSalas} />}
               {atual === 'membros' && props.servidor && props.eu && <PaginaMembros servidor={props.servidor} eu={props.eu} pessoas={props.pessoas} onPessoas={props.onPessoas} />}
               {atual === 'servidores' && (
@@ -214,13 +217,26 @@ function Erro({ texto, onTentar }: { texto?: string; onTentar?(): void }) {
 }
 
 /** Servidor > Geral e convites. */
-function PaginaGeral({ servidor, eu }: { servidor: Servidor; eu: Usuario }) {
+function PaginaGeral({ servidor, eu, onComunidade }: { servidor: Servidor; eu: Usuario; onComunidade?(c: Comunidade): void }) {
   const host = new URL(servidor.url).host;
   return (
     <>
       <Cabecalho rotulo={`Servidor · ${host}`} titulo="Geral e convites">
-        Você entrou como <b className="text-texto">{eu.nome}</b> ({eu.papel}). Um servidor é um grupo: só entra quem recebe convite.
+        Você entrou como <b className="text-texto">{eu.nome}</b> ({eu.papel}). {servidor.escopo
+          ? 'Cada comunidade deste servidor é um grupo: só entra quem recebe convite dela.' : 'Um servidor é um grupo: só entra quem recebe convite.'}
       </Cabecalho>
+      {servidor.escopo && eu.papel === 'dono' && (
+        <>
+          <span className="rotulo mt-2">/ Esta comunidade · você é o dono</span>
+          <ConfigComunidade servidor={servidor} onSalvo={onComunidade} />
+        </>
+      )}
+      {servidor.escopo && eu.papelInstancia === 'dono' && (
+        <>
+          <span className="rotulo mt-2">/ Instância {host} · você é o dono</span>
+          <ConfigInstancia servidor={servidor} />
+        </>
+      )}
       <Dormir servidor={servidor} />
       <div data-ajuste="servidor-nome convites"><Convites servidor={servidor} /></div>
     </>
