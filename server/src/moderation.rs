@@ -1,15 +1,15 @@
 use crate::{
     Config,
     auth::{self, User},
-    db, rooms,
+    communities, db, rooms,
 };
 use axum::{
     Router,
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     routing::post,
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -19,6 +19,10 @@ pub(crate) use members::retry as retry_members;
 pub fn routes() -> Router<Arc<Config>> {
     Router::new()
         .route("/api/salas/{sala}/moderacao/{acao}", post(moderate))
+        .route(
+            "/api/servidores/{servidor_id}/salas/{sala}/moderacao/{acao}",
+            post(moderate),
+        )
         .merge(members::routes())
 }
 
@@ -39,15 +43,16 @@ pub struct RoomMove {
 
 pub fn pending_move(
     conn: &rusqlite::Connection,
+    server: &str,
     user: &str,
 ) -> Result<Option<RoomMove>, StatusCode> {
     conn.query_row(
         "SELECT log.id, log.sala_id, log.destino_id, log.criado_em + 60
-         FROM (SELECT * FROM moderacao_log WHERE usuario_id = ?1
+         FROM (SELECT * FROM moderacao_log WHERE usuario_id = ?1 AND servidor_id = ?2
                AND acao IN ('mover', 'retirar')
                AND resultado IN ('ok', 'reconectar') ORDER BY id DESC LIMIT 1) log
          WHERE log.resultado = 'reconectar' AND log.criado_em + 60 > unixepoch()",
-        [user],
+        params![user, server],
         |row| {
             Ok(RoomMove {
                 id: row.get(0)?,
@@ -61,13 +66,28 @@ pub fn pending_move(
     .map_err(db::internal)
 }
 
+#[derive(Deserialize)]
+struct RoomAction {
+    servidor_id: Option<String>,
+    sala: String,
+    acao: String,
+}
+
 async fn moderate(
     State(config): State<Arc<Config>>,
     user: User,
-    Path((room, action)): Path<(String, String)>,
+    Path(RoomAction {
+        servidor_id,
+        sala: room,
+        acao: action,
+    }): Path<RoomAction>,
+    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> Result<StatusCode, StatusCode> {
-    user.manager()?;
+    user.protect_write(&config, &headers)?;
+    if servidor_id.is_none() {
+        user.manager()?;
+    }
     let target = match action.as_str() {
         "silenciar" => {
             if !body.is_empty() {
@@ -95,43 +115,50 @@ async fn moderate(
         _ => return Err(StatusCode::NOT_FOUND),
     };
     let author = user.clone();
-    let (room, target, log_id) = db::run(config.clone(), move |conn| {
-        author.ensure_manager(conn)?;
-        rooms::ensure_exists(conn, &room)?;
+    let _serialized = config.livekit.membership_sync.lock().await;
+    let (server, room, target, log_id) = db::run(config.clone(), move |conn| {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db::internal)?;
+        author.ensure_active(&tx)?;
+        let server = communities::scope_id(&tx, servidor_id.as_deref())?;
+        let author_role = communities::membership(&tx, &server, &author.id)?.role;
+        communities::manager(&author_role)?;
+        rooms::ensure_exists_in(&tx, &room, Some(&server))?;
         if let Some(target) = &target {
             if let Some(destination) = &target.destino_id {
-                rooms::ensure_exists(conn, destination)?;
+                rooms::ensure_exists_in(&tx, destination, Some(&server))?;
             }
-            let exists: bool = conn
-                .query_row(
-                    "SELECT EXISTS (SELECT 1 FROM membros_padrao WHERE usuario_id = ?1)",
-                    [&target.usuario_id],
-                    |row| row.get(0),
-                )
-                .map_err(db::internal)?;
-            if !exists {
-                return Err(StatusCode::NOT_FOUND);
+            let member = communities::membership(&tx, &server, &target.usuario_id)?;
+            if servidor_id.is_some() && (member.role == "dono" || (author_role != "dono" && member.role != "membro")) {
+                return Err(StatusCode::FORBIDDEN);
             }
         }
-        let log_id = conn
+        let log_id = tx
             .query_row(
-                "INSERT INTO moderacao_log (autor_id, acao, sala_id, usuario_id, destino_id)
-             VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id",
+                "INSERT INTO moderacao_log (autor_id, acao, sala_id, usuario_id, destino_id, servidor_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING id",
                 params![
                     author.id,
                     action,
                     room,
                     target.as_ref().map(|t| &t.usuario_id),
-                    target.as_ref().and_then(|t| t.destino_id.as_ref())
+                    target.as_ref().and_then(|t| t.destino_id.as_ref()),
+                    server
                 ],
                 |row| row.get::<_, i64>(0),
             )
             .map_err(db::internal)?;
-        Ok((room, target, log_id))
+        tx.commit().map_err(db::internal)?;
+        Ok((server, room, target, log_id))
     })
     .await?;
 
-    let current = db::run(config.clone(), move |conn| user.ensure_manager(conn)).await;
+    let room = rooms::media_room(&server, &room);
+    let actor_server = server.clone();
+    let current = db::run(config.clone(), move |conn| {
+        user.ensure_active(conn)?;
+        communities::manager(&communities::membership(conn, &actor_server, &user.id)?.role)
+    })
+    .await;
     let result = match (current, target) {
         (Err(status), _) => Err(status),
         (Ok(_), None) => config.livekit.mute_room(&room).await.map(|()| false),
@@ -139,7 +166,11 @@ async fn moderate(
             Some(destination) => {
                 config
                     .livekit
-                    .move_person(&room, &target.usuario_id, &destination)
+                    .move_person(
+                        &room,
+                        &target.usuario_id,
+                        &rooms::media_room(&server, &destination),
+                    )
                     .await
             }
             None => config
@@ -149,7 +180,7 @@ async fn moderate(
                 .map(|()| false),
         },
     };
-    db::run(config, move |conn| {
+    db::run(config.clone(), move |conn| {
         let outcome = match result {
             Ok(false) => "ok",
             Ok(true) => "reconectar",

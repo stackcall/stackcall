@@ -3,6 +3,7 @@ use super::*;
 mod communities;
 mod community_invites;
 mod community_moderation;
+mod community_rooms;
 use axum::{
     body::{Body, to_bytes},
     http::Request,
@@ -12,6 +13,27 @@ use livekit_api::access_token::TokenVerifier;
 use serde_json::Value;
 use std::sync::atomic::{AtomicU16, Ordering};
 use tower::ServiceExt;
+
+const TEST_DEFAULT_SERVER: &str = "00000000000000000000000000000000";
+
+fn default_media(room: &str) -> String {
+    rooms::media_room(TEST_DEFAULT_SERVER, room)
+}
+
+fn fixture_room_name(room: &str) -> String {
+    if rooms::split_media_room(room).is_some() {
+        room.to_owned()
+    } else {
+        default_media(room)
+    }
+}
+
+fn default_logical(room: &str) -> &str {
+    match rooms::split_media_room(room) {
+        Some((TEST_DEFAULT_SERVER, logical)) => logical,
+        _ => room,
+    }
+}
 
 struct Fixture {
     app: Router,
@@ -95,13 +117,13 @@ async fn fixture_with_flags(
                     post({
                         let subrooms = subrooms.clone();
                         move || async move {
-                            let mut rooms = vec![json!({"name":"room-in-use"})];
+                            let mut rooms = vec![json!({"name":default_media("room-in-use")})];
                             rooms.extend(
                                 subrooms
                                     .lock()
                                     .unwrap()
                                     .keys()
-                                    .map(|name| json!({"name":name})),
+                                    .map(|name| json!({"name":fixture_room_name(name)})),
                             );
                             Json(json!({"rooms":rooms}))
                         }
@@ -129,13 +151,16 @@ async fn fixture_with_flags(
                             let status =
                                 StatusCode::from_u16(delete_status.load(Ordering::Relaxed))
                                     .unwrap();
-                            if status.is_success()
-                                && subrooms.lock().unwrap().remove(room).is_none()
-                            {
-                                StatusCode::NOT_FOUND
-                            } else {
-                                status
+                            if status.is_success() {
+                                let mut rooms = subrooms.lock().unwrap();
+                                if rooms.remove(room).is_none()
+                                    && (default_logical(room) == room
+                                        || rooms.remove(default_logical(room)).is_none())
+                                {
+                                    return StatusCode::NOT_FOUND;
+                                }
                             }
+                            status
                         }
                     }),
                 )
@@ -143,13 +168,13 @@ async fn fixture_with_flags(
                     "/twirp/livekit.RoomService/ListParticipants",
                     post(move |Json(body): Json<Value>| async move {
                         let room = body["room"].as_str().unwrap();
-                        let people = if room == "room-in-use" {
+                        let people = if room == default_media("room-in-use") {
                             online.lock().unwrap().clone()
                         } else {
-                            subrooms
-                                .lock()
-                                .unwrap()
+                            let rooms = subrooms.lock().unwrap();
+                            rooms
                                 .get(room)
+                                .or_else(|| rooms.get(default_logical(room)))
                                 .cloned()
                                 .unwrap_or_default()
                         };
@@ -168,7 +193,7 @@ async fn fixture_with_flags(
                 .route(
                     "/twirp/livekit.RoomService/MutePublishedTrack",
                     post(|Json(body): Json<Value>| async move {
-                        assert_eq!(body["room"], "room-in-use");
+                        assert_eq!(body["room"], default_media("room-in-use"));
                         assert_eq!(body["trackSid"], "microphone");
                         assert_eq!(body["muted"], true);
                         StatusCode::OK
@@ -2469,7 +2494,10 @@ async fn cs2_rooms_have_stable_team_ids_and_are_listed_only_while_occupied() {
         let claims = TokenVerifier::with_api_key("test_key", "test_secret")
             .verify(ct[field].as_str().unwrap())
             .unwrap();
-        assert_eq!(claims.video.room, ct["sala_id"]);
+        assert_eq!(
+            claims.video.room,
+            default_media(ct["sala_id"].as_str().unwrap())
+        );
     }
     let child = ct["sala_id"].as_str().unwrap();
     let rooms = || async {
@@ -3254,12 +3282,12 @@ async fn signs_scoped_livekit_tokens_and_checks_room_permissions() {
         .verify(tokens["screen_token"].as_str().unwrap())
         .unwrap();
     assert_eq!(voice.sub, id(&member));
-    assert_eq!(voice.video.room, room);
+    assert_eq!(voice.video.room, default_media(room));
     assert!(voice.video.room_join);
     assert!(!voice.video.room_admin);
     assert!(voice.video.can_update_own_metadata());
     assert_eq!(screen.sub, format!("{}:tela", id(&member)));
-    assert_eq!(screen.video.room, room);
+    assert_eq!(screen.video.room, default_media(room));
     assert_eq!(voice.exp - voice.nbf, 600);
     assert_eq!(screen.exp - screen.nbf, 600);
     assert_eq!(
@@ -3290,7 +3318,7 @@ async fn livekit_signaling_rechecks_the_account_for_voice_screen_and_renewed_tok
     let tokens = fixture
         .config
         .livekit
-        .tokens(id(&member), "Membro", room.clone(), None, false)
+        .tokens(id(&member), "Membro", default_media(&room), None, false)
         .unwrap();
     let tokens = serde_json::to_value(tokens).unwrap();
     let voice = tokens["token"].as_str().unwrap();
@@ -3305,7 +3333,7 @@ async fn livekit_signaling_rechecks_the_account_for_voice_screen_and_renewed_tok
     };
     let join_grants = || VideoGrants {
         room_join: true,
-        room: room.clone(),
+        room: default_media(&room),
         ..Default::default()
     };
     let status_for = |bearer: Option<&str>, query: &str| {
@@ -3361,6 +3389,18 @@ async fn livekit_signaling_rechecks_the_account_for_voice_screen_and_renewed_tok
         );
     }
     let guest_token = minted(id(&guest), "test_key", join_grants());
+    let legacy_token = minted(
+        id(&guest),
+        "test_key",
+        VideoGrants {
+            room: room.clone(),
+            ..join_grants()
+        },
+    );
+    assert_eq!(
+        status_for(Some(&legacy_token), "/rtc/v1").await,
+        StatusCode::UNAUTHORIZED
+    );
     assert_eq!(
         status_for(Some(&guest_token), "/rtc/v1").await,
         StatusCode::NO_CONTENT
@@ -3605,7 +3645,7 @@ async fn deleting_a_room_blocks_existing_tokens_and_persistently_closes_its_cs2_
         let tokens_for_room = fixture
             .config
             .livekit
-            .tokens(id(&owner), "Dono", room.clone(), None, false)
+            .tokens(id(&owner), "Dono", default_media(room), None, false)
             .unwrap();
         tokens.push(serde_json::to_value(tokens_for_room).unwrap());
     }
@@ -3676,7 +3716,7 @@ async fn deleting_a_room_blocks_existing_tokens_and_persistently_closes_its_cs2_
     assert_eq!(due(), 0);
     let mut confirmation = fixture.deleted_rooms.lock().unwrap().clone();
     confirmation.sort();
-    assert_eq!(confirmation, rooms);
+    assert_eq!(confirmation, rooms.map(|room| default_media(&room)));
 }
 
 #[tokio::test]

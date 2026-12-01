@@ -198,13 +198,17 @@ async fn mute_blocks_old_voice_grants_and_retries_only_in_the_target_community()
         .unwrap();
     {
         let media = fixture.member_media.lock().unwrap();
-        assert_eq!(media.len(), 2);
-        assert!(
+        let correct_room = default_media(&format!("{room}:cs:ct"));
+        assert_eq!(
             media
                 .iter()
-                .all(|call| call["room"] == format!("{room}:cs:ct")
-                    && call["identity"] == id(&friend))
+                .filter(|call| call["room"] == correct_room)
+                .count(),
+            2
         );
+        assert!(media.iter().all(|call| (call["room"] == correct_room
+            || call["room"] == default_media("room-in-use"))
+            && call["identity"] == id(&friend)));
         assert!(
             media
                 .iter()

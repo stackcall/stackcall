@@ -169,6 +169,12 @@ async fn api_policy(
     let token_route = method == Method::POST
         && path
             .strip_prefix("/api/salas/")
+            .or_else(|| {
+                path.strip_prefix("/api/servidores/")?
+                    .split_once('/')?
+                    .1
+                    .strip_prefix("salas/")
+            })
             .and_then(|route| route.split_once('/'))
             .is_some_and(|(_, action)| matches!(action, "token" | "cs2/token"));
     let private_media = config.require_media_session && path.starts_with("/media/");

@@ -40,7 +40,7 @@ fn voice_sources(guest: bool, muted: bool) -> impl Iterator<Item = &'static str>
 
 #[derive(Serialize)]
 pub struct Tokens {
-    sala_id: String,
+    pub(crate) sala_id: String,
     url: String,
     token: String,
     screen_token: Option<String>,
@@ -102,12 +102,12 @@ impl Presence {
         (people.len(), no_ar)
     }
 
-    pub fn room_for(&self, user: &str) -> Option<&str> {
+    pub fn room_for(&self, user: &str, server: &str) -> Option<&str> {
         let find = |id: &str| {
-            self.0
-                .iter()
-                .find(|(_, identities)| identities.contains(id))
-                .map(|(room, _)| room.as_str())
+            self.0.iter().find_map(|(room, identities)| {
+                let (scope, logical) = crate::rooms::split_media_room(room)?;
+                (scope == server && identities.contains(id)).then_some(logical)
+            })
         };
         find(user).or_else(|| find(&format!("{user}:tela")))
     }
