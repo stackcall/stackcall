@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::put,
 };
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
@@ -140,21 +140,61 @@ pub(crate) fn login_conflict(error: rusqlite::Error) -> StatusCode {
 }
 
 #[derive(Serialize)]
+pub(crate) struct CreationAccess {
+    pub(crate) permitido: bool,
+    pub(crate) usados: u32,
+    pub(crate) limite: u32,
+}
+
+pub(crate) fn creation_access(conn: &Connection, id: &str) -> rusqlite::Result<CreationAccess> {
+    conn.query_row(
+        "SELECT u.convidado_ate IS NULL AND
+             (u.papel_instancia IN ('dono', 'admin') OR
+              (SELECT valor FROM config WHERE chave = 'criacao_servidores') = 'todos'),
+             (SELECT count(*) FROM membros_servidor m WHERE m.usuario_id = u.id AND m.papel = 'dono'
+                AND m.removido_em IS NULL AND m.banido_em IS NULL),
+             CAST((SELECT valor FROM config WHERE chave = 'max_servidores_por_pessoa') AS INTEGER)
+         FROM usuarios u WHERE u.id = ?1",
+        [id],
+        |row| {
+            Ok(CreationAccess {
+                permitido: row.get(0)?,
+                usados: row.get(1)?,
+                limite: row.get(2)?,
+            })
+        },
+    )
+}
+
+#[derive(Serialize)]
 pub(super) struct MyProfile {
     #[serde(flatten)]
     profile: Profile,
     login: Option<String>,
     tem_senha: bool,
     passkeys: u64,
+    papel_instancia: String,
+    criacao_servidores: CreationAccess,
 }
 
 pub(super) fn my_profile(conn: &Connection, id: &str) -> rusqlite::Result<MyProfile> {
-    let profile = profile(conn, id)?;
+    let mut profile = profile(conn, id)?;
+    profile.papel = conn
+        .query_row(
+            "SELECT m.papel FROM membros_servidor m JOIN servidores s ON s.id = m.servidor_id
+         WHERE s.padrao AND m.usuario_id = ?1 AND m.removido_em IS NULL AND m.banido_em IS NULL",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let criacao_servidores = creation_access(conn, id)?;
     conn.query_row(
-        "SELECT login, senha_hash IS NOT NULL, (SELECT count(*) FROM passkeys WHERE usuario_id = u.id)
+        "SELECT login, senha_hash IS NOT NULL, (SELECT count(*) FROM passkeys WHERE usuario_id = u.id),
+                papel_instancia
          FROM usuarios u WHERE id = ?1",
         [id],
-        |row| Ok(MyProfile { profile, login: row.get(0)?, tem_senha: row.get(1)?, passkeys: row.get(2)? }),
+        |row| Ok(MyProfile { profile, login: row.get(0)?, tem_senha: row.get(1)?, passkeys: row.get(2)?,
+            papel_instancia: row.get(3)?, criacao_servidores }),
     )
 }
 

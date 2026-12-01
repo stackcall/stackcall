@@ -1,4 +1,6 @@
 use super::*;
+
+mod communities;
 use axum::{
     body::{Body, to_bytes},
     http::Request,
@@ -203,13 +205,17 @@ async fn fixture_with_flags(
         }
     });
     let mut db = db::open(":memory:").unwrap();
+    db::settings(
+        &mut db,
+        Some("Galera teste"),
+        Some(if members_can_invite { "true" } else { "false" }),
+    )
+    .unwrap();
     let owner_code = invites::bootstrap(&mut db, false).unwrap().unwrap();
     assert!(invites::bootstrap(&mut db, false).unwrap().is_none());
     let config = Arc::new(Config {
         sleep: idle.map(|idle| sleep::Sleep::new(idle, internal_url.clone()).unwrap()),
-        server_name: "Galera teste".into(),
         public_url: "https://example.test/".parse().unwrap(),
-        members_can_invite,
         image_jobs: Arc::new(tokio::sync::Semaphore::new(1)),
         db: Mutex::new(db),
         erasure_log: std::env::temp_dir()
@@ -1728,7 +1734,7 @@ async fn new_account_methods_forbid_guests_and_recovery_rechecks_issuer_role() {
         app,
         Method::POST,
         &format!("/api/pessoas/{}/recuperacao", id(&target)),
-        Some(session(&admin)),
+        Some(session(&owner)),
         Value::Null,
     )
     .await;
@@ -1740,18 +1746,16 @@ async fn new_account_methods_forbid_guests_and_recovery_rechecks_issuer_role() {
         send(app, Method::GET, &preview, None, Value::Null).await.0,
         StatusCode::OK
     );
-    assert_eq!(
-        send(
-            app,
-            Method::PUT,
-            &role,
-            Some(session(&owner)),
-            json!({"cargo":"membro"})
+    fixture
+        .config
+        .db
+        .lock()
+        .unwrap()
+        .execute(
+            "UPDATE recuperacoes SET criado_por = ?1 WHERE codigo_hash = ?2",
+            rusqlite::params![id(&admin), auth::hash(code)],
         )
-        .await
-        .0,
-        StatusCode::NO_CONTENT
-    );
+        .unwrap();
     assert_eq!(
         send(app, Method::GET, &preview, None, Value::Null).await.0,
         StatusCode::NOT_FOUND
@@ -2344,7 +2348,10 @@ async fn livekit_sleeps_only_after_idle_and_starts_on_an_authenticated_token_req
         .db
         .lock()
         .unwrap()
-        .execute("INSERT INTO salas (id, nome, ordem) VALUES ('room-in-use', 'Em uso', 99)", [])
+        .execute(
+            "INSERT INTO salas (id, nome, ordem) VALUES ('room-in-use', 'Em uso', 99)",
+            [],
+        )
         .unwrap();
     sleep.check_idle(livekit).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
@@ -2414,7 +2421,10 @@ async fn cs2_rooms_have_stable_team_ids_and_are_listed_only_while_occupied() {
         .db
         .lock()
         .unwrap()
-        .execute("INSERT INTO salas (id, nome, ordem) VALUES ('cs', 'CS', 1)", [])
+        .execute(
+            "INSERT INTO salas (id, nome, ordem) VALUES ('cs', 'CS', 1)",
+            [],
+        )
         .unwrap();
     let enter = |room: &'static str, team: &'static str| async move {
         send(
@@ -3662,7 +3672,10 @@ async fn friendship_is_personal_and_presence_comes_from_livekit() {
         .db
         .lock()
         .unwrap()
-        .execute("INSERT INTO salas (id, nome, ordem) VALUES ('room-in-use', 'Em uso', 99)", [])
+        .execute(
+            "INSERT INTO salas (id, nome, ordem) VALUES ('room-in-use', 'Em uso', 99)",
+            [],
+        )
         .unwrap();
     let owner_token = session(&owner);
     let member_token = session(&member);

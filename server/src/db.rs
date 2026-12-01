@@ -95,6 +95,14 @@ pub fn settings(
     )
 }
 
+pub(crate) fn default_settings(conn: &Connection) -> rusqlite::Result<(String, bool)> {
+    conn.query_row(
+        "SELECT nome, membros_convidam FROM servidores WHERE padrao = 1",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+}
+
 #[cfg(test)]
 mod migration_tests;
 

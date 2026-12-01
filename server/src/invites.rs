@@ -107,7 +107,9 @@ async fn list(
         let mut query = conn
             .prepare(
                 "SELECT id, criado_por, expira_em, usos_max, usos, revogado
-             FROM convites WHERE NOT inicial ORDER BY expira_em DESC, id",
+             FROM convites WHERE NOT inicial
+             AND servidor_id = (SELECT id FROM servidores WHERE padrao = 1)
+             ORDER BY expira_em DESC, id",
             )
             .map_err(db::internal)?;
         let invites = query
@@ -126,9 +128,6 @@ async fn create(
     Json(input): Json<InviteInput>,
 ) -> Result<(StatusCode, Json<Value>), StatusCode> {
     user.not_guest()?;
-    if !config.members_can_invite {
-        user.manager()?;
-    }
     let (kind, default_days, default_limit) = match input.tipo {
         InviteKind::Membro => ("membro", 7, 1),
         InviteKind::Convidado => ("convidado", 1, 10),
@@ -150,9 +149,9 @@ async fn create(
     }
     let code = auth::id();
     let url = invite_url(&config.public_url, &code);
-    let manager_required = !config.members_can_invite || limit > 1;
     db::run(config, move |conn| {
-        if manager_required {
+        let (_, members_can_invite) = db::default_settings(conn).map_err(db::internal)?;
+        if !members_can_invite || limit > 1 {
             user.ensure_manager(conn)?;
         } else {
             user.ensure_active(conn)?;
@@ -180,7 +179,8 @@ async fn revoke(
         user.ensure_manager(conn)?;
         let changed = conn
             .execute(
-                "UPDATE convites SET revogado = 1 WHERE id = ?1 AND NOT inicial",
+                "UPDATE convites SET revogado = 1 WHERE id = ?1 AND NOT inicial
+                 AND servidor_id = (SELECT id FROM servidores WHERE padrao = 1)",
                 [id],
             )
             .map_err(db::internal)?;
@@ -198,18 +198,21 @@ fn invite_hash(code: &str) -> Result<[u8; 32], StatusCode> {
         .ok_or(StatusCode::NOT_FOUND)
 }
 
-fn preview_data(conn: &Connection, code: &str, server_name: &str) -> Result<Value, StatusCode> {
+fn preview_data(conn: &Connection, code: &str) -> Result<Value, StatusCode> {
     conn.query_row(
-        "SELECT COALESCE(u.nome, ?2), c.tipo, s.id, s.nome
+        "SELECT COALESCE(u.nome, community.nome), c.tipo, s.id, s.nome, community.nome
          FROM convites c LEFT JOIN usuarios u ON u.id = c.criado_por
-         LEFT JOIN salas s ON s.id = c.sala_id
-         WHERE c.codigo_hash = ?1 AND NOT c.revogado AND c.usos < c.usos_max AND c.expira_em > unixepoch()",
-        params![invite_hash(code)?, server_name],
+         LEFT JOIN salas s ON s.id = c.sala_id AND s.servidor_id = c.servidor_id
+         JOIN servidores community ON community.id = c.servidor_id
+         WHERE community.padrao AND c.codigo_hash = ?1 AND NOT c.revogado
+           AND c.usos < c.usos_max AND c.expira_em > unixepoch()",
+        [invite_hash(code)?],
         |row| {
             let creator: String = row.get(0)?;
             let kind: String = row.get(1)?;
             let room_id: Option<String> = row.get(2)?;
             let room_name: Option<String> = row.get(3)?;
+            let server_name: String = row.get(4)?;
             let room = room_id.zip(room_name).map(|(id, name)| json!({"id": id, "nome": name}));
             Ok(json!({"servidor": server_name, "convidado_por": creator, "tipo": kind, "sala": room}))
         },
@@ -232,12 +235,9 @@ async fn preview(
     State(config): State<Arc<Config>>,
     Path(code): Path<String>,
 ) -> Result<Json<Value>, InviteError> {
-    let server_name = config.server_name.clone();
-    db::run(config, move |conn| {
-        preview_data(conn, &code, &server_name).map(Json)
-    })
-    .await
-    .map_err(InviteError)
+    db::run(config, move |conn| preview_data(conn, &code).map(Json))
+        .await
+        .map_err(InviteError)
 }
 
 #[derive(Deserialize)]
@@ -285,6 +285,7 @@ async fn accept(
             .query_row(
                 "UPDATE convites SET usos = usos + 1
              WHERE codigo_hash = ?1 AND NOT revogado AND usos < usos_max AND expira_em > unixepoch()
+               AND servidor_id = (SELECT id FROM servidores WHERE padrao = 1)
              RETURNING inicial, tipo = 'convidado', sala_id",
                 [hash],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),

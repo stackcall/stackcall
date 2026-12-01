@@ -37,7 +37,7 @@ async fn create(
     user: User,
     Path(target): Path<String>,
 ) -> Result<(StatusCode, Json<Link>), Error> {
-    user.manager()?;
+    user.not_guest()?;
     if !is_hex(&target, 32) {
         return Err(StatusCode::NOT_FOUND.into());
     }
@@ -49,11 +49,12 @@ async fn create(
     let origin = config.public_url.clone();
     Ok(db::run(config, move |conn| {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db::internal)?;
-        let actor = user.ensure_manager(&tx)?;
-        let role: String = tx.query_row(
-            "SELECT papel FROM usuarios WHERE id = ?1 AND removido_em IS NULL AND convidado_ate IS NULL", [&target], |row| row.get(0),
-        ).optional().map_err(db::internal)?.ok_or(StatusCode::NOT_FOUND)?;
-        if actor != "dono" && role != "membro" { return Err(StatusCode::FORBIDDEN); }
+        user.require_instance_owner(&tx)?;
+        let active: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM usuarios WHERE id = ?1 AND removido_em IS NULL AND convidado_ate IS NULL)",
+            [&target], |row| row.get(0),
+        ).map_err(db::internal)?;
+        if !active { return Err(StatusCode::NOT_FOUND); }
         tx.execute("DELETE FROM recuperacoes WHERE expira_em <= unixepoch()", []).map_err(db::internal)?;
         tx.execute("UPDATE recuperacoes SET usado = 1 WHERE usuario_id = ?1 AND NOT usado", [&target]).map_err(db::internal)?;
         let code = token();
@@ -93,7 +94,7 @@ pub(super) fn eligible(conn: &Connection, expected: &[u8; 32]) -> Result<Recover
          WHERE r.codigo_hash = ?1 AND NOT r.usado AND r.expira_em > unixepoch()
            AND u.removido_em IS NULL AND u.convidado_ate IS NULL
            AND actor.removido_em IS NULL AND actor.convidado_ate IS NULL
-           AND (actor.papel = 'dono' OR (actor.papel = 'admin' AND u.papel = 'membro'))",
+           AND actor.papel_instancia = 'dono'",
             [expected],
             |row| {
                 Ok((

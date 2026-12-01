@@ -99,7 +99,8 @@ async fn authorize_signal(
 pub fn ensure_exists(conn: &rusqlite::Connection, id: &str) -> Result<(), StatusCode> {
     let exists: bool = conn
         .query_row(
-            "SELECT EXISTS (SELECT 1 FROM salas WHERE id = ?1)",
+            "SELECT EXISTS (SELECT 1 FROM salas WHERE id = ?1
+                AND servidor_id = (SELECT id FROM servidores WHERE padrao = 1))",
             [parent_id(id)],
             |row| row.get(0),
         )
@@ -188,7 +189,8 @@ async fn list(
     let rooms = db::run(config.clone(), move |conn| {
         user.ensure_active(conn)?;
         let mut query = conn
-            .prepare("SELECT id, nome, ordem FROM salas ORDER BY ordem, id")
+            .prepare("SELECT id, nome, ordem FROM salas
+                WHERE servidor_id = (SELECT id FROM servidores WHERE padrao = 1) ORDER BY ordem, id")
             .map_err(db::internal)?;
         let rooms = query
             .query_map([], Room::from_row)
@@ -234,7 +236,8 @@ async fn create(
     db::run(config, move |conn| {
         user.ensure_manager(conn)?;
         let room = conn.query_row(
-            "INSERT INTO salas (id, nome, ordem) VALUES (?1, ?2, COALESCE(?3, (SELECT MAX(ordem) FROM salas) + 1, 0))
+            "INSERT INTO salas (id, nome, ordem) VALUES (?1, ?2, COALESCE(?3,
+                 (SELECT MAX(ordem) FROM salas WHERE servidor_id = (SELECT id FROM servidores WHERE padrao = 1)) + 1, 0))
              RETURNING id, nome, ordem",
             params![auth::id(), name, input.ordem], Room::from_row,
         ).map_err(db::internal)?;
@@ -258,6 +261,7 @@ async fn update(
         user.ensure_manager(conn)?;
         conn.query_row(
             "UPDATE salas SET nome = COALESCE(?1, nome), ordem = COALESCE(?2, ordem) WHERE id = ?3
+             AND servidor_id = (SELECT id FROM servidores WHERE padrao = 1)
              RETURNING id, nome, ordem",
             params![name, input.ordem, id],
             Room::from_row,
@@ -280,7 +284,11 @@ async fn delete(
         let tx = conn.transaction().map_err(db::internal)?;
         user.ensure_manager(&tx)?;
         if tx
-            .execute("DELETE FROM salas WHERE id = ?1", [&id])
+            .execute(
+                "DELETE FROM salas WHERE id = ?1
+                AND servidor_id = (SELECT id FROM servidores WHERE padrao = 1)",
+                [&id],
+            )
             .map_err(db::internal)?
             == 0
         {
@@ -330,7 +338,8 @@ async fn issue_token(config: Arc<Config>, user: User, id: String) -> Result<Resp
         let name: String = conn
             .query_row(
                 "SELECT u.nome FROM usuarios u WHERE u.id = ?1 AND u.removido_em IS NULL
-             AND EXISTS (SELECT 1 FROM salas WHERE id = ?2)",
+             AND EXISTS (SELECT 1 FROM salas WHERE id = ?2
+                AND servidor_id = (SELECT id FROM servidores WHERE padrao = 1))",
                 params![user.id, parent_id(&id)],
                 |row| row.get(0),
             )
