@@ -28,6 +28,7 @@ import { FaixaConvidado } from './components/Convidado';
 import { Saguao } from './screens/Saguao';
 import { BarraServidores, type ItemServidor } from './components/BarraServidores';
 import { ColunaSalas } from './components/ColunaSalas';
+import { CriarComunidade } from './components/CriarComunidade';
 import { corDe } from './components/Avatar';
 import { abrir as abrirCamada } from './lib/paleta';
 import { aoReceberCutucada, receberCutucada, type Cutucada } from './lib/cutucar';
@@ -291,14 +292,14 @@ export function App() {
     setEstado({ fase: 'entrada' });
   }
 
-  // "+" on the server bar: paste another instance's invite over the current screen (item 3).
+  // "+" on the server bar: create a community here (phase 2) or paste an invite, over the current screen.
   const [adicionando, setAdicionando] = useState(false);
   const [listaServidores, setListaServidores] = useState(false);
   function pedirAdicionar() {
     if (!salaRef.current) return setAdicionando(true);
     setAviso({
       tipo: 'aviso',
-      texto: 'Entrar em outro servidor sai da voz quando você entrar nele.',
+      texto: comunidades ? 'Criar ou entrar em outra comunidade sai da voz quando ela abrir.' : 'Entrar em outro servidor sai da voz quando você entrar nele.',
       acoes: [
         { rotulo: 'Continuar', principal: true, onClick: () => { setAviso(null); setAdicionando(true); } },
         { rotulo: 'Ficar', onClick: () => setAviso(null) },
@@ -566,7 +567,7 @@ export function App() {
         {comSala && srv && eu && (casca ? (
           // Desktop shell (docs/specs/multiservidor.md): server bar, rooms column, then the lobby or the room.
           <div hidden={!!corpo} className="grid h-full grid-cols-[64px_256px_minmax(0,1fr)] gap-x-4 pt-4 pb-5 pl-5 max-[1279px]:grid-cols-[64px_232px_minmax(0,1fr)]">
-            <BarraServidores servidores={itensServidor} web={naWeb()} onTrocar={pedirTroca}
+            <BarraServidores servidores={itensServidor} web={naWeb()} comunidades={!!comunidades} onTrocar={pedirTroca}
               onAdicionar={pedirAdicionar}
               onAjuda={() => { setPaginaConfig('ajuda'); setOverlay('settings'); }} />
             <ColunaSalas nomeServidor={nomeServidor} salas={visiveis} sala={sala} pessoas={pessoas} eu={eu}
@@ -595,10 +596,10 @@ export function App() {
                     </button>
                   </li>
                 ))}
-                {!naWeb() && (
+                {(!naWeb() || !!comunidades) && (
                   <li className="border-t border-borda">
                     <button type="button" className="flex min-h-14 w-full items-center gap-3 border-0 bg-transparent px-3 text-left font-bold" onClick={() => { setListaServidores(false); pedirAdicionar(); }}>
-                      <span aria-hidden="true" className="grid size-10 place-items-center border border-texto text-[20px]">+</span>Entrar em outro servidor
+                      <span aria-hidden="true" className="grid size-10 place-items-center border border-texto text-[20px]">+</span>{comunidades ? 'Criar comunidade ou colar convite' : 'Entrar em outro servidor'}
                     </button>
                   </li>
                 )}
@@ -612,10 +613,21 @@ export function App() {
           </div>
         )}
         {adicionando && (
-          <div role="dialog" aria-modal="true" aria-label="Entrar em outro servidor" className="absolute inset-0 z-30 grid place-items-center bg-fundo/85 p-4"
+          <div role="dialog" aria-modal="true" aria-label={comunidades ? 'Criar comunidade ou colar convite' : 'Entrar em outro servidor'}
+            className="absolute inset-0 z-30 grid place-items-center overflow-y-auto bg-fundo/85 p-4 max-md:place-items-start max-md:p-2.5"
             onKeyDown={(e) => e.key === 'Escape' && setAdicionando(false)}>
-            <div className="flex w-[480px] max-w-full flex-col gap-2">
-              <ColarLink onLink={(l) => { setAdicionando(false); irParaConvite(l); }} />
+            <div className={`flex max-w-full flex-col gap-2 ${comunidades && eu?.criacao ? 'w-[920px]' : 'w-[480px]'}`}>
+              <div className={comunidades && eu?.criacao ? 'grid grid-cols-2 items-start gap-4 max-md:grid-cols-1' : 'contents'}>
+                {comunidades && eu?.criacao && srv && (
+                  <CriarComunidade criacao={eu.criacao} criar={(nome) => srv.criarComunidade(nome)} onCriada={(c) => {
+                    setAdicionando(false);
+                    setComunidades((cs) => [...(cs ?? []), c]);
+                    trocarServidor(srv.url, c.id);
+                  }} />
+                )}
+                {/* The web app only opens invites to its own origin; the PC also takes another server's. */}
+                <ColarLink onLink={(l) => { setAdicionando(false); irParaConvite(l); }} />
+              </div>
               <button type="button" className="btn btn-fant self-start" onClick={() => setAdicionando(false)}>Cancelar</button>
             </div>
           </div>

@@ -24,8 +24,9 @@ test('phase 2: one square per community of the same origin, switching by (origin
     { url: 'https://galera.exemplo', nome: 'Galera', comunidade: 'galera', padrao: true, atual: true },
     { url: 'https://galera.exemplo', nome: 'CS da firma', comunidade: 'cs', atual: false },
     { url: 'https://antigo.exemplo', nome: 'Antigo', atual: false },
-  ]} />);
+  ]} comunidades />);
   expect(screen.getByRole('button', { name: 'Galera, aberto' })).toHaveAttribute('aria-current', 'true');
+  expect(screen.getByRole('button', { name: 'Criar comunidade ou colar convite' })).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'CS da firma' }));
   expect(onTrocar).toHaveBeenCalledWith('https://galera.exemplo', 'cs');
   await userEvent.click(screen.getByRole('button', { name: 'Antigo' }));

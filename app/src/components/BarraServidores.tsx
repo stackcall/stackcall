@@ -21,11 +21,12 @@ export type ItemServidor = {
 /**
  * Server bar (docs/specs/multiservidor.md, item 1): one square per saved server (per community on a
  * phase 2 instance), the open one marked
- * with an ink bar (red is only for actions and "no ar"), then + (another server's invite) and ? (Como usar).
- * The web app belongs to its own server: one square, no +.
+ * with an ink bar (red is only for actions and "no ar"), then + (create a community, or another server's
+ * invite) and ? (Como usar). The web app belongs to its own server: its + only exists to create a community.
  */
-export function BarraServidores({ servidores, web, onTrocar, onAdicionar, onAjuda }: {
-  servidores: ItemServidor[]; web: boolean; onTrocar(url: string, comunidade?: string): void; onAdicionar(): void; onAjuda(): void;
+export function BarraServidores({ servidores, web, comunidades = false, onTrocar, onAdicionar, onAjuda }: {
+  /** `comunidades`: the open instance has communities, so the web app gets the + too (create one there). */
+  servidores: ItemServidor[]; web: boolean; comunidades?: boolean; onTrocar(url: string, comunidade?: string): void; onAdicionar(): void; onAjuda(): void;
 }) {
   return (
     <nav aria-label="Servidores" className="flex min-h-0 flex-col items-center gap-3 overflow-y-auto py-1">
@@ -50,8 +51,9 @@ export function BarraServidores({ servidores, web, onTrocar, onAdicionar, onAjud
         );
       })}
       <span aria-hidden="true" className="h-px w-7 shrink-0 bg-borda" />
-      {!web && (
-        <button type="button" className="btn btn-icone size-11 shrink-0" aria-label="Entrar em outro servidor" title="Entrar em outro servidor" onClick={onAdicionar}>
+      {(!web || comunidades) && (
+        <button type="button" className="btn btn-icone size-11 shrink-0" aria-label={comunidades ? 'Criar comunidade ou colar convite' : 'Entrar em outro servidor'}
+          title={comunidades ? 'Criar comunidade ou colar convite' : 'Entrar em outro servidor'} onClick={onAdicionar}>
           <Icone nome="mais" />
         </button>
       )}
