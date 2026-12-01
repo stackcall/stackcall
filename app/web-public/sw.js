@@ -12,14 +12,17 @@ self.addEventListener('push', (event) => {
   }
   const titulo = typeof data.titulo === 'string' ? data.titulo.slice(0, 80) : 'Stackcall';
   const texto = typeof data.texto === 'string' ? data.texto.slice(0, 160) : '';
+  // Phase 2: the notice names its community; the click opens that one (/app/#servidor=ID, read by the app).
+  const servidor = typeof data.servidor_id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(data.servidor_id) ? data.servidor_id : '';
+  const destino = [data.tipo === 'bora' ? 'bora' : '', servidor ? `servidor=${servidor}` : ''].filter(Boolean).join('&');
   event.waitUntil(
     self.registration.showNotification(titulo, {
       body: texto,
       icon: '/app/icone-192.png',
       badge: '/app/icone-192.png',
-      tag: data.tipo === 'bora' ? `bora-${data.id ?? ''}` : 'cutucada',
+      tag: data.tipo === 'bora' ? `bora-${data.id ?? ''}` : `cutucada-${servidor}`,
       renotify: true,
-      data: { url: data.tipo === 'bora' ? '/app/#bora' : '/app/' },
+      data: { url: destino ? `/app/#${destino}` : '/app/' },
     }),
   );
 });

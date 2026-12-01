@@ -5,7 +5,7 @@ import { demoScreen, store } from './lib/config';
 import { SERVIDORES_DEMO, comServidoresDemo, modoFalso, servidorFalso } from './lib/falso';
 import { ApiError, aoPerderSessao, ehConvidado, servidorReal, type Comunidade, type Escopo, type Pessoa, type Sala, type Servidor, type Usuario } from './lib/servidor';
 import {
-  chaveServidor, codigoRecuperacao, comunidadeAtual, escolherComunidade, escolherServidor, esquecerServidor, iniciaisServidor, lerServidores, mesmaOrigem,
+  chaveServidor, codigoRecuperacao, comunidadeAtual, comunidadeDoEndereco, escolherComunidade, escolherServidor, esquecerServidor, iniciaisServidor, lerServidores, mesmaOrigem,
   ouvirDeepLinks, salvarServidor, servidorAtual, type ServidorSalvo,
 } from './lib/servidores';
 import { naWeb, temNucleo, useCompacto } from './lib/ambiente';
@@ -168,7 +168,8 @@ export function App() {
     if (!url) return setEstado({ fase: 'entrada' });
     const s = servidorDe(url);
     if (!(await s.temSessao())) return setEstado({ fase: 'entrada' });
-    await carregar(s);
+    // A web push click lands as /app/#servidor=ID: open that community of this origin.
+    await carregar(s, undefined, naWeb() ? comunidadeDoEndereco() : undefined);
   }, [carregar, fake, servidorDe]);
 
   useEffect(() => void iniciar(), [iniciar]);
@@ -325,10 +326,17 @@ export function App() {
     if (estado.fase !== 'pronto' || !srv || !(isTauri() || falso || naWeb())) return;
     const v = criarVigia(() => vigiadosRef.current.filter((x) => !x.atual), servidorDe, {
       aoCutucada: (c) => receberCutucada(c, { silenciado: somSilenciado() }),
-      aoBora: (b, autor, s) => avisarBora(b, autor, null, s.nome),
+      aoBora: (b, autor, s) => {
+        const ir = () => { setAviso(null); pedirTrocaRef.current(s.url, s.comunidade); };
+        avisarBora(b, autor, null, s.nome, ir);
+        setAviso({
+          tipo: 'aviso', texto: `${autor} chamou: bora? em ${s.nome}${b.recado ? `: “${b.recado}”` : '.'}`,
+          acoes: [{ rotulo: `Ir para ${s.nome}`, principal: true, onClick: ir }, { rotulo: 'Fechar', onClick: () => setAviso(null) }],
+        });
+      },
       aoEntrouCall: (p, s) => {
         if (!lerPreferencias().avisoCallOutros || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-        new Notification(`${p.nome} entrou em call`, { body: s.nome, tag: `call-${s.url}-${p.id}` });
+        new Notification(`${p.nome} entrou em call`, { body: s.nome, tag: `call-${chaveServidor(s.url, s.comunidade)}-${p.id}` });
       },
       aoMudar: setEstadoVigia,
     });
@@ -353,6 +361,19 @@ export function App() {
       ],
     });
   }
+
+  // The watcher and the hash listener outlive renders: they call the latest pedirTroca.
+  const pedirTrocaRef = useRef(pedirTroca);
+  pedirTrocaRef.current = pedirTroca;
+  useEffect(() => {
+    if (!naWeb()) return;
+    const aoMudar = () => {
+      const id = comunidadeDoEndereco();
+      if (id && id !== srvRef.current?.escopo?.id) pedirTrocaRef.current(location.origin, id);
+    };
+    window.addEventListener('hashchange', aoMudar);
+    return () => window.removeEventListener('hashchange', aoMudar);
+  }, []);
 
   function trocarServidor(url: string, comunidade?: string) {
     if (falso) urlFalsa.current = url;
