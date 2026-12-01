@@ -6,16 +6,50 @@ import { naWeb } from './ambiente';
 /** Our group's server. Others come in by invite link (one server = one group). */
 export const SERVIDOR_OFICIAL = 'https://stackcall.80-190-79-129.sslip.io';
 
-export type ServidorSalvo = { url: string; nome: string };
+/** `comunidades`: last list seen on a phase 2 instance, so the bar shows one square per community. */
+export type ServidorSalvo = { url: string; nome: string; comunidades?: { id: string; nome: string; padrao: boolean }[] };
 
 // Only addresses and names: not secret. Sessions live in the Credential Manager.
 const CHAVE = 'stackcall.servidores';
 const ATUAL = 'stackcall.servidorAtual';
+const COMUNIDADE = 'stackcall.comunidadeAtual';
+
+/** Community last opened on each origin (phase 2); null for an older instance or the first visit. */
+export function comunidadeAtual(url: string): string | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(COMUNIDADE) ?? '{}')[new URL(url).origin];
+    return typeof v === 'string' ? v : null;
+  } catch {
+    return null;
+  }
+}
+export function escolherComunidade(url: string, id: string) {
+  try {
+    const mapa = JSON.parse(localStorage.getItem(COMUNIDADE) ?? '{}');
+    localStorage.setItem(COMUNIDADE, JSON.stringify({ ...(mapa && typeof mapa === 'object' ? mapa : {}), [new URL(url).origin]: id }));
+  } catch {
+    localStorage.setItem(COMUNIDADE, JSON.stringify({ [new URL(url).origin]: id }));
+  }
+}
+/** Key of one square on the bar: (origin, community). */
+export const chaveServidor = (url: string, comunidade?: string | null) => (comunidade ? `${url}#${comunidade}` : url);
+
+/**
+ * Web push click (app/web-public/sw.js): `/app/#servidor=ID` (and `#bora&servidor=ID`) opens that
+ * community of this origin. Read once, then gone from the address bar.
+ */
+export function comunidadeDoEndereco(): string | null {
+  const id = new URLSearchParams(location.hash.slice(1)).get('servidor');
+  if (!id || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) return null;
+  history.replaceState(null, '', location.pathname + location.search);
+  return id;
+}
 
 export function lerServidores(): ServidorSalvo[] {
   try {
     const v = JSON.parse(localStorage.getItem(CHAVE) ?? '[]');
-    return Array.isArray(v) ? v.filter((s) => typeof s?.url === 'string' && typeof s?.nome === 'string') : [];
+    return Array.isArray(v) ? v.filter((s) => typeof s?.url === 'string' && typeof s?.nome === 'string')
+      .map((s) => (Array.isArray(s.comunidades) ? { ...s, comunidades: s.comunidades.filter((c: { id?: unknown; nome?: unknown }) => typeof c?.id === 'string' && typeof c?.nome === 'string') } : { url: s.url, nome: s.nome })) : [];
   } catch {
     return [];
   }

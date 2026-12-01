@@ -3,8 +3,11 @@ import { isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { demoScreen, store } from './lib/config';
 import { SERVIDORES_DEMO, comServidoresDemo, modoFalso, servidorFalso } from './lib/falso';
-import { ApiError, aoPerderSessao, ehConvidado, servidorReal, type Pessoa, type Sala, type Servidor, type Usuario } from './lib/servidor';
-import { codigoRecuperacao, escolherServidor, esquecerServidor, iniciaisServidor, lerServidores, mesmaOrigem, ouvirDeepLinks, salvarServidor, servidorAtual } from './lib/servidores';
+import { ApiError, aoPerderSessao, ehConvidado, servidorReal, type Comunidade, type Escopo, type Pessoa, type Sala, type Servidor, type Usuario } from './lib/servidor';
+import {
+  chaveServidor, codigoRecuperacao, comunidadeAtual, escolherComunidade, escolherServidor, esquecerServidor, iniciaisServidor, lerServidores, mesmaOrigem,
+  ouvirDeepLinks, salvarServidor, servidorAtual, type ServidorSalvo,
+} from './lib/servidores';
 import { naWeb, temNucleo, useCompacto } from './lib/ambiente';
 import { Recuperar } from './screens/entrada/Recuperar';
 import type { LinkConvite } from './lib/convite';
@@ -53,10 +56,12 @@ export function App() {
   const [falso] = useState(modoFalso);
   // Fake mode: one fake server per address (multi-server demo), like one porteiro per instance.
   const falsos = useRef(new Map<string, Servidor>());
-  const servidorDe = useCallback((url: string) => {
-    if (!falso) return servidorReal(url);
-    const s = falsos.current.get(url) ?? servidorFalso(url);
-    falsos.current.set(url, s);
+  // Phase 2: one client per (origin, community); the session stays per origin.
+  const servidorDe = useCallback((url: string, escopo?: Escopo) => {
+    if (!falso) return servidorReal(url, escopo);
+    const chave = chaveServidor(url, escopo?.id);
+    const s = falsos.current.get(chave) ?? servidorFalso(url, escopo);
+    falsos.current.set(chave, s);
     return s;
   }, [falso]);
   const [fake] = useState(() => (falso ? servidorDe('https://galera.exemplo') : null));
@@ -65,6 +70,8 @@ export function App() {
   const [srv, setSrv] = useState<Servidor | null>(null);
   const [nomeServidor, setNomeServidor] = useState('');
   const [membrosConvidam, setMembrosConvidam] = useState(false);
+  /** Communities of the open origin (phase 2); null on an older instance. */
+  const [comunidades, setComunidades] = useState<Comunidade[] | null>(null);
   const [eu, setEu] = useState<Usuario | null>(null);
   const [salas, setSalas] = useState<Sala[]>([]);
   const [pessoas, setPessoas] = useState<Pessoa[]>([]);
@@ -106,28 +113,53 @@ export function App() {
   const bora = useBoras(estado.fase === 'pronto' ? srv : null, eu?.id ?? null, pessoas, (id) => salas.find((s) => s.id === id)?.nome ?? null, visivel);
   const visiveis = salasVisiveis(salas, salaAtual);
 
-  /** `entrarEm`: the invite's room right after accepting it; 'primeira' for a guest invite without one. */
-  const carregar = useCallback(async (s: Servidor, entrarEm?: string | 'primeira') => {
+  // Only the latest load may write: a slow answer from the community left behind is dropped (phase 2, item 4).
+  const geracao = useRef(0);
+  /**
+   * `entrarEm`: the invite's room right after accepting it; 'primeira' for a guest invite without one.
+   * `comunidade`: on a phase 2 instance, the community to open (else the last one on this origin, else the default).
+   */
+  const carregar = useCallback(async (s0: Servidor, entrarEm?: string | 'primeira', comunidade?: string | null) => {
+    const minha = ++geracao.current;
     try {
+      const info = await s0.info().catch(() => null);
+      let s = s0;
+      let lista: Comunidade[] | null = null;
+      if (info?.comunidades) {
+        lista = await s0.comunidades();
+        const quero = comunidade ?? comunidadeAtual(s0.url);
+        const escolhida = lista.find((c) => c.id === quero) ?? lista.find((c) => c.padrao) ?? lista[0];
+        if (!escolhida) {
+          if (minha === geracao.current) setEstado({ fase: 'erro', mensagem: 'Você não está em nenhuma comunidade deste servidor. Peça um convite novo.' });
+          return;
+        }
+        s = servidorDe(s0.url, { id: escolhida.id, padrao: escolhida.padrao });
+      }
+      const com = lista?.find((c) => c.id === s.escopo?.id);
       // Presence comes from LiveKit; if it is down the rest of the app still opens.
-      const [u, ss, ps, info] = await Promise.all([s.eu(), s.salas(), s.pessoas().catch(() => []), s.info().catch(() => null)]);
+      const [u, ss, ps, det] = await Promise.all([s.eu(), s.salas(), s.pessoas().catch(() => []), com ? s.configComunidade().catch(() => com) : null]);
+      if (minha !== geracao.current) return;
       setSrv(s);
-      setEu(u);
+      // /api/eu carries the default community's role: here the role is this community's.
+      setEu(com ? { ...u, papel: com.papel, convidadoAte: com.convidadoAte } : u);
       setSalas(ss);
       setPessoas(ps);
-      const nome = info?.nome ?? new URL(s.url).host;
-      setNomeServidor(nome);
-      setMembrosConvidam(!!info?.membrosConvidam);
+      setComunidades(lista);
+      const nomeInstancia = info?.nome ?? new URL(s.url).host;
+      setNomeServidor(com?.nome ?? nomeInstancia);
+      setMembrosConvidam(det ? !!det.membrosConvidam : !!info?.membrosConvidam);
       const primeira = [...ss].sort((a, b) => a.ordem - b.ordem)[0]?.id;
       const destino = entrarEm === 'primeira' ? primeira : entrarEm && ss.some((x) => x.id === entrarEm) ? entrarEm : undefined;
       if (destino) escolherSala(destino);
-      if (!fake) salvarServidor({ url: s.url, nome });
+      if (com) escolherComunidade(s.url, com.id);
+      if (!fake) salvarServidor({ url: s.url, nome: nomeInstancia, ...(lista ? { comunidades: lista.map(({ id, nome, padrao }) => ({ id, nome, padrao })) } : {}) });
       setEstado({ fase: 'pronto' });
     } catch (e) {
+      if (minha !== geracao.current) return;
       if (e instanceof ApiError && e.status === 401) setEstado({ fase: 'entrada' });
       else setEstado({ fase: 'erro', mensagem: e instanceof Error ? e.message : String(e) });
     }
-  }, [fake, escolherSala]);
+  }, [fake, escolherSala, servidorDe]);
 
   const iniciar = useCallback(async () => {
     setEstado({ fase: 'carregando' });
@@ -278,7 +310,7 @@ export function App() {
     tipo: 'aviso',
     texto: `${c.de} te cutucou em ${c.servidor.nome}${c.recado.trim() ? `: “${c.recado.trim()}”` : '.'}`,
     acoes: [
-      { rotulo: `Ir para ${c.servidor.nome}`, principal: true, onClick: () => { setAviso(null); pedirTroca(c.servidor.url); } },
+      { rotulo: `Ir para ${c.servidor.nome}`, principal: true, onClick: () => { setAviso(null); pedirTroca(c.servidor.url, c.servidor.comunidade); } },
       { rotulo: 'Fechar', onClick: () => setAviso(null) },
     ],
   });
@@ -286,11 +318,11 @@ export function App() {
   // Other saved servers, watched in the background on the desktop (multi-server item 4).
   const [estadoVigia, setEstadoVigia] = useState<Map<string, EstadoServidor>>(new Map());
   const vigia = useRef<ReturnType<typeof criarVigia> | null>(null);
-  const salvosRef = useRef<{ url: string; nome: string }[]>([]);
+  const vigiadosRef = useRef<ItemServidor[]>([]);
   useEffect(() => {
-    if (estado.fase !== 'pronto' || !srv || !(isTauri() || falso)) return;
-    const aberto = srv.url;
-    const v = criarVigia(() => salvosRef.current.filter((x) => !mesmaOrigem(x.url, aberto)), servidorDe, {
+    // The web app watches only the other communities of its own origin (the bar lists nothing else there).
+    if (estado.fase !== 'pronto' || !srv || !(isTauri() || falso || naWeb())) return;
+    const v = criarVigia(() => vigiadosRef.current.filter((x) => !x.atual), servidorDe, {
       aoCutucada: (c) => receberCutucada(c, { silenciado: somSilenciado() }),
       aoBora: (b, autor, s) => avisarBora(b, autor, null, s.nome),
       aoEntrouCall: (p, s) => {
@@ -304,23 +336,24 @@ export function App() {
   }, [estado.fase, srv, falso, servidorDe]);
 
   /** Switching server leaves the call (Filippe's choice for phase 1): ask first when in one. */
-  function pedirTroca(url: string) {
-    if (!salaRef.current) return trocarServidor(url);
+  function pedirTroca(url: string, comunidade?: string) {
+    if (!salaRef.current) return trocarServidor(url, comunidade);
     const nomeSala = salas.find((s) => s.id === salaRef.current)?.nome ?? 'uma sala';
     setAviso({
       tipo: 'aviso',
       texto: `Você está na voz em ${nomeSala}, no servidor ${nomeServidor}. Trocar de servidor sai da voz.`,
       acoes: [
-        { rotulo: 'Trocar e sair da voz', principal: true, onClick: () => { setAviso(null); trocarServidor(url); } },
+        { rotulo: 'Trocar e sair da voz', principal: true, onClick: () => { setAviso(null); trocarServidor(url, comunidade); } },
         { rotulo: 'Ficar', onClick: () => setAviso(null) },
       ],
     });
   }
 
-  function trocarServidor(url: string) {
+  function trocarServidor(url: string, comunidade?: string) {
     if (falso) urlFalsa.current = url;
-    vigia.current?.limpar(url);
+    vigia.current?.limpar(chaveServidor(url, comunidade));
     escolherServidor(url);
+    if (comunidade) escolherComunidade(url, comunidade);
     setSala(null);
     setOverlay(null);
     void iniciar();
@@ -442,12 +475,18 @@ export function App() {
 
   const casca = !compacto;
   // Saved servers for the bar; the open one first if it is not saved yet (demo, or before salvarServidor).
-  const salvos = falso ? [{ url: 'https://galera.exemplo', nome: 'Galera' }, ...(comServidoresDemo() ? SERVIDORES_DEMO : [])] : lerServidores();
-  const itensServidor: ItemServidor[] = srv ? [
-    ...(salvos.some((x) => mesmaOrigem(x.url, srv.url)) ? [] : [{ url: srv.url, nome: nomeServidor || new URL(srv.url).host }]),
-    ...(naWeb() ? [] : salvos),
-  ].filter((x) => !naWeb() || mesmaOrigem(x.url, srv.url)).map((x) => ({ ...x, ...estadoVigia.get(x.url), atual: mesmaOrigem(x.url, srv.url) })) : [];
-  salvosRef.current = salvos;
+  const salvos: ServidorSalvo[] = falso ? [{ url: 'https://galera.exemplo', nome: 'Galera' }, ...(comServidoresDemo() ? SERVIDORES_DEMO : [])] : lerServidores();
+  // The web app belongs to its own origin; the open origin uses the fresh community list.
+  const origens: ServidorSalvo[] = srv ? (naWeb() ? [{ url: srv.url, nome: nomeServidor }]
+    : [...(salvos.some((x) => mesmaOrigem(x.url, srv.url)) ? [] : [{ url: srv.url, nome: nomeServidor || new URL(srv.url).host }]), ...salvos]) : [];
+  const itensServidor: ItemServidor[] = srv ? origens.flatMap((x): Omit<ItemServidor, 'atual'>[] => {
+    const lista = mesmaOrigem(x.url, srv.url) ? comunidades ?? undefined : x.comunidades;
+    return lista?.length ? lista.map((c) => ({ url: x.url, nome: c.nome, comunidade: c.id, padrao: c.padrao })) : [{ url: x.url, nome: x.nome }];
+  }).map((x) => ({
+    ...x, ...estadoVigia.get(chaveServidor(x.url, x.comunidade)),
+    atual: mesmaOrigem(x.url, srv.url) && (x.comunidade ?? null) === (srv.escopo?.id ?? null),
+  })) : [];
+  vigiadosRef.current = itensServidor;
   const telaPrincipal = (
     <>
         {comSala && srv && eu && !sala && (
@@ -537,10 +576,10 @@ export function App() {
               <div className="barra">Servidores<button type="button" className="btn btn-fant btn-icone ml-auto text-superficie" aria-label="Fechar" autoFocus onClick={() => setListaServidores(false)}>✕</button></div>
               <ul className="m-0 flex list-none flex-col overflow-y-auto p-0">
                 {itensServidor.map((x) => (
-                  <li key={x.url} className="border-t border-borda first:border-t-0">
-                    <button type="button" aria-current={x.atual ? 'true' : undefined} onClick={() => { setListaServidores(false); if (!x.atual) pedirTroca(x.url); }}
+                  <li key={chaveServidor(x.url, x.comunidade)} className="border-t border-borda first:border-t-0">
+                    <button type="button" aria-current={x.atual ? 'true' : undefined} onClick={() => { setListaServidores(false); if (!x.atual) pedirTroca(x.url, x.comunidade); }}
                       className={`flex min-h-14 w-full items-center gap-3 border-0 px-3 text-left ${x.atual ? 'bg-superficie-alta' : 'bg-transparent'}`}>
-                      <span aria-hidden="true" className={`grid size-10 shrink-0 place-items-center border border-texto font-display text-[15px] text-[#111] ${x.atual ? 'outline-2 outline-offset-2 outline-texto' : ''}`} style={{ background: corDe(x.url) }}>{iniciaisServidor(x.nome)}</span>
+                      <span aria-hidden="true" className={`grid size-10 shrink-0 place-items-center border border-texto font-display text-[15px] text-[#111] ${x.atual ? 'outline-2 outline-offset-2 outline-texto' : ''}`} style={{ background: corDe(chaveServidor(x.url, x.comunidade)) }}>{iniciaisServidor(x.nome)}</span>
                       <b className="min-w-0 flex-1 truncate">{x.nome}</b>
                       <span className="text-[13px] text-texto-fraco">{x.atual ? 'aberto' : ''}</span>
                     </button>

@@ -14,8 +14,22 @@ test('the server bar marks the open server, says what is going on elsewhere, and
   render(<BarraServidores servidores={servidores} web={false} onTrocar={onTrocar} onAdicionar={vi.fn()} onAjuda={vi.fn()} />);
   expect(screen.getByRole('button', { name: 'Galera, aberto' })).toHaveAttribute('aria-current', 'true');
   await userEvent.click(screen.getByRole('button', { name: 'Fivestack, tem gente em call, 2 avisos' }));
-  expect(onTrocar).toHaveBeenCalledWith('https://fivestack.exemplo');
+  expect(onTrocar).toHaveBeenCalledWith('https://fivestack.exemplo', undefined);
   expect(screen.getByRole('button', { name: 'Entrar em outro servidor' })).toBeInTheDocument();
+});
+
+test('phase 2: one square per community of the same origin, switching by (origin, community)', async () => {
+  const onTrocar = vi.fn();
+  render(<BarraServidores web={false} onTrocar={onTrocar} onAdicionar={vi.fn()} onAjuda={vi.fn()} servidores={[
+    { url: 'https://galera.exemplo', nome: 'Galera', comunidade: 'galera', padrao: true, atual: true },
+    { url: 'https://galera.exemplo', nome: 'CS da firma', comunidade: 'cs', atual: false },
+    { url: 'https://antigo.exemplo', nome: 'Antigo', atual: false },
+  ]} />);
+  expect(screen.getByRole('button', { name: 'Galera, aberto' })).toHaveAttribute('aria-current', 'true');
+  await userEvent.click(screen.getByRole('button', { name: 'CS da firma' }));
+  expect(onTrocar).toHaveBeenCalledWith('https://galera.exemplo', 'cs');
+  await userEvent.click(screen.getByRole('button', { name: 'Antigo' }));
+  expect(onTrocar).toHaveBeenLastCalledWith('https://antigo.exemplo', undefined);
 });
 
 test('the web bar has no +: the web app belongs to its own server', () => {

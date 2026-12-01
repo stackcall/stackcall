@@ -13,3 +13,17 @@ test('server initials', async () => {
   expect(iniciaisServidor('Fivestack CS')).toBe('FC');
   expect(iniciaisServidor('cs')).toBe('CS');
 });
+
+test('phase 2: the community opened last is kept per origin, and a push link opens one community', async () => {
+  const { comunidadeAtual, escolherComunidade, comunidadeDoEndereco, chaveServidor } = await import('./servidores');
+  escolherComunidade('https://galera.exemplo/', 'cs');
+  escolherComunidade('https://outra.exemplo', 'x');
+  expect(comunidadeAtual('https://galera.exemplo')).toBe('cs');
+  expect(comunidadeAtual('https://nova.exemplo')).toBeNull();
+  expect(chaveServidor('https://galera.exemplo', 'cs')).not.toBe(chaveServidor('https://galera.exemplo'));
+  history.replaceState(null, '', '/app/#bora&servidor=cs-1');
+  expect(comunidadeDoEndereco()).toBe('cs-1');
+  expect(location.hash).toBe('');
+  history.replaceState(null, '', '/app/#servidor=../x');
+  expect(comunidadeDoEndereco()).toBeNull();
+});
