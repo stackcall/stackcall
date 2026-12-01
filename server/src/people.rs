@@ -160,7 +160,7 @@ async fn change_friend(
             return Err(StatusCode::NOT_FOUND);
         }
         let sql = if add {
-            "INSERT INTO amizades VALUES (?1, ?2, unixepoch()) ON CONFLICT DO NOTHING"
+            "INSERT INTO amizades (usuario_id, amigo_id, criado_em) VALUES (?1, ?2, unixepoch()) ON CONFLICT DO NOTHING"
         } else {
             "DELETE FROM amizades WHERE usuario_id = ?1 AND amigo_id = ?2"
         };

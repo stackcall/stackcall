@@ -332,15 +332,19 @@ pub(crate) fn transfer_owner(conn: &mut Connection, user: &str) -> Result<(), St
     }
     let former: String = tx
         .query_row(
-            "UPDATE usuarios SET papel = 'membro' WHERE papel = 'dono' RETURNING id",
+            "UPDATE usuarios SET papel = 'membro', papel_instancia = 'conta'
+             WHERE papel_instancia = 'dono' RETURNING id",
             [],
             |row| row.get(0),
         )
         .optional()
         .map_err(db::internal)?
         .ok_or(StatusCode::CONFLICT)?;
-    tx.execute("UPDATE usuarios SET papel = 'dono' WHERE id = ?1", [user])
-        .map_err(db::internal)?;
+    tx.execute(
+        "UPDATE usuarios SET papel = 'dono', papel_instancia = 'dono' WHERE id = ?1",
+        [user],
+    )
+    .map_err(db::internal)?;
     tx.execute("DELETE FROM recuperacoes WHERE criado_por = ?1", [former])
         .map_err(db::internal)?;
     tx.commit().map_err(db::internal)

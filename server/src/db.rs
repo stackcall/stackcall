@@ -21,6 +21,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/013.sql"),
     include_str!("../migrations/014.sql"),
     include_str!("../migrations/015.sql"),
+    include_str!("../migrations/016.sql"),
 ];
 
 pub fn open(path: impl AsRef<Path>) -> rusqlite::Result<Connection> {
@@ -42,7 +43,17 @@ fn migrate(db: &mut Connection) -> rusqlite::Result<()> {
     for migration in pending {
         tx.execute_batch(migration)?;
     }
-    tx.pragma_update(None, "user_version", MIGRATIONS.len())?;
+    if !pending.is_empty() {
+        let broken: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_foreign_key_check)",
+            [],
+            |row| row.get(0),
+        )?;
+        if broken {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        tx.pragma_update(None, "user_version", MIGRATIONS.len())?;
+    }
     tx.commit()
 }
 
@@ -52,7 +63,7 @@ pub fn internal(_: impl std::fmt::Debug) -> StatusCode {
 
 pub fn queue_livekit_disconnect(conn: &Connection, user_id: &str) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO livekit_desconexoes (usuario_id) VALUES (?1) ON CONFLICT(usuario_id) DO NOTHING",
+        "INSERT INTO livekit_desconexoes (usuario_id) VALUES (?1) ON CONFLICT(servidor_id, usuario_id) DO NOTHING",
         [user_id],
     )?;
     Ok(())
@@ -75,26 +86,17 @@ pub fn settings(
     name: Option<&str>,
     members: Option<&str>,
 ) -> rusqlite::Result<(String, bool)> {
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    for (key, value, default) in [
-        ("nome", name, "Stackcall"),
-        ("membros_convidam", members, "false"),
-    ] {
-        tx.execute(
-            "INSERT INTO config (chave, valor) VALUES (?1, COALESCE(?2, ?3))
-             ON CONFLICT(chave) DO UPDATE SET valor = ?2 WHERE ?2 IS NOT NULL",
-            rusqlite::params![key, value, default],
-        )?;
-    }
-    let (name, members) = tx.query_row(
-        "SELECT (SELECT valor FROM config WHERE chave = 'nome'),
-                (SELECT valor FROM config WHERE chave = 'membros_convidam') = 'true'",
-        [],
+    conn.query_row(
+        "UPDATE servidores
+         SET nome = COALESCE(?1, nome), membros_convidam = COALESCE(?2 = 'true', membros_convidam)
+         WHERE padrao = 1 RETURNING nome, membros_convidam",
+        rusqlite::params![name, members],
         |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    tx.commit()?;
-    Ok((name, members))
+    )
 }
+
+#[cfg(test)]
+mod migration_tests;
 
 #[cfg(test)]
 mod tests {
