@@ -34,6 +34,7 @@ import { Cutucar } from './Cutucar';
 import { MenuPessoa } from './MenuPessoa';
 import { navegarMenu, Popover, type Ancora } from './Popover';
 import { PainelDiagnostico } from './Diagnostico';
+import { alertaDetalhes, rotulosDetalhes, textoDetalhes } from '../../lib/detalhesImagem';
 
 /**
  * The room (0.5 interface, docs/design/v05-interface.md section 4 and docs/design/v05/index.html).
@@ -600,12 +601,14 @@ async function toggleFullscreen(el: HTMLElement, video?: HTMLVideoElement | null
 
 const ZOOMS = [1, 1.25, 1.5, 2, 2.5, 3];
 /** The pointer is on the video, not on a stage control (zoom, quality, full screen, screen picker). */
-const naTela = (e: React.SyntheticEvent) => !(e.target as Element).closest?.('button, [role="toolbar"]');
+const naTela = (e: React.SyntheticEvent) => !(e.target as Element).closest?.('button, [role="toolbar"], [data-painel]');
 
 /** Stage controls: quality, zoom, floating window, full screen. They show on hover or focus. */
-function ControlesTela({ model, stream, videoRef, alvo, zoom, setZoom, mini = false, compacto = false }: {
+function ControlesTela({ model, stream, videoRef, alvo, zoom, setZoom, mini = false, compacto = false, detalhes, onDetalhes }: {
   model: RoomModel & RoomActions; stream: Stream; videoRef: React.RefObject<HTMLVideoElement | null>; alvo: React.RefObject<HTMLDivElement | null>;
   zoom: number; setZoom(z: number): void; mini?: boolean; compacto?: boolean;
+  /** "Detalhes da imagem" panel, for a viewer of a remote screen (stage only). */
+  detalhes?: boolean; onDetalhes?(): void;
 }) {
   const q = model.qualidade?.[stream.owner.id] ?? 'original';
   const local = stream.owner.isLocal;
@@ -641,6 +644,10 @@ function ControlesTela({ model, stream, videoRef, alvo, zoom, setZoom, mini = fa
       )}
       {stream.track && (
         <>
+          {onDetalhes && !local && (
+            <button type="button" className={`${ctrl} font-mono text-[12px] font-bold`} aria-label="Detalhes da imagem" title="Detalhes da imagem (tecla I)"
+              aria-pressed={!!detalhes} onClick={onDetalhes}>i</button>
+          )}
           {document.pictureInPictureEnabled && (
             <button type="button" className={ctrl} aria-label="Janela flutuante" title="Janela flutuante" onClick={() => void pip()}><Icone nome="pip" tamanho={16} /></button>
           )}
@@ -686,6 +693,7 @@ export function Palco({ model, stage, reconexao, jogo, onPick, onRetry, compacto
   const ref = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [zoom, setZoom] = useState(1);
+  const [detalhes, setDetalhes] = useState(false);
   const [arraste, setArraste] = useState({ x: 0, y: 0 });
   const inicio = useRef<{ x: number; y: number; ax: number; ay: number } | null>(null);
   useEffect(() => {
@@ -698,7 +706,7 @@ export function Palco({ model, stage, reconexao, jogo, onPick, onRetry, compacto
   useEffect(() => {
     if (zoom === 1) setArraste({ x: 0, y: 0 });
   }, [zoom]);
-  useEffect(() => setZoom(1), [stage?.owner.id]);
+  useEffect(() => { setZoom(1); setDetalhes(false); }, [stage?.owner.id]);
 
   if (model.state === 'error') {
     const proxima = RECUO_MS[reconexao.falhas] / 1000;
@@ -761,7 +769,8 @@ export function Palco({ model, stage, reconexao, jogo, onPick, onRetry, compacto
         <span className="ml-auto truncate font-medium normal-case">{[numeros, `${stage.watchers} assistindo`].filter(Boolean).join(' · ')}</span>
       </div>
       <div tabIndex={stage.track ? 0 : -1} aria-label={`Tela de ${nome}`} className="group relative min-h-0 flex-1 overflow-hidden bg-palco outline-none"
-        onWheel={roda} onDoubleClick={(e) => naTela(e) && stage.track && ref.current && void toggleFullscreen(ref.current, videoRef.current)}
+        onWheel={roda} onKeyDown={(e) => { if (e.key.toLowerCase() === 'i' && !e.ctrlKey && !e.metaKey && !e.altKey && stage.track && !stage.owner.isLocal && naTela(e)) setDetalhes((v) => !v); }}
+        onDoubleClick={(e) => naTela(e) && stage.track && ref.current && void toggleFullscreen(ref.current, videoRef.current)}
         // Capture only on the video: WebView2 sends the click to the capturing element, so a captured button never fired.
         onPointerDown={(e) => { if (zoom > 1 && e.button === 0 && naTela(e)) { inicio.current = { x: e.clientX, y: e.clientY, ax: arraste.x, ay: arraste.y }; e.currentTarget.setPointerCapture?.(e.pointerId); } }}
         onPointerMove={(e) => { const i = inicio.current; if (i) setArraste({ x: i.ax + e.clientX - i.x, y: i.ay + e.clientY - i.y }); }}
@@ -810,8 +819,10 @@ export function Palco({ model, stage, reconexao, jogo, onPick, onRetry, compacto
         )}
         {/* Before Assistir there is nothing to control, and a toolbar there covered the button on phones. */}
         {(stage.watching || stage.track) && (
-          <ControlesTela model={model} stream={stage} videoRef={videoRef} alvo={ref} zoom={zoom} setZoom={setZoom} compacto={compacto} />
+          <ControlesTela model={model} stream={stage} videoRef={videoRef} alvo={ref} zoom={zoom} setZoom={setZoom} compacto={compacto}
+            detalhes={detalhes} onDetalhes={() => setDetalhes((v) => !v)} />
         )}
+        {detalhes && stage.track && !stage.owner.isLocal && <PainelDetalhes model={model} nome={nome} onFechar={() => setDetalhes(false)} />}
         {!compacto && <SeloLeve model={model} stream={stage} className="top-3 left-3" />}
         <div className="absolute top-3 right-3 z-10 flex flex-wrap justify-end gap-2">
           {model.streams.length > 1 && model.streams.map((x) => (
@@ -822,6 +833,62 @@ export function Palco({ model, stage, reconexao, jogo, onPick, onRetry, compacto
         </div>
       </div>
     </div>
+  );
+}
+
+/** Viewer-side proof when a screen stutters: who decodes it here, dropped frames, freezes and loss, every 2 s. */
+function PainelDetalhes({ model, nome, onFechar }: { model: RoomModel; nome: string; onFechar(): void }) {
+  const d = model.detalhesImagem;
+  const [copia, setCopia] = useState<'' | 'copiado' | 'manual'>('');
+  const texto = useRef<HTMLTextAreaElement>(null);
+  const alerta = d && alertaDetalhes(d);
+  async function copiar() {
+    if (!d) return;
+    try {
+      await navigator.clipboard.writeText(textoDetalhes(d, nome));
+      setCopia('copiado');
+    } catch {
+      setCopia('manual'); // the text below is selected: Ctrl+C
+      requestAnimationFrame(() => texto.current?.select());
+    }
+  }
+  return (
+    <section data-painel aria-label="Detalhes da imagem" onKeyDown={(e) => e.key === 'Escape' && onFechar()}
+      className="absolute top-3 left-3 z-20 flex max-h-[calc(100%-76px)] w-[340px] max-w-[calc(100%-24px)] flex-col border border-sobre-palco-forte bg-palco text-sobre-palco-forte">
+      <div className="flex min-h-9 items-center gap-2 border-b border-borda-palco pl-3 font-mono text-[12px] font-bold uppercase">
+        Detalhes da imagem
+        <button type="button" className="ml-auto inline-flex size-9 items-center justify-center border-0 bg-transparent text-sobre-palco-forte" aria-label="Fechar detalhes" onClick={onFechar}>
+          <Icone nome="fechar" tamanho={16} />
+        </button>
+      </div>
+      <div className="flex min-h-0 flex-col gap-3 overflow-y-auto p-3">
+        {!d ? (
+          <p role="status" className="m-0 text-[13px] text-sobre-palco">Medindo a imagem recebida…</p>
+        ) : (
+          <>
+            {alerta && <p role="alert" className="m-0 border border-sobre-palco-forte px-2 py-1.5 text-[14px] font-bold">{alerta}</p>}
+            <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]">
+              {rotulosDetalhes(d).map(([r, v]) => (
+                <div key={r} className="contents">
+                  <dt className="text-sobre-palco">{r}</dt>
+                  <dd className="m-0 text-right font-mono tabular-nums break-all">{v}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" className="btn btn-sm" onClick={() => void copiar()}>Copiar detalhes</button>
+              {copia === 'copiado' && <span role="status" className="text-[13px]">Copiado. Cole no chat.</span>}
+            </div>
+            {copia === 'manual' && (
+              <>
+                <p role="alert" className="m-0 text-[13px]">Não deu para copiar sozinho. O texto abaixo está selecionado: copie com Ctrl+C.</p>
+                <textarea ref={texto} readOnly className="campo min-h-[120px] font-mono text-[12px]" value={textoDetalhes(d, nome)} aria-label="Detalhes em texto puro" />
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </section>
   );
 }
 

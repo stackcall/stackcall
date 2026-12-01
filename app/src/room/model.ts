@@ -1,3 +1,4 @@
+import type { DetalhesImagem } from '../lib/detalhesImagem';
 import type { AmostraDiagnostico } from '../lib/diagnostico';
 import type { Codec, Preset, PresetCard } from '../lib/presets';
 import type { CaptureSource } from '../lib/sidecar';
@@ -70,6 +71,8 @@ export type RoomModel = {
   /** Round trip to the media server in ms (ICE candidate pair), null until measured. */
   ping: number | null;
   stageStats: StreamStats | null;
+  /** "Detalhes da imagem": decoder, dropped frames and loss of the watched screen, every 2 s. */
+  detalhesImagem?: DetalhesImagem | null;
   /** 0.5 "Quem recebe você" (remote people only). */
   receptores?: Receptor[];
   /** 0.5 bad internet mode: no incoming video, voice first. */
