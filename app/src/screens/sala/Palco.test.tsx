@@ -78,3 +78,19 @@ test('stream started minimized: the notice takes the place of "Abrindo a imagem"
   render(<Palco model={model()} stage={semImagem} reconexao={{ falhas: 0, esgotou: false }} onPick={vi.fn()} onRetry={vi.fn()} compacto />);
   expect(screen.getByText('Rafa saiu do jogo, volta já')).toBeInTheDocument();
 });
+
+test('Detalhes da imagem: the i button or key opens the viewer panel with the warning', async () => {
+  const detalhesImagem = {
+    codec: 'AV1', decodificador: 'libdav1d', placa: false, largura: 1920, altura: 1080, fps: 40, quadrosPerdidos: 12, quadrosDecodificados: 988,
+    travadas: 2, travadasS: 1.5, pacotesPerdidos: 0, pacotesRecebidos: 100, jitterMs: 8, mbps: 7.5, bytes: 0, at: 0,
+  };
+  montar(model({ detalhesImagem }));
+  expect(screen.queryByRole('region', { name: 'Detalhes da imagem' })).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: 'Detalhes da imagem' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('decodificando no processador');
+  expect(screen.getByText('processador')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Fechar detalhes' }));
+  expect(screen.queryByRole('region', { name: 'Detalhes da imagem' })).toBeNull();
+  fireEvent.keyDown(screen.getByLabelText('Tela de Rafa'), { key: 'i' });
+  expect(screen.getByRole('region', { name: 'Detalhes da imagem' })).toBeInTheDocument();
+});

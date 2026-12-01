@@ -46,6 +46,10 @@ export function useDemoRoom(room: string, me: { id: string; name: string }): Roo
   return {
     room, state: 'connected', people, chat, micOn, deafened, cameraOn: false, ping: 142,
     stageStats: empty || !streams.some((s) => s.watching) ? null : { height: 1080, fps: 60, codec: 'AV1', mbps: 4.2 },
+    detalhesImagem: empty || !streams.some((s) => s.watching) ? null : {
+      codec: 'AV1', decodificador: 'libdav1d', placa: false, largura: 1920, altura: 1080, fps: 41, quadrosPerdidos: 212, quadrosDecodificados: 4810,
+      travadas: 6, travadasS: 4.8, pacotesPerdidos: 3, pacotesRecebidos: 41020, jitterMs: 9, mbps: 7.9, bytes: 0, at: 0,
+    },
     streams,
     receptores: empty ? [] : [
       { id: 'rafa', nome: 'Rafa', voz: true, tela: false },

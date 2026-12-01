@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { lerDetalhes, type DetalhesImagem } from '../lib/detalhesImagem';
 import { SEM_RESPOSTA, textoMotivo, type AmostraDiagnostico } from '../lib/diagnostico';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -73,6 +74,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
   const ativa = useInterfaceAtiva();
   const [ping, setPing] = useState<number | null>(null);
   const [stageStats, setStageStats] = useState<StreamStats | null>(null);
+  const [detalhesImagem, setDetalhesImagem] = useState<DetalhesImagem | null>(null);
   const [deafened, setDeafened] = useState(false);
   const [micVersao, setMicVersao] = useState(0);
   const deafRef = useRef(false);
@@ -597,6 +599,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
 
     // Real ping and stage numbers from WebRTC stats every 2 s, only while someone can see them.
     let lastVideo: { bytes: number; at: number } | null = null;
+    let lastDetalhes: DetalhesImagem | null = null;
     // One line a minute in logs/assistir.log with what this viewer really received.
     let minuto: { dono: string; amostra: Amostra } | null = null;
     const registrarMinuto = async (owner: string, video: RTCStatsReport) => {
@@ -639,6 +642,8 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
       const next = report ? videoOf(report, lastVideo) : null;
       lastVideo = next ? { bytes: next.bytes, at: performance.now() } : null;
       setStageStats(next && { height: next.height, fps: next.fps, codec: next.codec, mbps: next.mbps });
+      lastDetalhes = report ? lerDetalhes(report, lastDetalhes, performance.now()) : null;
+      setDetalhesImagem(lastDetalhes);
       if (!owner) return;
       if (!videoPermitido() || telaMinimizada(owner)) {
         if (esperaRef.current !== null) esperaRef.current = performance.now();
@@ -959,7 +964,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
   };
 
   return {
-    room: roomId, state, error, autoRetry, people, streams, chat, deafened, micError, streamError, ping, stageStats,
+    room: roomId, state, error, autoRetry, people, streams, chat, deafened, micError, streamError, ping, stageStats, detalhesImagem,
     videoPaused: native.current?.paused,
     gameMinimized: native.current?.minimized,
     somJogoIndisponivel: native.current?.semSomJogo,
