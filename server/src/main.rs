@@ -246,8 +246,9 @@ async fn api_policy(
 async fn server_info(
     State(config): State<Arc<Config>>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
-    let (name, invites) = db::run(config.clone(), |conn| {
-        db::default_settings(conn).map_err(db::internal)
+    let (name, invites, default_id) = db::run(config.clone(), |conn| {
+        let (name, invites) = db::default_settings(conn).map_err(db::internal)?;
+        Ok((name, invites, communities::default_id(conn)?))
     })
     .await?;
     Ok(Json(json!({
@@ -255,6 +256,8 @@ async fn server_info(
         "versao": env!("CARGO_PKG_VERSION"),
         "versao_minima_app": MIN_APP_VERSION,
         "membros_convidam": invites,
+        "comunidades": true,
+        "servidor_padrao_id": default_id,
         "dorme": sleep::status(&config).await,
     })))
 }

@@ -214,33 +214,36 @@ async fn media(
     Path(file): Path<String>,
     request: Request,
 ) -> Result<Response, StatusCode> {
-    let user = if config.require_media_session {
-        let (mut parts, _) = request.into_parts();
-        Some(User::from_request_parts(&mut parts, &config).await?)
-    } else {
-        None
-    };
     let hash = file
         .strip_suffix(".webp")
         .filter(|hash| auth::is_hex(hash, 64))
         .ok_or(StatusCode::NOT_FOUND)?
         .to_owned();
-    let private = user.is_some();
-    let bytes: Vec<u8> = db::run(config, move |conn| {
-        if let Some(user) = user {
+    let (mut parts, _) = request.into_parts();
+    let user = User::from_request_parts(&mut parts, &config).await;
+    let require_media_session = config.require_media_session;
+    let (bytes, private): (Vec<u8>, bool) = db::run(config, move |conn| {
+        let has_multiple = conn.query_row("SELECT EXISTS(SELECT 1 FROM servidores WHERE NOT padrao)", [], |row| row.get::<_, bool>(0))
+            .map_err(db::internal)?;
+        let private = require_media_session || has_multiple;
+        let viewer = if private {
+            let user = user?;
             user.ensure_active(conn)?;
-        }
-        conn.query_row(
+            Some(user.id)
+        } else { None };
+        let bytes = conn.query_row(
             "SELECT webp FROM midias WHERE hash = ?1 AND (NOT ?2 OR EXISTS (
-            SELECT 1 FROM usuarios WHERE (avatar = ?1 OR banner = ?1) AND removido_em IS NULL
-            AND (convidado_ate IS NULL OR convidado_ate > unixepoch())
-        ))",
-            params![hash, private],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(db::internal)?
-        .ok_or(StatusCode::NOT_FOUND)
+              SELECT 1 FROM usuarios u WHERE (u.avatar = ?1 OR u.banner = ?1) AND u.removido_em IS NULL
+                AND (u.convidado_ate IS NULL OR u.convidado_ate > unixepoch())
+                AND (u.id = ?3 OR EXISTS (
+                    SELECT 1 FROM membros_ativos profile
+                    JOIN membros_ativos viewer ON profile.servidor_id = viewer.servidor_id
+                    WHERE profile.usuario_id = u.id AND viewer.usuario_id = ?3
+                ))
+            ))",
+            params![hash, private, viewer], |row| row.get(0),
+        ).optional().map_err(db::internal)?.ok_or(StatusCode::NOT_FOUND)?;
+        Ok((bytes, private))
     })
     .await?;
     Ok((

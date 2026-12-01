@@ -218,17 +218,6 @@ struct RoomPath {
     id: Option<String>,
 }
 
-fn membership_for(
-    conn: &rusqlite::Connection,
-    user: &User,
-    requested: Option<&str>,
-) -> Result<(String, communities::Membership), StatusCode> {
-    user.ensure_active(conn)?;
-    let server = communities::scope_id(conn, requested)?;
-    let membership = communities::membership(conn, &server, &user.id)?;
-    Ok((server, membership))
-}
-
 async fn list(
     State(config): State<Arc<Config>>,
     user: User,
@@ -250,7 +239,7 @@ async fn list_in(
     requested: Option<String>,
 ) -> Result<Json<Vec<Room>>, StatusCode> {
     let (server, rooms) = db::run(config.clone(), move |conn| {
-        let (server, _) = membership_for(conn, &user, requested.as_deref())?;
+        let (server, _) = communities::member_for(conn, &user, requested.as_deref())?;
         let mut query = conn
             .prepare("SELECT id, nome, ordem FROM salas WHERE servidor_id = ?1 ORDER BY ordem, id")
             .map_err(db::internal)?;
@@ -320,7 +309,7 @@ async fn create_in(
         let tx = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(db::internal)?;
-        let (server, membership) = membership_for(&tx, &user, requested.as_deref())?;
+        let (server, membership) = communities::member_for(&tx, &user, requested.as_deref())?;
         communities::manager(&membership.role)?;
         let room = tx
             .query_row(
@@ -354,7 +343,8 @@ async fn update(
         let tx = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(db::internal)?;
-        let (server, membership) = membership_for(&tx, &user, path.servidor_id.as_deref())?;
+        let (server, membership) =
+            communities::member_for(&tx, &user, path.servidor_id.as_deref())?;
         communities::manager(&membership.role)?;
         let room = tx
             .query_row(
@@ -384,7 +374,8 @@ async fn delete(
         let tx = conn
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(db::internal)?;
-        let (server, membership) = membership_for(&tx, &user, path.servidor_id.as_deref())?;
+        let (server, membership) =
+            communities::member_for(&tx, &user, path.servidor_id.as_deref())?;
         communities::manager(&membership.role)?;
         if tx
             .execute(
@@ -452,7 +443,7 @@ async fn issue_token(
     room: String,
 ) -> Result<Response, StatusCode> {
     let (user, server, room) = db::run(config.clone(), move |conn| {
-        let (server, _) = membership_for(conn, &user, requested.as_deref())?;
+        let (server, _) = communities::member_for(conn, &user, requested.as_deref())?;
         ensure_exists_in(conn, &room, Some(&server))?;
         Ok((user, server, room))
     })

@@ -1,21 +1,22 @@
 use crate::{
     Config,
     auth::{self, User},
-    db, push,
+    communities, db, push,
 };
 use axum::{
     Json, Router,
-    extract::State,
-    http::StatusCode,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 pub fn routes() -> Router<Arc<Config>> {
     Router::new()
         .route("/api/cutucar", post(create))
+        .route("/api/servidores/{servidor_id}/cutucar", post(create_scoped))
         .route("/api/eu/cutucadas", get(get_preference).put(set_preference))
 }
 
@@ -32,6 +33,7 @@ pub struct Poke {
     de: String,
     recado: String,
     criado_em: i64,
+    servidor_id: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -80,7 +82,29 @@ async fn set_preference(
 async fn create(
     State(config): State<Arc<Config>>,
     user: User,
+    headers: HeaderMap,
     Json(input): Json<PokeInput>,
+) -> Result<StatusCode, StatusCode> {
+    user.protect_write(&config, &headers)?;
+    create_in(config, user, None, input).await
+}
+
+async fn create_scoped(
+    State(config): State<Arc<Config>>,
+    user: User,
+    Path(server): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<PokeInput>,
+) -> Result<StatusCode, StatusCode> {
+    user.protect_write(&config, &headers)?;
+    create_in(config, user, Some(server), input).await
+}
+
+async fn create_in(
+    config: Arc<Config>,
+    user: User,
+    requested: Option<String>,
+    input: PokeInput,
 ) -> Result<StatusCode, StatusCode> {
     user.not_guest()?;
     if !auth::is_hex(&input.para, 32)
@@ -91,24 +115,16 @@ async fn create(
         return Err(StatusCode::BAD_REQUEST);
     }
     let notify_config = config.clone();
+    let notifier = user.id.clone();
     let recipient = input.para.clone();
     let note = input.recado.trim().to_owned();
-    let sender = db::run(config, move |conn| {
+    let (server, sender) = db::run(config, move |conn| {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db::internal)?;
-        user.current_role(&tx)?;
-        let accepts: bool = tx
-            .query_row(
-                "SELECT receber_cutucadas = 'todos' OR (receber_cutucadas = 'amigos' AND EXISTS (
-                SELECT 1 FROM amizades WHERE usuario_id = ?2 AND amigo_id = ?1
-             )) FROM usuarios WHERE id = ?2 AND id IN (SELECT usuario_id FROM membros_padrao)",
-                params![user.id, input.para],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(db::internal)?
-            .ok_or(StatusCode::NOT_FOUND)?;
+        let (server, _) = communities::member_for(&tx, &user, requested.as_deref())?;
+        let accepts = push::accepts_notice(&tx, &server, &user.id, &input.para)
+            .map_err(db::internal)?.ok_or(StatusCode::NOT_FOUND)?;
         if !accepts {
             return Err(StatusCode::FORBIDDEN);
         }
@@ -116,9 +132,9 @@ async fn create(
             .query_row("SELECT unixepoch('subsec')", [], |row| row.get(0))
             .map_err(db::internal)?;
         let (total, pair): (i64, i64) = tx.query_row(
-            "SELECT count(*), count(*) FILTER (WHERE destinatario_id = ?2 AND criado_em > ?3 - 30)
+            "SELECT count(*), count(*) FILTER (WHERE destinatario_id = ?2 AND criado_em > ?3 - 30 AND servidor_id = ?4)
              FROM cutucadas WHERE remetente_id = ?1 AND criado_em > ?3 - 60",
-            params![user.id, input.para, now], |row| Ok((row.get(0)?, row.get(1)?)),
+            params![user.id, input.para, now, server], |row| Ok((row.get(0)?, row.get(1)?)),
         ).map_err(db::internal)?;
         if total >= 10 || pair > 0 {
             return Err(StatusCode::TOO_MANY_REQUESTS);
@@ -126,9 +142,9 @@ async fn create(
         tx.execute("DELETE FROM cutucadas WHERE criado_em <= ?1 - 120", [now])
             .map_err(db::internal)?;
         tx.execute(
-            "INSERT INTO cutucadas (id, remetente_id, destinatario_id, recado, criado_em)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![auth::id(), user.id, input.para, input.recado.trim(), now],
+            "INSERT INTO cutucadas (id, remetente_id, destinatario_id, recado, criado_em, servidor_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![auth::id(), user.id, input.para, input.recado.trim(), now, server],
         )
         .map_err(db::internal)?;
         let sender: String = tx
@@ -139,11 +155,13 @@ async fn create(
             )
             .map_err(db::internal)?;
         tx.commit().map_err(db::internal)?;
-        Ok(sender)
+        Ok((server, sender))
     })
     .await?;
     push::notify(
         notify_config,
+        server,
+        notifier,
         vec![recipient],
         serde_json::json!({
             "tipo": "cutucada",
@@ -154,7 +172,7 @@ async fn create(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub fn take(conn: &mut Connection, recipient: &str) -> Result<Vec<Poke>, StatusCode> {
+pub fn take(conn: &mut Connection, server: &str, recipient: &str) -> Result<Vec<Poke>, StatusCode> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db::internal)?;
@@ -165,21 +183,23 @@ pub fn take(conn: &mut Connection, recipient: &str) -> Result<Vec<Poke>, StatusC
         let mut query = tx.prepare(
             "SELECT p.id, p.remetente_id, p.recado, CAST(p.criado_em AS INTEGER)
              FROM cutucadas p
-             JOIN usuarios sender ON sender.id = p.remetente_id AND sender.removido_em IS NULL
-             JOIN usuarios recipient ON recipient.id = p.destinatario_id AND recipient.removido_em IS NULL
-             WHERE p.destinatario_id = ?1 AND p.entregue = 0 AND p.criado_em > ?2
+             JOIN membros_ativos sender ON sender.usuario_id = p.remetente_id AND sender.servidor_id = p.servidor_id
+             JOIN membros_ativos viewer ON viewer.usuario_id = p.destinatario_id AND viewer.servidor_id = p.servidor_id
+             JOIN usuarios recipient ON recipient.id = viewer.usuario_id
+             WHERE p.destinatario_id = ?1 AND p.entregue = 0 AND p.criado_em > ?2 AND p.servidor_id = ?3
                AND (recipient.receber_cutucadas = 'todos' OR (recipient.receber_cutucadas = 'amigos' AND EXISTS (
-                   SELECT 1 FROM amizades WHERE usuario_id = ?1 AND amigo_id = p.remetente_id
+                   SELECT 1 FROM amizades WHERE usuario_id = ?1 AND amigo_id = p.remetente_id AND servidor_id = ?3
                )))
              ORDER BY p.criado_em, p.id",
         ).map_err(db::internal)?;
         query
-            .query_map(params![recipient, cutoff], |row| {
+            .query_map(params![recipient, cutoff, server], |row| {
                 Ok(Poke {
                     id: row.get(0)?,
                     de: row.get(1)?,
                     recado: row.get(2)?,
                     criado_em: row.get(3)?,
+                    servidor_id: server.to_owned(),
                 })
             })
             .map_err(db::internal)?
@@ -188,8 +208,8 @@ pub fn take(conn: &mut Connection, recipient: &str) -> Result<Vec<Poke>, StatusC
     };
     // Keep the timestamps for rate limiting after consuming the inbox.
     tx.execute(
-        "UPDATE cutucadas SET entregue = 1, recado = '' WHERE destinatario_id = ?1 AND entregue = 0",
-        [recipient],
+        "UPDATE cutucadas SET entregue = 1, recado = '' WHERE destinatario_id = ?1 AND servidor_id = ?2 AND entregue = 0",
+        params![recipient, server],
     ).map_err(db::internal)?;
     tx.commit().map_err(db::internal)?;
     Ok(pending)

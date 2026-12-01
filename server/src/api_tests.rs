@@ -4,6 +4,7 @@ mod communities;
 mod community_invites;
 mod community_moderation;
 mod community_rooms;
+mod community_social;
 use axum::{
     body::{Body, to_bytes},
     http::Request,
@@ -2893,7 +2894,8 @@ async fn game_presence_expires_and_can_be_cleared() {
         .lock()
         .unwrap()
         .execute(
-            "UPDATE usuarios SET jogo_expira_em = unixepoch() WHERE id = ?1",
+            "UPDATE membros_servidor SET jogo_expira_em = unixepoch() WHERE usuario_id = ?1
+                AND servidor_id = (SELECT id FROM servidores WHERE padrao)",
             [id(&player)],
         )
         .unwrap();
