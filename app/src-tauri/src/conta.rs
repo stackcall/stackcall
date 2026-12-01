@@ -238,16 +238,40 @@ pub async fn midia_carregar(
 }
 
 fn rota_autenticada(metodo: &str, path: &str) -> bool {
+    if screen_token_route(metodo, path) {
+        return true;
+    }
     let segments: Vec<_> = path.trim_start_matches('/').split('/').collect();
+    if let ["api", "servidores", server, route @ ..] = segments.as_slice() {
+        return valid_path_id(server)
+            && matches!(
+                (metodo, route),
+                ("GET" | "PATCH", [])
+                    | ("GET" | "POST", ["salas" | "convites" | "boras"])
+                    | ("GET", ["pessoas" | "banimentos"])
+                    | ("POST", ["cutucar"])
+                    | ("PATCH" | "DELETE", ["salas", _])
+                    | ("DELETE", ["pessoas" | "convites" | "boras", _])
+                    | ("POST" | "DELETE", ["amigos", _])
+                    | (
+                        "PUT",
+                        ["eu", "jogo"] | ["pessoas", _, "cargo" | "banimento" | "silencio"]
+                    )
+                    | (
+                        "POST",
+                        ["salas", _, "moderacao", _] | ["boras", _, "resposta"]
+                    )
+            );
+    }
     matches!(
         (metodo, segments.as_slice()),
         ("GET", ["api", "eu" | "salas" | "pessoas" | "convites"])
+            | ("GET" | "POST", ["api", "servidores"])
             | ("GET", ["api", "eu", "dados"])
             | ("POST", ["api", "eu", "exclusao", "passkey", "opcoes"])
             | ("DELETE", ["api", "eu", "conta"])
             | ("POST", ["api", "sair" | "salas" | "convites"])
             | ("POST", ["api", "aparelhos", "link"])
-            | ("POST", ["api", "salas", _, "token"])
             | ("POST" | "DELETE", ["api", "amigos", _])
             | ("PATCH", ["api", "eu", "perfil"])
             | ("PUT", ["api", "eu", "avatar" | "banner"])
@@ -255,6 +279,46 @@ fn rota_autenticada(metodo: &str, path: &str) -> bool {
             | ("DELETE", ["api", "convites" | "pessoas", _])
             | ("DELETE", ["api", "pessoas", _, "aparelhos"])
     )
+}
+
+fn session_revoked(method: &str, path: &str, status: u16) -> bool {
+    status == 401 && rota_autenticada(method, path)
+}
+
+fn valid_path_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn screen_token_route(method: &str, path: &str) -> bool {
+    if method != "POST" {
+        return false;
+    }
+    let Some(path) = path.strip_prefix("/api/") else {
+        return false;
+    };
+    let segments: Vec<_> = path.split('/').collect();
+    let (room, route) = match segments.as_slice() {
+        ["salas", room, route @ ..] => (*room, route),
+        ["servidores", server, "salas", room, route @ ..] if valid_path_id(server) => {
+            (*room, route)
+        }
+        _ => return false,
+    };
+    match route {
+        ["token"] => {
+            let room = room.replace("%3A", ":").replace("%3a", ":");
+            match room.split_once(":cs:") {
+                Some((parent, "ct" | "tr")) => valid_path_id(parent),
+                Some(_) => false,
+                None => valid_path_id(&room),
+            }
+        }
+        ["cs2", "token"] => valid_path_id(room),
+        _ => false,
+    }
 }
 
 fn saida_confirmada(metodo: &str, path: &str, status: u16) -> bool {
@@ -332,7 +396,7 @@ pub async fn api(
     let status = response.status().as_u16();
     let sucesso = (200..300).contains(&status);
     let logout = saida_confirmada(&chamada.metodo, url.path(), status);
-    let revogada = status == 401 && rota_autenticada(&chamada.metodo, url.path());
+    let revogada = session_revoked(&chamada.metodo, url.path(), status);
     if let Some(token) = token.as_deref().filter(|_| revogada || logout) {
         forget_session(&app, &accounts, &origem, token, revogada)?;
     }
@@ -349,14 +413,9 @@ pub async fn api(
             sessions.remove(&origem);
         }
     }
-    if sucesso
-        && chamada.metodo == "POST"
-        && url.path().strip_prefix("/api/salas/").is_some_and(|route| {
-            route
-                .strip_suffix("/token")
-                .is_some_and(|id| !id.is_empty() && !id.contains('/'))
-        })
-    {
+    // URL parsing can collapse encoded dot segments before we check whether to trust the response.
+    let requested_path = chamada.rota.split('?').next().unwrap_or_default();
+    if sucesso && screen_token_route(&chamada.metodo, requested_path) {
         let mut sessions = accounts.0.lock().map_err(|e| e.to_string())?;
         if token.is_some() && token == sessao(&origem) {
             sessions.entry(origem).or_default().remember(&corpo);
@@ -558,6 +617,68 @@ mod tests {
         ] {
             assert!(rota_autenticada(metodo, rota));
         }
+    }
+
+    #[test]
+    fn screen_tokens_are_accepted_from_legacy_and_community_room_routes() {
+        for path in [
+            "/api/salas/geral/token",
+            "/api/salas/sala-1/cs2/token",
+            "/api/salas/sala-1%3acs%3Atr/token",
+            "/api/servidores/Server_1/salas/sala-1/token",
+            "/api/servidores/Server_1/salas/sala-1/cs2/token",
+            "/api/servidores/Server_1/salas/sala-1%3Acs%3Act/token",
+            "/api/servidores/Server_1/salas/sala-1:cs:tr/token",
+        ] {
+            assert!(screen_token_route("POST", path), "{path}");
+            assert!(!screen_token_route("GET", path), "{path}");
+        }
+    }
+
+    #[test]
+    fn malformed_or_unrelated_paths_cannot_register_screen_tokens() {
+        for path in [
+            "/api/salas/../token",
+            "/api/salas/%2e%2e/token",
+            "/api/servidores/../salas/sala/token",
+            "/api/servidores/s/%2e%2e/../salas/sala/token",
+            "/api/servidores/s/salas/%2e%2e/salas/sala/token",
+            "/api/servidores/s%2Foutra/salas/sala/token",
+            "/api/servidores/s%3Acs%3Act/salas/sala/token",
+            "/api/servidores//salas/sala/token",
+            "/api/servidores/s/salas//token",
+            "/api/servidores/s/salas/quadro%5cA/token",
+            "/api/servidores/s/salas/sala%3Acs%3Axx/token",
+            "/api/servidores/s/salas/sala%3Acs%3Act/cs2/token",
+            "/api/servidores/s/salas/sala/token/extra",
+            "/api/servidores/s/salas/sala/token/",
+            "/api/servidores/s/convites/sala/token",
+            "/api/servidoresextra/s/salas/sala/token",
+        ] {
+            assert!(!screen_token_route("POST", path), "{path}");
+        }
+    }
+
+    #[test]
+    fn community_routes_revoke_sessions_on_401_but_keep_them_on_membership_404() {
+        for (method, path) in [
+            ("GET", "/api/servidores"),
+            ("POST", "/api/servidores"),
+            ("GET", "/api/servidores/cs2"),
+            ("PATCH", "/api/servidores/cs2"),
+            ("GET", "/api/servidores/cs2/pessoas"),
+            ("POST", "/api/servidores/cs2/salas/geral/token"),
+            ("POST", "/api/servidores/cs2/salas/geral/cs2/token"),
+            ("PUT", "/api/servidores/cs2/pessoas/pessoa/banimento"),
+            ("DELETE", "/api/servidores/cs2/convites/convite"),
+        ] {
+            assert!(session_revoked(method, path, 401), "{method} {path}");
+            assert!(!session_revoked(method, path, 404), "{method} {path}");
+        }
+        assert!(!session_revoked("GET", "/api/servidor", 401));
+        assert!(!session_revoked("GET", "/api/servidores-extra/cs2", 401));
+        assert!(!session_revoked("GET", "/api/servidores/cs2/extra", 401));
+        assert!(!session_revoked("GET", "/api/servidores/%2f/pessoas", 401));
     }
 
     #[test]
