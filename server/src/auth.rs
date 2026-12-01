@@ -87,17 +87,15 @@ impl User {
     }
 
     pub fn current_role(&self, conn: &Connection) -> Result<String, StatusCode> {
+        self.ensure_active(conn)?;
         conn.query_row(
-            &format!(
-                "SELECT u.papel FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id
-                      WHERE s.id = :id AND {SESSION_FRESH} AND {ACCOUNT_ACTIVE}"
-            ),
-            named_params! {":id": self.session_id, ":idle_age": SESSION_IDLE_AGE},
+            "SELECT papel FROM membros_padrao WHERE usuario_id = ?1",
+            [&self.id],
             |row| row.get(0),
         )
         .optional()
         .map_err(db::internal)?
-        .ok_or(StatusCode::UNAUTHORIZED)
+        .ok_or(StatusCode::NOT_FOUND)
     }
 
     pub fn ensure_manager(&self, conn: &Connection) -> Result<String, StatusCode> {
@@ -154,9 +152,8 @@ impl FromRequestParts<Arc<Config>> for User {
             .headers
             .get(header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split_once(' '))
-            .filter(|(scheme, token)| scheme.eq_ignore_ascii_case("Bearer") && is_hex(token, 64))
-            .map(|(_, token)| token.to_owned());
+            .and_then(bearer_token)
+            .map(str::to_owned);
         let used_cookie = bearer.is_none();
         let token = match bearer {
             Some(token) => token,
@@ -190,7 +187,8 @@ impl FromRequestParts<Arc<Config>> for User {
                 .ok_or(StatusCode::UNAUTHORIZED)?;
             let (role, convidado_ate) = conn
                 .query_row(
-                    "SELECT papel, convidado_ate FROM usuarios WHERE id = ?1",
+                    "SELECT COALESCE((SELECT papel FROM membros_padrao WHERE usuario_id = ?1), 'membro'),
+                            convidado_ate FROM usuarios WHERE id = ?1",
                     [&user_id],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )
@@ -205,6 +203,35 @@ impl FromRequestParts<Arc<Config>> for User {
             })
         })
         .await
+    }
+}
+
+fn bearer_token(value: &str) -> Option<&str> {
+    let (scheme, token) = value.split_once(' ')?;
+    (scheme.eq_ignore_ascii_case("Bearer") && is_hex(token, 64)).then_some(token)
+}
+
+pub(crate) struct OptionalSession(pub(crate) Option<User>);
+
+impl FromRequestParts<Arc<Config>> for OptionalSession {
+    type Rejection = StatusCode;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        config: &Arc<Config>,
+    ) -> Result<Self, StatusCode> {
+        if let Some(value) = parts.headers.get(header::AUTHORIZATION) {
+            if parts.headers.get_all(header::AUTHORIZATION).iter().count() != 1
+                || value.to_str().ok().and_then(bearer_token).is_none()
+            {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+        } else if !cookie_pairs(parts).any(|(name, _)| name == COOKIE) {
+            return Ok(Self(None));
+        }
+        User::from_request_parts(parts, config)
+            .await
+            .map(|user| Self(Some(user)))
     }
 }
 
@@ -272,7 +299,7 @@ pub const PROFILE_FIELDS: &str = "id, nome, papel, criado_em,
 pub struct Profile {
     pub id: String,
     nome: String,
-    papel: Option<String>,
+    pub(crate) papel: Option<String>,
     criado_em: i64,
     avatar: Option<String>,
     banner: Option<String>,
@@ -318,7 +345,7 @@ pub const COOKIE: &str = "stackcall_sessao";
 /// Header the web app sends on every write when it authenticates by cookie.
 pub const WEB_HEADER: &str = "x-stackcall-web";
 
-fn session_cookie(parts: &Parts) -> Option<String> {
+fn cookie_pairs(parts: &Parts) -> impl Iterator<Item = (&str, &str)> {
     parts
         .headers
         .get_all(header::COOKIE)
@@ -326,6 +353,10 @@ fn session_cookie(parts: &Parts) -> Option<String> {
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
+}
+
+fn session_cookie(parts: &Parts) -> Option<String> {
+    cookie_pairs(parts)
         .find(|(name, value)| *name == COOKIE && is_hex(value, 64))
         .map(|(_, value)| value.to_owned())
 }
@@ -380,11 +411,12 @@ pub fn deliver(
     status: StatusCode,
     session: Session,
     web: bool,
-    invite_room: Option<Option<String>>,
+    invite: Option<(String, Option<String>)>,
 ) -> Response {
     let deadline = session.usuario.convidado_ate;
     let mut body = json!({"usuario": session.usuario});
-    if let Some(room) = invite_room {
+    if let Some((server, room)) = invite {
+        body["servidor_id"] = json!(server);
         body["sala_id"] = json!(room);
     }
     if !web {

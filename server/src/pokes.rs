@@ -97,12 +97,12 @@ async fn create(
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db::internal)?;
-        user.ensure_active(&tx)?;
+        user.current_role(&tx)?;
         let accepts: bool = tx
             .query_row(
                 "SELECT receber_cutucadas = 'todos' OR (receber_cutucadas = 'amigos' AND EXISTS (
                 SELECT 1 FROM amizades WHERE usuario_id = ?2 AND amigo_id = ?1
-             )) FROM usuarios WHERE id = ?2 AND removido_em IS NULL",
+             )) FROM usuarios WHERE id = ?2 AND id IN (SELECT usuario_id FROM membros_padrao)",
                 params![user.id, input.para],
                 |row| row.get(0),
             )
