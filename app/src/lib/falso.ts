@@ -1,4 +1,4 @@
-import { ApiError, type Aparelho, type PasskeyConta, type Bora, type Convite, type Pessoa, type ReceberCutucadas, type Sala, type Servidor, type Usuario } from './servidor';
+import { ApiError, type Aparelho, type Banido, type Comunidade, type ConfigInstancia, type Escopo, type PasskeyConta, type Bora, type Convite, type Pessoa, type ReceberCutucadas, type Sala, type Servidor, type Usuario } from './servidor';
 
 /**
  * Fake server for development and tests (`?demo=1` or VITE_SERVIDOR_FALSO=1 in dev).
@@ -18,8 +18,41 @@ const pessoa = (id: string, nome: string, p: Partial<Pessoa> = {}): Pessoa => ({
 export const SERVIDORES_DEMO = [{ url: 'https://fivestack.exemplo', nome: 'Fivestack' }, { url: 'https://cs.exemplo', nome: 'CS da firma' }];
 export const comServidoresDemo = () => modoFalso() && new URLSearchParams(location.search).has('servidores');
 
-export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
+/** ?comunidades=1: Galera's instance has communities (phase 2): Galera (default, I own it) and CS da firma (I am admin). */
+export const comComunidadesDemo = () => modoFalso() && new URLSearchParams(location.search).has('comunidades');
+// One instance per address, shared by the clients of each community (like one porteiro database).
+type Instancia = { comunidades: Comunidade[]; config: ConfigInstancia; banidos: Map<string, Banido[]> };
+const instancias = new Map<string, Instancia>();
+const comunidade = (id: string, nome: string, papel: Comunidade['papel'], extra: Partial<Comunidade> = {}): Comunidade =>
+  ({ id, nome, papel, convidadoAte: null, padrao: false, emCall: false, membrosConvidam: false, ...extra });
+function instancia(url: string) {
+  let i = instancias.get(url);
+  if (!i) {
+    i = {
+      comunidades: [comunidade('galera', 'Galera', 'dono', { padrao: true, emCall: true }), comunidade('cs', 'CS da firma', 'admin', { emCall: true })],
+      config: { criacaoServidores: 'todos', maxServidoresPorPessoa: 3 },
+      banidos: new Map([['galera', [{ usuarioId: 'zeca', nome: 'Zeca', banidoEm: Math.floor(Date.now() / 1000) - 86_400 }]]]),
+    };
+    instancias.set(url, i);
+  }
+  return i;
+}
+
+export function servidorFalso(url = 'https://galera.exemplo', escopo?: Escopo): Servidor {
   const demoExtra = SERVIDORES_DEMO.find((d) => d.url === url);
+  const temComunidades = comComunidadesDemo() && url === 'https://galera.exemplo';
+  const inst = () => instancia(url);
+  const daqui = () => {
+    if (!escopo) throw new ApiError(404, 'Este servidor ainda não tem comunidades. Atualize o servidor.');
+    const c = inst().comunidades.find((x) => x.id === escopo.id);
+    if (!c) throw new ApiError(404, 'Não encontrado.');
+    return c;
+  };
+  const gestor = () => {
+    const c = daqui();
+    if (c.papel === 'membro') throw new ApiError(403, 'Só o dono ou um admin pode fazer isso.');
+    return c;
+  };
   // Only the demo's own servers start signed in; another server (an invite from outra.turma) has
   // no credential on this PC, like the real app.
   let sessao = (url === 'https://galera.exemplo' && new URLSearchParams(location.search).get('tela') !== 'entrada') || (!!demoExtra && comServidoresDemo());
@@ -36,8 +69,8 @@ export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
     if (eu.convidadoAte != null) throw new ApiError(403, 'Convidado não pode fazer isso.');
   };
   // ?grupo=pequeno: the real common case (one room, nobody in voice, one friend offline).
-  const pequeno = new URLSearchParams(location.search).get('grupo') === 'pequeno' || !!demoExtra;
-  const pessoas: Pessoa[] = pequeno ? [pessoa('caio', 'Caio', { online: false, sala: null, amigo: true })] : [
+  const pequeno = new URLSearchParams(location.search).get('grupo') === 'pequeno' || !!demoExtra || (!!escopo && !escopo.padrao);
+  const pessoas: Pessoa[] = pequeno ? [pessoa('caio', 'Caio', { online: false, sala: null, amigo: true }), ...(escopo && !escopo.padrao ? [pessoa('rafa', 'Rafa', { sala: 'geral' })] : [])] : [
     pessoa('rafa', 'Rafa', { amigo: true, bio: 'clutch ou nada', tema: 'noite', cor: '#ff5a5f', jogo: 'Counter-Strike 2' }),
     pessoa('duda', 'Duda', { amigo: true, tema: 'lima', bio: 'mira de rifle, coração de pistol', jogo: 'Counter-Strike 2' }),
     pessoa('leo', 'Léo', { sala: 'cs', jogo: 'Counter-Strike 2' }),
@@ -76,6 +109,7 @@ export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
     { id: 'a2', nomeAparelho: 'iPhone (Safari)', criadoEm: agora() - 86400, ultimoUso: agora() - 3 * 3600, atual: false },
     { id: 'a3', nomeAparelho: 'Notebook da sala', criadoEm: agora() - 40 * 86400, ultimoUso: agora() - 9 * 86400, atual: false },
   ];
+  if (temComunidades && escopo) eu = { ...eu, papel: inst().comunidades.find((x) => x.id === escopo.id)?.papel ?? eu.papel };
   const exigeSessao = () => {
     if (!sessao) throw new ApiError(401, 'Sua sessão neste aparelho acabou. Peça um convite novo.');
   };
@@ -102,9 +136,13 @@ export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
     return c;
   };
   const comConta = (u: Usuario): Usuario => {
-    if (u.convidadoAte != null) return u;
+    const extra: Partial<Usuario> = temComunidades ? {
+      papelInstancia: u.convidadoAte != null ? 'conta' : 'dono',
+      criacao: { permitido: u.convidadoAte == null, usados: inst().comunidades.filter((x) => x.papel === 'dono').length, limite: inst().config.maxServidoresPorPessoa },
+    } : {};
+    if (u.convidadoAte != null) return { ...u, ...extra };
     const c = minha();
-    return { ...u, login: c.login, temSenha: !!c.senha, passkeys: c.passkeys.length };
+    return { ...u, ...extra, login: c.login, temSenha: !!c.senha, passkeys: c.passkeys.length };
   };
   const entrarComo = (c: Conta) => {
     sessao = true;
@@ -131,12 +169,82 @@ export function servidorFalso(url = 'https://galera.exemplo'): Servidor {
   const recuperacoes = new Map<string, string>();
   return {
     url,
+    escopo,
     temSessao: async () => sessao,
-    info: async () => (await espera(), { nome: demoExtra?.nome ?? 'Galera', versao: '0.3.0', dorme: { ligado: true, minutos: 30, dormindo: false }, membrosConvidam: false }),
+    info: async () => (await espera(), {
+      nome: demoExtra?.nome ?? 'Galera', versao: '0.3.0', dorme: { ligado: true, minutos: 30, dormindo: false }, membrosConvidam: false,
+      ...(temComunidades ? { comunidades: true, padraoId: 'galera' } : {}),
+    }),
+    comunidades: async () => (await espera(), exigeSessao(), inst().comunidades.map((c) => ({ ...c }))),
+    criarComunidade: async (nome) => {
+      await espera();
+      exigeSessao();
+      if (eu.convidadoAte != null) throw new ApiError(403, 'Convidado não pode criar comunidade.');
+      const i = inst();
+      if (i.comunidades.filter((x) => x.papel === 'dono').length >= i.config.maxServidoresPorPessoa) throw new ApiError(409, 'Limite de comunidades atingido');
+      if (!nome.trim()) throw new ApiError(400, 'Dê um nome para a comunidade.');
+      const c = comunidade(`com-${Date.now()}`, nome.trim(), 'dono');
+      i.comunidades = [...i.comunidades, c];
+      return { ...c };
+    },
+    configInstancia: async () => (await espera(), { ...inst().config }),
+    salvarInstancia: async (d) => {
+      await espera();
+      const i = inst();
+      i.config = { ...i.config, ...d };
+      return { ...i.config };
+    },
+    configComunidade: async () => (await espera(), { ...daqui() }),
+    salvarComunidade: async (d) => {
+      await espera();
+      const c = daqui();
+      if (c.papel !== 'dono') throw new ApiError(403, 'Só o dono da comunidade pode fazer isso.');
+      if (d.nome !== undefined && !d.nome.trim()) throw new ApiError(400, 'Dê um nome para a comunidade.');
+      Object.assign(c, d.nome !== undefined ? { nome: d.nome.trim() } : {}, d.membrosConvidam !== undefined ? { membrosConvidam: d.membrosConvidam } : {});
+      return { ...c };
+    },
+    expulsar: async (id) => {
+      await espera();
+      gestor();
+      const i = pessoas.findIndex((x) => x.id === id);
+      if (i < 0) throw new ApiError(404, 'Não encontrado.');
+      pessoas.splice(i, 1);
+    },
+    banir: async (id, banido) => {
+      await espera();
+      const c = gestor();
+      const lista = inst().banidos.get(c.id) ?? [];
+      if (banido) {
+        const i = pessoas.findIndex((x) => x.id === id);
+        if (i < 0) throw new ApiError(404, 'Não encontrado.');
+        lista.push({ usuarioId: id, nome: pessoas[i].nome, banidoEm: Math.floor(Date.now() / 1000) });
+        pessoas.splice(i, 1);
+        inst().banidos.set(c.id, lista);
+      } else inst().banidos.set(c.id, lista.filter((b) => b.usuarioId !== id));
+    },
+    silenciar: async (id, silenciado) => {
+      await espera();
+      gestor();
+      const p = pessoas.find((x) => x.id === id);
+      if (!p) throw new ApiError(404, 'Não encontrado.');
+      p.silenciado = silenciado;
+    },
+    banimentos: async () => (await espera(), (inst().banidos.get(gestor().id) ?? []).map((b) => ({ ...b }))),
+    participar: async (codigo, conta) => {
+      await espera();
+      const destino = codigo.startsWith('cs') ? { id: 'cs-amigos', nome: 'CS dos amigos' } : { id: 'galera', nome: 'Galera' };
+      if (conta) entrar(conta.nome);
+      else exigeSessao();
+      const i = inst();
+      if (!i.comunidades.some((x) => x.id === destino.id)) i.comunidades = [...i.comunidades, comunidade(destino.id, destino.nome, 'membro')];
+      return { ...comConta({ ...eu, papel: 'membro' }), salaId: null, servidorId: destino.id };
+    },
     previa: async (codigo) => {
       await espera();
       if (codigo === 'expirado') throw new ApiError(410, 'Este link já foi usado ou expirou. Peça outro.');
       // Codes starting with "convidado": a guest invite to CS, like the porteiro's preview.
+      // Codes starting with "cs": an invite to another community of this instance (phase 2).
+      if (codigo.startsWith('cs')) return { servidor: 'CS dos amigos', servidorId: 'cs-amigos', convidadoPor: 'Rafa', tipo: 'membro', sala: null };
       return codigo.startsWith('convidado')
         ? { servidor: 'Galera', convidadoPor: 'Filippe', tipo: 'convidado', sala: { id: 'cs', nome: 'CS' } }
         : { servidor: 'Galera', convidadoPor: 'Filippe', tipo: 'membro', sala: null };

@@ -122,3 +122,34 @@ test('a refused ticket ends the measurement as "sem resposta" without sending sa
   expect(autorizar).toHaveBeenCalledOnce();
   expect(fetch).not.toHaveBeenCalled();
 });
+
+test('phase 2: a community client uses /api/servidores/{id}; the default one keeps the legacy routes', async () => {
+  const { mod, calls } = await servidorCom((c) => ({ status: 200, corpo: c.rota.endsWith('/token') ? { url: 'wss://x', token: 't', screen_token: 's' } : [] }));
+  const cs = mod.servidorReal('https://galera.test', { id: 'cs 1', padrao: false });
+  const galera = mod.servidorReal('https://galera.test', { id: 'g', padrao: true });
+  await cs.salas();
+  await cs.token('geral');
+  await cs.boras();
+  await galera.salas();
+  await galera.token('geral');
+  expect(calls.map((c) => c.rota)).toEqual([
+    '/api/servidores/cs%201/salas', '/api/servidores/cs%201/salas/geral/token', '/api/servidores/cs%201/boras',
+    '/api/salas', '/api/salas/geral/token',
+  ]);
+  calls.length = 0;
+  await galera.expulsar('p');
+  await cs.banir('p', true);
+  expect(calls).toMatchObject([{ metodo: 'DELETE', rota: '/api/servidores/g/pessoas/p' }, { metodo: 'PUT', rota: '/api/servidores/cs%201/pessoas/p/banimento', corpo: { banido: true } }]);
+});
+
+test('phase 2: instance info, my account with the creation quota, and the community list', async () => {
+  const { s } = await servidorCom((c) => ({
+    status: 200,
+    corpo: c.rota === '/api/servidor' ? { nome: 'Galera', comunidades: true, servidor_padrao_id: 'g' }
+      : c.rota === '/api/eu' ? { id: '1', nome: 'R', papel: null, papel_instancia: 'dono', criacao_servidores: { permitido: true, usados: 1, limite: 3 } }
+        : [{ id: 'cs', nome: 'CS', papel: 'admin', convidado_ate: null, padrao: false, em_call: true }],
+  }));
+  expect(await s.info()).toMatchObject({ comunidades: true, padraoId: 'g' });
+  expect(await s.eu()).toMatchObject({ papel: 'membro', papelInstancia: 'dono', criacao: { permitido: true, usados: 1, limite: 3 } });
+  expect(await s.comunidades()).toEqual([{ id: 'cs', nome: 'CS', papel: 'admin', convidadoAte: null, padrao: false, emCall: true }]);
+});

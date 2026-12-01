@@ -25,6 +25,10 @@ export type Usuario = {
   login?: string | null;
   temSenha?: boolean;
   passkeys?: number;
+  /** Only from GET /api/eu on instances with communities: role in the whole instance (who sets who creates). */
+  papelInstancia?: 'dono' | 'admin' | 'conta';
+  /** Only from GET /api/eu on instances with communities: `permitido` is the policy; the screen compares `usados` with `limite`. */
+  criacao?: { permitido: boolean; usados: number; limite: number };
 };
 /** Guests watch, listen and talk; the porteiro refuses rooms, Bora?, pokes, friends, invites, moderation and screen. */
 export const ehConvidado = (u: Pick<Usuario, 'convidadoAte'> | null | undefined) => u?.convidadoAte != null;
@@ -36,7 +40,18 @@ export type Pessoa = Usuario & {
   jogo: string | null;
   /** Only on my own profile: pokes waiting for me, consumed by this read (docs/api-v05.md, Cutucar). */
   cutucadas?: CutucadaPendente[];
+  /** Microphone blocked by a manager in this community (phase 2): persists across reconnects. */
+  silenciado?: boolean;
 };
+/**
+ * Community inside one instance (docs/specs/multiservidor.md, phase 2): same origin and session, its own
+ * rooms, people, invites and roles. `papel` is my role there.
+ */
+export type Comunidade = { id: string; nome: string; papel: Papel; convidadoAte: number | null; padrao: boolean; emCall: boolean; membrosConvidam?: boolean };
+/** Which community a client talks to; the default one keeps the legacy routes (the desktop bridge knows them). */
+export type Escopo = { id: string; padrao: boolean };
+export type ConfigInstancia = { criacaoServidores: 'todos' | 'admins'; maxServidoresPorPessoa: number };
+export type Banido = { usuarioId: string; nome: string; banidoEm: number };
 /** Who may poke this person. Proposed route GET/PUT /api/eu/cutucadas (docs/design/v05-interface.md). */
 export type ReceberCutucadas = 'todos' | 'amigos' | 'ninguem';
 /** Item of `cutucadas` in my own profile: `de` is the sender's id, `criadoEm` Unix seconds. */
@@ -49,10 +64,11 @@ export type Convite = { id: string; link: string | null; expiraEm: string; usos:
 /** Voice server sleep (docs/api-v05.md): configured in the server .env, read only here. */
 export type Dorme = { ligado: boolean; minutos: number | null; dormindo: boolean };
 /** `membrosConvidam`: members may create single-use invites too (MEMBROS_CONVIDAM on the server). */
-export type InfoServidor = { nome: string; versao: string; dorme: Dorme | null; membrosConvidam?: boolean };
+/** `comunidades` and `padraoId`: phase 2 instances only; an older one stays one icon per origin. */
+export type InfoServidor = { nome: string; versao: string; dorme: Dorme | null; membrosConvidam?: boolean; comunidades?: boolean; padraoId?: string | null };
 export type TipoConvite = 'membro' | 'convidado';
-/** `tipo` and `sala` come from servers with guests (docs/specs/convidado.md); older ones send neither. */
-export type Previa = { servidor: string; convidadoPor: string; tipo?: TipoConvite; sala?: { id: string; nome: string } | null };
+/** `tipo` and `sala` come from servers with guests (docs/specs/convidado.md); older ones send neither. `servidorId`: phase 2. */
+export type Previa = { servidor: string; convidadoPor: string; tipo?: TipoConvite; sala?: { id: string; nome: string } | null; servidorId?: string | null };
 export type TokenSala = { url: string; token: string; screen_token: string };
 export type Perfil = Partial<Pick<Usuario, 'nome' | 'bio' | 'tema' | 'cor'>>;
 
@@ -134,7 +150,30 @@ export type LinkRecuperacao = { url: string; expiraEm: number };
 
 export interface Servidor {
   readonly url: string;
+  /** Community this client talks to (phase 2); absent on an older instance. */
+  readonly escopo?: Escopo;
   temSessao(): Promise<boolean>;
+  // Communities (phase 2). Instance-wide: the list, creation and the instance settings (instance owner).
+  comunidades(): Promise<Comunidade[]>;
+  /** 201 with me as owner; 403 by policy or for a guest; 409 `limite_servidores_por_pessoa`. */
+  criarComunidade(nome: string): Promise<Comunidade>;
+  configInstancia(): Promise<ConfigInstancia>;
+  salvarInstancia(dados: Partial<ConfigInstancia>): Promise<ConfigInstancia>;
+  // This community (needs `escopo`): settings (owner) and moderation (owner and admins, local hierarchy).
+  configComunidade(): Promise<Comunidade>;
+  salvarComunidade(dados: { nome?: string; membrosConvidam?: boolean }): Promise<Comunidade>;
+  /** Kicks from this community: voice and screen end; a fixed account may come back by invite. */
+  expulsar(id: string): Promise<void>;
+  /** Ban also kicks and blocks any invite until unbanned. */
+  banir(id: string, banido: boolean): Promise<void>;
+  /** Blocks publishing the microphone here, also after reconnecting; listening and chat stay. */
+  silenciar(id: string, silenciado: boolean): Promise<void>;
+  banimentos(): Promise<Banido[]>;
+  /**
+   * Phase 2 accept: with a fixed session it joins with my own account (`{}`); without one it creates the
+   * account (`nome`, `login?`). `servidorId`: the community to open.
+   */
+  participar(codigo: string, conta?: { nome: string; login?: string }): Promise<Usuario & { salaId?: string | null; servidorId: string | null }>;
   info(): Promise<InfoServidor>;
   previa(codigo: string): Promise<Previa>;
   /** `salaId`: the invite's room, where the app goes straight in (null: the first room). */
@@ -257,8 +296,28 @@ export function lerUsuario(o: Record<string, unknown>, base?: string): Usuario {
     convidadoAte: typeof o.convidado_ate === 'number' ? o.convidado_ate : null,
     ...('login' in o || 'tem_senha' in o || 'passkeys' in o
       ? { login: opt(o.login), temSenha: o.tem_senha === true, passkeys: Number(o.passkeys) || 0 } : {}),
+    ...(typeof o.papel_instancia === 'string'
+      ? { papelInstancia: o.papel_instancia === 'dono' || o.papel_instancia === 'admin' ? o.papel_instancia : 'conta' } : {}),
+    ...(o.criacao_servidores && typeof o.criacao_servidores === 'object' ? { criacao: lerCriacao(o.criacao_servidores as Record<string, unknown>) } : {}),
   };
 }
+const lerCriacao = (o: Record<string, unknown>) => ({ permitido: o.permitido === true, usados: Number(o.usados) || 0, limite: Number(o.limite) || 0 });
+export const lerComunidade = (o: Record<string, unknown>): Comunidade => {
+  const papel = str(o.papel);
+  return {
+    id: str(o.id),
+    nome: str(o.nome),
+    papel: papel === 'dono' || papel === 'admin' ? papel : 'membro',
+    convidadoAte: typeof o.convidado_ate === 'number' ? o.convidado_ate : null,
+    padrao: o.padrao === true,
+    emCall: o.em_call === true,
+    ...(typeof o.membros_convidam === 'boolean' ? { membrosConvidam: o.membros_convidam } : {}),
+  };
+};
+const lerInstancia = (o: Record<string, unknown>): ConfigInstancia => ({
+  criacaoServidores: o.criacao_servidores === 'admins' ? 'admins' : 'todos',
+  maxServidoresPorPessoa: Number(o.max_servidores_por_pessoa) || 1,
+});
 const lerCutucada = (o: Record<string, unknown>): CutucadaPendente => ({
   id: str(o.id),
   de: str(o.de),
@@ -271,7 +330,8 @@ const lerPessoa = (o: Record<string, unknown>, base?: string): Pessoa => ({
   amigo: !!o.amigo,
   sala: opt(o.sala ?? o.sala_id),
   jogo: opt(o.jogo),
-  cutucadas: Array.isArray(o.cutucadas) ? (o.cutucadas as Record<string, unknown>[]).map(lerCutucada).filter((c) => c.id && c.de) : undefined,
+  ...(typeof o.silenciado === 'boolean' ? { silenciado: o.silenciado } : {}),
+  cutucadas:Array.isArray(o.cutucadas) ? (o.cutucadas as Record<string, unknown>[]).map(lerCutucada).filter((c) => c.id && c.de) : undefined,
 });
 const receberDe = (v: unknown): ReceberCutucadas => (v === 'amigos' || v === 'ninguem' ? v : 'todos');
 /** Older servers have no `dorme`: null, and the page says the server does not report it. */
@@ -328,7 +388,7 @@ const lerPasskey = (o: Obj): PasskeyConta => ({
 /** Options may come bare (`{publicKey}`) or wrapped in `opcoes`. */
 const opcoesDe = (o: Obj) => (o.opcoes && typeof o.opcoes === 'object' ? o.opcoes : o);
 
-export function servidorReal(url: string): Servidor {
+export function servidorReal(url: string, escopo?: Escopo): Servidor {
   async function chamar(metodo: string, rota: string, corpo?: unknown, webp?: Blob): Promise<Obj> {
     return (await bruto(metodo, rota, corpo, webp)).corpo;
   }
@@ -357,20 +417,54 @@ export function servidorReal(url: string): Servidor {
   const base = url.replace(/\/+$/, '');
   const usuarioDe = (o: Obj) => lerUsuario((o.usuario as Obj) ?? o, base);
   const c = encodeURIComponent;
+  // Community routes: the default community keeps the legacy paths (they act on it, and the desktop
+  // bridge registers screen tokens only from /api/salas/{id}/token); any other goes under /api/servidores/{id}.
+  const com = escopo ? `/api/servidores/${c(escopo.id)}` : null;
+  const p = escopo && !escopo.padrao ? com! : '/api';
+  const daComunidade = () => {
+    if (!com) throw new ApiError(404, 'Este servidor ainda não tem comunidades. Atualize o servidor.');
+    return com;
+  };
   return {
     url,
+    escopo,
+    comunidades: async () => lista(await chamar('GET', '/api/servidores'), 'servidores').map(lerComunidade),
+    criarComunidade: async (nome) => lerComunidade(await chamar('POST', '/api/servidores', { nome })),
+    configInstancia: async () => lerInstancia(await chamar('GET', '/api/instancia/config')),
+    salvarInstancia: async (d) => lerInstancia(await chamar('PATCH', '/api/instancia/config', {
+      ...(d.criacaoServidores ? { criacao_servidores: d.criacaoServidores } : {}),
+      ...(d.maxServidoresPorPessoa ? { max_servidores_por_pessoa: d.maxServidoresPorPessoa } : {}),
+    })),
+    configComunidade: async () => lerComunidade(await chamar('GET', daComunidade())),
+    salvarComunidade: async (d) => lerComunidade(await chamar('PATCH', daComunidade(), {
+      ...(d.nome !== undefined ? { nome: d.nome } : {}),
+      ...(d.membrosConvidam !== undefined ? { membros_convidam: d.membrosConvidam } : {}),
+    })),
+    expulsar: async (id) => void (await chamar('DELETE', `${daComunidade()}/pessoas/${c(id)}`)),
+    banir: async (id, banido) => void (await chamar('PUT', `${daComunidade()}/pessoas/${c(id)}/banimento`, { banido })),
+    silenciar: async (id, silenciado) => void (await chamar('PUT', `${daComunidade()}/pessoas/${c(id)}/silencio`, { silenciado })),
+    banimentos: async () => lista(await chamar('GET', `${daComunidade()}/banimentos`), 'banimentos')
+      .map((o) => ({ usuarioId: str(o.usuario_id), nome: str(o.nome) || 'Sem nome', banidoEm: Number(o.banido_em) || 0 })),
+    participar: async (codigo, conta) => {
+      const o = await chamar('POST', `/api/convites/${c(codigo)}/participar`, conta
+        ? { nome: conta.nome, ...(conta.login ? { login: conta.login } : {}), aparelho: nomeAparelho(), web: naWeb() } : {});
+      return { ...usuarioDe(o), salaId: opt(o.sala_id), servidorId: opt(o.servidor_id) };
+    },
     // On the web the HttpOnly cookie is invisible to the page: asking /api/eu is the only check.
     temSessao: async () => (isTauri() ? invoke<boolean>('sessao_existe', { servidor: url }).catch(() => false)
       : naWeb() ? viaNavegador(url, 'GET', '/api/eu').then((r) => r.status === 200, () => false) : false),
     info: async () => {
       const o = await chamar('GET', '/api/servidor');
-      return { nome: str(o.nome) || new URL(url).hostname, versao: str(o.versao), dorme: lerDorme(o.dorme), membrosConvidam: o.membros_convidam === true };
+      return {
+        nome: str(o.nome) || new URL(url).hostname, versao: str(o.versao), dorme: lerDorme(o.dorme), membrosConvidam: o.membros_convidam === true,
+        comunidades: o.comunidades === true, padraoId: opt(o.servidor_padrao_id),
+      };
     },
     previa: async (codigo) => {
       const o = await chamar('GET', `/api/convites/${c(codigo)}`);
       const sala = o.sala as Obj | null | undefined;
       return {
-        servidor: str(o.servidor ?? o.nome), convidadoPor: str(o.convidado_por ?? o.convidadoPor),
+        servidor: str(o.servidor_nome ?? o.servidor ?? o.nome), servidorId: opt(o.servidor_id), convidadoPor: str(o.convidado_por ?? o.convidadoPor),
         tipo: o.tipo === 'convidado' ? 'convidado' : 'membro',
         sala: sala && typeof sala === 'object' && str(sala.id) ? { id: str(sala.id), nome: str(sala.nome) } : null,
       };
@@ -446,26 +540,26 @@ export function servidorReal(url: string): Servidor {
     eu: async () => usuarioDe(await chamar('GET', '/api/eu')),
     perfil: async ({ tema, ...resto }) => usuarioDe(await chamar('PATCH', '/api/eu/perfil', tema ? { ...resto, tema_perfil: tema } : resto)),
     imagem: async (tipo, webp) => usuarioDe(await chamar('PUT', `/api/eu/${tipo}`, undefined, webp)),
-    pessoas: async () => lista(await chamar('GET', '/api/pessoas'), 'pessoas').map((o) => lerPessoa(o, base)),
-    amigo: async (id, sim) => void (await chamar(sim ? 'POST' : 'DELETE', `/api/amigos/${c(id)}`)),
+    pessoas: async () => lista(await chamar('GET', `${p}/pessoas`), 'pessoas').map((o) => lerPessoa(o, base)),
+    amigo: async (id, sim) => void (await chamar(sim ? 'POST' : 'DELETE', `${p}/amigos/${c(id)}`)),
     remover: async (id) => void (await chamar('DELETE', `/api/pessoas/${c(id)}`)),
-    cargo: async (id, cargo) => void (await chamar('PUT', `/api/pessoas/${c(id)}/cargo`, { cargo })),
-    salas: async () => lista(await chamar('GET', '/api/salas'), 'salas').map(lerSala).sort((a, b) => a.ordem - b.ordem),
-    criarSala: async (nome) => lerSala(await chamar('POST', '/api/salas', { nome })),
-    renomearSala: async (id, nome) => lerSala(await chamar('PATCH', `/api/salas/${c(id)}`, { nome })),
-    apagarSala: async (id) => void (await chamar('DELETE', `/api/salas/${c(id)}`)),
+    cargo: async (id, cargo) => void (await chamar('PUT', `${p}/pessoas/${c(id)}/cargo`, { cargo })),
+    salas: async () => lista(await chamar('GET', `${p}/salas`), 'salas').map(lerSala).sort((a, b) => a.ordem - b.ordem),
+    criarSala: async (nome) => lerSala(await chamar('POST', `${p}/salas`, { nome })),
+    renomearSala: async (id, nome) => lerSala(await chamar('PATCH', `${p}/salas/${c(id)}`, { nome })),
+    apagarSala: async (id) => void (await chamar('DELETE', `${p}/salas/${c(id)}`)),
     token: async (salaId) => {
-      const o = await chamar('POST', `/api/salas/${c(salaId)}/token`);
+      const o = await chamar('POST', `${p}/salas/${c(salaId)}/token`);
       if (typeof o.url !== 'string' || typeof o.token !== 'string') throw new ApiError(502, 'Resposta inesperada do servidor.');
       // A guest may get no screen token (no screen publishing, docs/specs/convidado.md); the app hides "Transmitir" then.
       return { url: o.url, token: o.token, screen_token: typeof o.screen_token === 'string' ? o.screen_token : '' };
     },
     tokenCs2: async (paiId, time) => {
-      const o = await chamar('POST', `/api/salas/${c(paiId)}/cs2/token`, { time });
+      const o = await chamar('POST', `${p}/salas/${c(paiId)}/cs2/token`, { time });
       if (typeof o.sala_id !== 'string') throw new ApiError(502, 'Resposta inesperada do servidor.');
       return o.sala_id;
     },
-    convites: async () => lista(await chamar('GET', '/api/convites'), 'convites')
+    convites: async () => lista(await chamar('GET', `${p}/convites`), 'convites')
       .filter((o) => !o.revogado && !(typeof o.expira_em === 'number' && o.expira_em * 1000 < Date.now()) && Number(o.usos) < Number(o.usos_max ?? 1))
       .map(lerConvite),
     // The porteiro reads a JSON body here (axum answers 415 without one), so send an empty object.
@@ -473,22 +567,22 @@ export function servidorReal(url: string): Servidor {
       const sala = opcoes?.salaId ? { sala_id: opcoes.salaId } : {};
       // Guest: no usos_max/dias, so the porteiro applies its guest defaults (1 day, 10 uses).
       const corpo = opcoes?.tipo === 'convidado' ? { tipo: 'convidado', ...sala } : { usos_max: opcoes?.usos ?? 1, dias: opcoes?.dias ?? 7, ...sala };
-      return lerConvite(await chamar('POST', '/api/convites', corpo));
+      return lerConvite(await chamar('POST', `${p}/convites`, corpo));
     },
-    revogarConvite: async (id) => void (await chamar('DELETE', `/api/convites/${c(id)}`)),
-    jogo: async (nome) => void (await chamar('PUT', '/api/eu/jogo', { jogo: nome })),
+    revogarConvite: async (id) => void (await chamar('DELETE', `${p}/convites/${c(id)}`)),
+    jogo: async (nome) => void (await chamar('PUT', `${p}/eu/jogo`, { jogo: nome })),
     cutucadas: async () => receberDe((await chamar('GET', '/api/eu/cutucadas')).receber),
     salvarCutucadas: async (receber) => void (await chamar('PUT', '/api/eu/cutucadas', { receber })),
-    cutucar: async (para, recado) => void (await chamar('POST', '/api/cutucar', { para, recado })),
-    moderar: async (salaId, a) => void (await chamar('POST', `/api/salas/${c(salaId)}/moderacao/${a.acao}`,
+    cutucar: async (para, recado) => void (await chamar('POST', `${p}/cutucar`, { para, recado })),
+    moderar: async (salaId, a) => void (await chamar('POST', `${p}/salas/${c(salaId)}/moderacao/${a.acao}`,
       a.acao === 'mover' ? { usuario_id: a.usuarioId, destino_id: a.destinoId } : a.acao === 'retirar' ? { usuario_id: a.usuarioId } : {})),
     boras: async () => {
-      const o = await chamar('GET', '/api/boras');
+      const o = await chamar('GET', `${p}/boras`);
       return (Array.isArray(o) ? o : []).map(lerBora);
     },
-    criarBora: async ({ sala, recado }) => str((await chamar('POST', '/api/boras', { ...(sala ? { sala } : {}), recado: recado ?? '' })).id),
-    responderBora: async (id, resposta) => void (await chamar('POST', `/api/boras/${c(id)}/resposta`, { resposta })),
-    encerrarBora: async (id) => void (await chamar('DELETE', `/api/boras/${c(id)}`)),
+    criarBora: async ({ sala, recado }) => str((await chamar('POST', `${p}/boras`, { ...(sala ? { sala } : {}), recado: recado ?? '' })).id),
+    responderBora: async (id, resposta) => void (await chamar('POST', `${p}/boras/${c(id)}/resposta`, { resposta })),
+    encerrarBora: async (id) => void (await chamar('DELETE', `${p}/boras/${c(id)}`)),
     pushChave: async () => str((await chamar('GET', '/api/push/chave')).chave),
     pushInscrever: async (inscricao) => void (await chamar('POST', '/api/push', inscricao)),
     pushRemover: async (endpoint) => void (await chamar('DELETE', '/api/push', { endpoint })),
