@@ -379,7 +379,8 @@ export function App() {
     if (!srv) return;
     setAviso(null);
     try {
-      await srv.remover(p.id);
+      // Phase 2: kick from this community; the legacy route would remove the account from the instance.
+      await (srv.escopo ? srv.expulsar(p.id) : srv.remover(p.id));
       setPessoas((ps) => ps.filter((x) => x.id !== p.id));
     } catch (e) {
       setAviso({
@@ -655,7 +656,8 @@ export function App() {
         )}
         {cartao && eu && (
           <CartaoPerfil
-            pessoa={cartao} souEu={cartao.id === eu.id} podeRemover={podeAdministrar && cartao.papel !== 'dono'}
+            pessoa={cartao} souEu={cartao.id === eu.id} comunidade={!!srv?.escopo}
+            podeRemover={podeAdministrar && cartao.papel !== 'dono' && (eu.papel === 'dono' || cartao.papel === 'membro')}
             onAmigo={convidado ? undefined : (sim) => void amigo(cartao.id, sim)}
             onEditar={() => setOverlay('perfil')}
             onRemover={() => {

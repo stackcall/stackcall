@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { lerPreferencias, salvarPreferencias } from '../../lib/preferencias';
 import type { Usuario } from '../../lib/servidor';
@@ -50,6 +50,41 @@ describe('menu da pessoa (item 5)', () => {
     await userEvent.click(screen.getByRole('menuitem', { name: 'Cutucar…' }));
     expect(a.onCutucar).toHaveBeenCalledOnce();
     expect(a.onFechar).not.toHaveBeenCalled();
+  });
+});
+
+describe('moderação por comunidade (fase 2)', () => {
+  function abrirComunidade(papel: Usuario['papel'], papelDela: Usuario['papel'] = 'membro', silenciado = false) {
+    const acoes = { onVolume: vi.fn(), onPerfil: vi.fn(), onAssistir: vi.fn(), onCutucar: vi.fn(), onSilenciarParaMim: vi.fn(), onMover: vi.fn(), onTirar: vi.fn(),
+      onFechar: vi.fn(), onExpulsar: vi.fn(), onBanir: vi.fn(), onSilenciarMic: vi.fn() };
+    const perfil = { id: 'leo', nome: 'Léo', papel: papelDela, avatar: null, banner: null, bio: '', tema: 'papel' as const, cor: null, online: true, amigo: false, sala: 'cs', jogo: null, silenciado };
+    render(<MenuPessoa {...acoes} ancora={{ x: 10, y: 10 }} person={leo} perfil={perfil} eu={usuario(papel)} salas={[]} salaAtual="cs" esperaCutucar={0} silenciadoParaMim={false} />);
+    return acoes;
+  }
+
+  it('an admin kicks and bans a member, each after a confirmation', async () => {
+    const a = abrirComunidade('admin');
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Expulsar…' }));
+    expect(a.onExpulsar).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Expulsar' }));
+    expect(a.onExpulsar).toHaveBeenCalledOnce();
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Banir…' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Banir' }));
+    expect(a.onBanir).toHaveBeenCalledOnce();
+  });
+
+  it('the microphone block toggles from what the people list says', async () => {
+    const a = abrirComunidade('dono', 'admin', true);
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Liberar o microfone' }));
+    expect(a.onSilenciarMic).toHaveBeenCalledWith(false);
+  });
+
+  it('an admin cannot moderate another admin, and nobody moderates the owner', () => {
+    abrirComunidade('admin', 'admin');
+    expect(screen.queryByRole('menuitem', { name: 'Expulsar…' })).toBeNull();
+    cleanup();
+    abrirComunidade('dono', 'dono');
+    expect(screen.queryByRole('menuitem', { name: 'Banir…' })).toBeNull();
   });
 });
 

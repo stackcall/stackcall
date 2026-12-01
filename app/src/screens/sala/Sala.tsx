@@ -242,6 +242,17 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
     }
   }
 
+  // Phase 2: kick, ban and the microphone block act on the whole community, not only this room.
+  async function moderarComunidade(f: () => Promise<void>, feito: string) {
+    try {
+      await f();
+      props.onPresenceChange?.();
+      avisar(feito);
+    } catch (e) {
+      avisar(`Não deu para moderar. ${e instanceof Error ? e.message : String(e)}`, true);
+    }
+  }
+
   const silenciarParaMim = (p: Person) => {
     if (p.volume > 0) {
       antesDoMudo.current.set(p.id, p.volume);
@@ -362,7 +373,13 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
           onCutucar={() => abrirCutucar(alvoMenu.id, painel.ancora)}
           onSilenciarParaMim={() => silenciarParaMim(alvoMenu)}
           onMover={(destinoId) => void moderar({ acao: 'mover', usuarioId: alvoMenu.id, destinoId }, alvoMenu.name)}
-          onTirar={() => void moderar({ acao: 'retirar', usuarioId: alvoMenu.id }, alvoMenu.name)} />
+          onTirar={() => void moderar({ acao: 'retirar', usuarioId: alvoMenu.id }, alvoMenu.name)}
+          {...(servidor.escopo ? {
+            onExpulsar: () => void moderarComunidade(() => servidor.expulsar(alvoMenu.id), `${alvoMenu.name} foi expulso da comunidade.`),
+            onBanir: () => void moderarComunidade(() => servidor.banir(alvoMenu.id, true), `${alvoMenu.name} foi banido da comunidade.`),
+            onSilenciarMic: (sim: boolean) => void moderarComunidade(() => servidor.silenciar(alvoMenu.id, sim),
+              sim ? `O microfone de ${alvoMenu.name} ficou bloqueado nesta comunidade.` : `O microfone de ${alvoMenu.name} foi liberado.`),
+          } : {})} />
       )}
       {painel?.tipo === 'cutucar' && alvoMenu && (
         <Cutucar ancora={painel.ancora} alvo={{ id: alvoMenu.id, nome: alvoMenu.name }} eu={eu.nome} servidor={servidor}

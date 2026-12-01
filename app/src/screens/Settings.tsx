@@ -11,7 +11,7 @@ import { Icone } from '../components/Icone';
 import { Faixa } from '../components/Faixa';
 import { Cabecalho, Segmento } from '../components/Controles';
 import { probeMachine } from '../lib/sidecar';
-import { ehConvidado, type Convite, type Dorme, type Pessoa, type Sala, type Servidor, type Usuario } from '../lib/servidor';
+import { ehConvidado, type Banido, type Convite, type Dorme, type Pessoa, type Sala, type Servidor, type Usuario } from '../lib/servidor';
 import { PaginaSeguranca } from './config/Seguranca';
 import { PaginaAjuda } from './config/Ajuda';
 import { CopiarLinkApp, LinkExterno } from '../components/CopiarLinkApp';
@@ -265,6 +265,7 @@ export function PaginaMembros(p: { servidor: Servidor; eu: Usuario; pessoas: Pes
         O dono e os admins convidam, cuidam das salas e moderam. O cargo de cada pessoa aparece ao lado do nome.
       </Cabecalho>
       <div data-ajuste="membros-lista"><Membros {...p} /></div>
+      {p.servidor.escopo && <div data-ajuste="membros-banidos"><Banidos servidor={p.servidor} /></div>}
     </>
   );
 }
@@ -427,9 +428,14 @@ function Salas({ servidor, salas, onSalas }: { servidor: Servidor; salas: Sala[]
 }
 
 function Membros({ servidor, eu, pessoas, onPessoas }: { servidor: Servidor; eu: Usuario; pessoas: Pessoa[]; onPessoas(p: Pessoa[]): void }) {
-  const [confirmar, setConfirmar] = useState<{ id: string; acao: 'remover' | 'admin' | 'membro' } | null>(null);
+  const [confirmar, setConfirmar] = useState<{ id: string; acao: 'remover' | 'banir' | 'admin' | 'membro' } | null>(null);
   const [erro, setErro] = useState<string>();
   const dono = eu.papel === 'dono';
+  // Phase 2: removing acts on this community only (kick or ban); account recovery is the instance owner's.
+  const comunidade = !!servidor.escopo;
+  const recupera = comunidade ? eu.papelInstancia === 'dono' : true;
+  // Same hierarchy as the porteiro: the owner moderates anyone but the owner; an admin, members and guests.
+  const modera = (p: Pessoa) => p.papel !== 'dono' && (dono || p.papel === 'membro');
   const [gerando, setGerando] = useState<string | null>(null);
   const [recuperacao, setRecuperacao] = useState<{ id: string; url: string; copiado: boolean } | null>(null);
   async function gerarRecuperacao(p: Pessoa) {
@@ -456,15 +462,16 @@ function Membros({ servidor, eu, pessoas, onPessoas }: { servidor: Servidor; eu:
             <Avatar pessoa={p} tamanho={32} />
             <b>{p.nome}</b>
             {p.convidadoAte != null ? <SeloConvidado ate={p.convidadoAte} /> : <span className="rotulo">{p.papel}</span>}
-            {p.id !== eu.id && p.papel !== 'dono' && (
+            {p.id !== eu.id && modera(p) && (
               confirmar?.id === p.id ? (
                 <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
-                  {confirmar.acao === 'remover' ? (
+                  {confirmar.acao === 'remover' || confirmar.acao === 'banir' ? (
                     <button type="button" className="btn border-perigo text-perigo" onClick={async () => {
                       setErro(undefined);
-                      await servidor.remover(p.id).then(() => onPessoas(pessoas.filter((x) => x.id !== p.id)), (e: Error) => setErro(e.message));
+                      const f = !comunidade ? servidor.remover(p.id) : confirmar.acao === 'banir' ? servidor.banir(p.id, true) : servidor.expulsar(p.id);
+                      await f.then(() => onPessoas(pessoas.filter((x) => x.id !== p.id)), (e: Error) => setErro(e.message));
                       setConfirmar(null);
-                    }}>Confirmar remoção</button>
+                    }}>{!comunidade ? 'Confirmar remoção' : confirmar.acao === 'banir' ? `Confirmar banir ${p.nome}` : `Confirmar expulsar ${p.nome}`}</button>
                   ) : (
                     <>
                       <span className="text-[13px] text-texto-fraco">{confirmar.acao === 'admin' ? `${p.nome} vai poder convidar, cuidar das salas e moderar.` : `${p.nome} deixa de ser admin.`}</span>
@@ -485,11 +492,12 @@ function Membros({ servidor, eu, pessoas, onPessoas }: { servidor: Servidor; eu:
                     </button>
                   )}
                   {/* Owner for anyone, admin only for members; never a guest (docs/specs/conta.md). */}
-                  {p.convidadoAte == null && (dono || p.papel === 'membro') && (
+                  {recupera && p.convidadoAte == null && (dono || p.papel === 'membro') && (
                     <button type="button" className="btn" aria-label={`Gerar link de recuperação de ${p.nome}`} disabled={gerando === p.id}
                       onClick={() => void gerarRecuperacao(p)}>{gerando === p.id ? 'Gerando…' : 'Link de recuperação'}</button>
                   )}
-                  <button type="button" className="btn" onClick={() => setConfirmar({ id: p.id, acao: 'remover' })}>Remover</button>
+                  <button type="button" className="btn" onClick={() => setConfirmar({ id: p.id, acao: 'remover' })}>{comunidade ? 'Expulsar' : 'Remover'}</button>
+                  {comunidade && <button type="button" className="btn" onClick={() => setConfirmar({ id: p.id, acao: 'banir' })}>Banir</button>}
                 </span>
               )
             )}
@@ -510,7 +518,47 @@ function Membros({ servidor, eu, pessoas, onPessoas }: { servidor: Servidor; eu:
         ))}
       </ul>
       {erro && <div className="px-4 pb-4"><Erro texto={erro} /></div>}
-      <p className="m-0 border-t border-borda px-4 py-3 text-[13px] text-texto-fraco">Remover derruba a pessoa da sala e encerra as sessões dela em todos os aparelhos.{dono ? ' Só você, o dono, troca admin e membro.' : ' Só o dono troca admin e membro.'}</p>
+      <p className="m-0 border-t border-borda px-4 py-3 text-[13px] text-texto-fraco">
+        {comunidade ? 'Expulsar tira a pessoa da voz e desta comunidade; ela volta com um convite novo. Banir também impede a volta até desbanir. As outras comunidades dela continuam.'
+          : 'Remover derruba a pessoa da sala e encerra as sessões dela em todos os aparelhos.'}
+        {dono ? ' Só você, o dono, troca admin e membro.' : ' Só o dono troca admin e membro.'}
+      </p>
+    </section>
+  );
+}
+
+/** Phase 2, Membros: who is banned from this community, for its managers; unbanning lets a new invite work. */
+function Banidos({ servidor }: { servidor: Servidor }) {
+  const [lista, setLista] = useState<Banido[] | null>(null);
+  const [erro, setErro] = useState<string>();
+  const carregar = () => {
+    setErro(undefined);
+    servidor.banimentos().then(setLista, (e: Error) => setErro(e.message));
+  };
+  useEffect(carregar, [servidor]);
+  return (
+    <section aria-label="Banidos" className="janela flex flex-col">
+      <div className="barra">Banidos<span className="ml-auto font-medium">{lista ? lista.length : '…'}</span></div>
+      <div className="flex flex-col p-4">
+        {!lista && !erro && <div className="skeleton h-5 w-60" />}
+        {lista?.length === 0 && <p className="m-0 text-[14px] text-texto-fraco">Ninguém banido desta comunidade.</p>}
+        {!!lista?.length && (
+          <ul className="m-0 flex list-none flex-col p-0">
+            {lista.map((b) => (
+              <li key={b.usuarioId} className="flex min-h-11 flex-wrap items-center gap-3 border-t border-borda py-1.5 first:border-t-0">
+                <b>{b.nome}</b>
+                <span className="rotulo">desde {new Date(b.banidoEm * 1000).toLocaleDateString('pt-BR')}</span>
+                <button type="button" className="btn ml-auto" aria-label={`Desbanir ${b.nome}`} onClick={() => {
+                  setErro(undefined);
+                  servidor.banir(b.usuarioId, false).then(() => setLista(lista.filter((x) => x.usuarioId !== b.usuarioId)), (e: Error) => setErro(e.message));
+                }}>Desbanir</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Erro texto={erro} onTentar={carregar} />
+        <p className="m-0 mt-2 text-[13px] text-texto-fraco">Desbanir não traz a pessoa de volta: ela precisa de um convite novo.</p>
+      </div>
     </section>
   );
 }
