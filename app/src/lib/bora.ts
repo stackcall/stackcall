@@ -40,10 +40,18 @@ export function useBoras(srv: Servidor | null, euId: string | null, pessoas: Pes
   const nomeSalaRef = useRef(nomeSala);
   nomeSalaRef.current = nomeSala;
 
+  // Switching community (phase 2): the old list goes at once, and a late answer from the old one is dropped.
+  const srvAtual = useRef(srv);
+  srvAtual.current = srv;
+  useEffect(() => {
+    setBoras([]);
+    primeira.current = true;
+  }, [srv]);
+
   const atualizar = useCallback(async () => {
     if (!srv) return;
     const lista = await srv.boras().catch(() => null);
-    if (!lista) return;
+    if (!lista || srvAtual.current !== srv) return;
     // The first load only fills the list: calls made before opening the app do not ring.
     for (const b of lista) {
       if (b.autor !== euId && !primeira.current) avisar(b, nomes.current.get(b.autor) ?? 'Alguém', b.sala ? nomeSalaRef.current(b.sala) : null);

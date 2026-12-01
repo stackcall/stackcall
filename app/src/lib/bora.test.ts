@@ -33,3 +33,19 @@ describe('celular', () => {
     expect(linkDoEndereco()).toBeNull();
   });
 });
+
+describe('troca de comunidade (fase 2, item 4)', () => {
+  it('drops the old list at once and ignores a late answer from the community left behind', async () => {
+    const { renderHook, waitFor, act } = await import('@testing-library/react');
+    const { useBoras } = await import('./bora');
+    const b = (id: string) => lerBora({ id, autor: 'x', criado_em: 1, expira_em: 9e9 });
+    let soltarVelha!: (v: ReturnType<typeof b>[]) => void;
+    const velha = { boras: () => new Promise((r) => (soltarVelha = r)) } as never;
+    const nova = { boras: async () => [b('cs')] } as never;
+    const { result, rerender } = renderHook(({ srv }) => useBoras(srv, 'eu', [], () => null, true), { initialProps: { srv: velha } });
+    rerender({ srv: nova });
+    await waitFor(() => expect(result.current.boras.map((x) => x.id)).toEqual(['cs']));
+    await act(async () => soltarVelha([b('galera')]));
+    expect(result.current.boras.map((x) => x.id)).toEqual(['cs']);
+  });
+});
