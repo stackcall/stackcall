@@ -18,7 +18,7 @@ const pessoa = (id: string, nome: string, p: Partial<Pessoa> = {}): Pessoa => ({
 export const SERVIDORES_DEMO = [{ url: 'https://fivestack.exemplo', nome: 'Fivestack' }, { url: 'https://cs.exemplo', nome: 'CS da firma' }];
 export const comServidoresDemo = () => modoFalso() && new URLSearchParams(location.search).has('servidores');
 
-/** ?comunidades=1: Galera's instance has communities (phase 2): Galera (default, I own it) and CS da firma (I am admin). */
+/** ?comunidades=1: Galera's instance has communities (phase 2): Galera (default, I own it) and Mix de sexta (I am admin). */
 export const comComunidadesDemo = () => modoFalso() && new URLSearchParams(location.search).has('comunidades');
 // One instance per address, shared by the clients of each community (like one porteiro database).
 type Instancia = { comunidades: Comunidade[]; config: ConfigInstancia; banidos: Map<string, Banido[]> };
@@ -29,7 +29,7 @@ function instancia(url: string) {
   let i = instancias.get(url);
   if (!i) {
     i = {
-      comunidades: [comunidade('galera', 'Galera', 'dono', { padrao: true, emCall: true }), comunidade('cs', 'CS da firma', 'admin', { emCall: true })],
+      comunidades: [comunidade('galera', 'Galera', 'dono', { padrao: true, emCall: true }), comunidade('mix', 'Mix de sexta', 'admin', { emCall: true })],
       config: { criacaoServidores: 'todos', maxServidoresPorPessoa: 3 },
       banidos: new Map([['galera', [{ usuarioId: 'zeca', nome: 'Zeca', banidoEm: Math.floor(Date.now() / 1000) - 86_400 }]]]),
     };

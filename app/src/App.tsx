@@ -636,7 +636,7 @@ export function App() {
         )}
         {adicionando && (
           <div role="dialog" aria-modal="true" aria-label={comunidades ? 'Criar comunidade ou colar convite' : 'Entrar em outro servidor'}
-            className="absolute inset-0 z-30 grid place-items-center overflow-y-auto bg-fundo/85 p-4 max-md:place-items-start max-md:p-2.5"
+            className="absolute inset-0 z-30 flex items-center justify-center overflow-y-auto bg-fundo/85 p-4 max-md:items-start max-md:p-2.5"
             onKeyDown={(e) => e.key === 'Escape' && setAdicionando(false)}>
             <div className={`flex max-w-full flex-col gap-2 ${comunidades && eu?.criacao ? 'w-[920px]' : 'w-[480px]'}`}>
               <div className={comunidades && eu?.criacao ? 'grid grid-cols-2 items-start gap-4 max-md:grid-cols-1' : 'contents'}>

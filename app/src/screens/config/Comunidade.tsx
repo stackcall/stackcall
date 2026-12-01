@@ -39,8 +39,8 @@ export function ConfigComunidade({ servidor, onSalvo }: { servidor: Servidor; on
   if (!c) return erro ? <Faixa>{erro}</Faixa> : <div className="skeleton h-[120px]" aria-label="Carregando a comunidade" />;
   return (
     <div className="flex flex-col">
-      <Linha ajuste="comunidade-nome" titulo="Nome da comunidade" descricao="Aparece na barra de servidores e no convite." coluna>
-        <form onSubmit={enviar} className="flex flex-wrap gap-2">
+      <Linha ajuste="comunidade-nome" titulo="Nome da comunidade" descricao="Aparece na barra de servidores e no convite.">
+        <form onSubmit={enviar} className="flex min-w-0 flex-1 basis-[320px] flex-wrap gap-2">
           <input className="campo min-w-0 flex-1 basis-[220px]" aria-label="Nome da comunidade" value={nome} maxLength={32}
             onChange={(e) => setNome(e.target.value)} autoComplete="off" />
           <button type="submit" className="btn btn-prim" disabled={ocupado || nome.trim() === c.nome || !nome.trim()}>Salvar nome</button>
