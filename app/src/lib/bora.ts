@@ -20,15 +20,19 @@ export function resumoRespostas(b: Bora) {
 
 const avisados = new Set<string>();
 
-/** A new call from someone else: read aloud (same preference as pokes) and a Windows/browser notice. `servidor`: from another saved server. */
-export function avisar(b: Bora, autor: string, sala: string | null, servidor?: string) {
+/**
+ * A new call from someone else: read aloud (same preference as pokes) and a Windows/browser notice.
+ * `servidor`: from another saved server or community; `aoClicar` opens it from the notice.
+ */
+export function avisar(b: Bora, autor: string, sala: string | null, servidor?: string, aoClicar?: () => void) {
   if (avisados.has(b.id)) return;
   avisados.add(b.id);
   const p = lerPreferencias();
   const frase = `${autor} chamou: bora?${b.recado ? ` ${b.recado}` : ''}${servidor ? `, em ${servidor}` : ''}`;
   if (p.cutucarVoz) falar(frase, p.cutucarVolume);
   if (p.cutucarAvisoWindows && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-    new Notification(`${autor}: bora?`, { body: [b.recado, sala && `Sala ${sala}`, servidor].filter(Boolean).join(' · '), tag: `bora-${b.id}` });
+    const n = new Notification(`${autor}: bora?`, { body: [b.recado, sala && `Sala ${sala}`, servidor].filter(Boolean).join(' · '), tag: `bora-${b.id}` });
+    if (aoClicar) n.onclick = () => { window.focus(); aoClicar(); };
   }
 }
 

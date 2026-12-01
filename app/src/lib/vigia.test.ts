@@ -49,3 +49,22 @@ test('a dead session on another server marks it and keeps polling the rest', asy
   expect(ev.aoMudar).toHaveBeenLastCalledWith(new Map([['https://x', { call: false, avisos: 0, semSessao: true }]]));
   v.parar();
 });
+
+test('phase 2: each community of the same origin is watched with its own client, and its notices carry it', async () => {
+  const servidorDe = vi.fn((_url: string, escopo?: { id: string }) => ({
+    pessoas: async () => [pessoa('eu', 'bronze', { cutucadas: escopo?.id === 'cs' ? [{ id: 'k9', de: 'rafa', recado: '', criadoEm: 0 }] : [] }), pessoa('rafa', 'Rafa')],
+    boras: async () => [],
+  }) as unknown as Servidor);
+  const ev = { aoCutucada: vi.fn(), aoBora: vi.fn(), aoEntrouCall: vi.fn(), aoMudar: vi.fn() };
+  const cs = { url: 'https://galera', nome: 'CS', comunidade: 'cs', padrao: false };
+  const v = criarVigia(() => [cs, { url: 'https://galera', nome: 'Galera', comunidade: 'g', padrao: true }], servidorDe, ev, 1000);
+  await vi.advanceTimersByTimeAsync(0);
+  v.parar();
+  expect(servidorDe).toHaveBeenCalledWith('https://galera', { id: 'cs', padrao: false });
+  expect(servidorDe).toHaveBeenCalledWith('https://galera', { id: 'g', padrao: true });
+  expect(ev.aoCutucada).toHaveBeenCalledTimes(1);
+  expect(ev.aoCutucada).toHaveBeenCalledWith(expect.objectContaining({ servidor: cs }));
+  const estado = ev.aoMudar.mock.lastCall?.[0] as Map<string, { avisos: number }> | undefined;
+  expect(estado?.get('https://galera#cs')?.avisos).toBe(1);
+  expect(estado?.get('https://galera#g')?.avisos).toBe(0);
+});
