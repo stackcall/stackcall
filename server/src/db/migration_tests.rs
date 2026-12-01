@@ -63,9 +63,13 @@ fn upgrades_a_disposable_v15_snapshot_without_losing_data() {
         .execute("VACUUM INTO ?1", [&snapshot.0.to_string_lossy()])
         .unwrap();
     let conn = open(&snapshot.0).unwrap();
-    assert_eq!(number(&conn, "PRAGMA user_version"), 18);
+    assert_eq!(number(&conn, "PRAGMA user_version"), 19);
     for (sql, expected) in [
         ("SELECT count(*) FROM pragma_foreign_key_check", 0),
+        (
+            "SELECT count(*) FROM livekit_salas_exclusoes WHERE sala_id IN ('game', 'game:cs:ct', 'game:cs:tr')",
+            3,
+        ),
         (
             "SELECT count(*) FROM servidores WHERE nome = 'Galera' AND membros_convidam AND padrao",
             1,

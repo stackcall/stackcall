@@ -20,6 +20,22 @@ pub fn routes() -> Router<Arc<Config>> {
         .route("/api/salas/{id}", patch(update).delete(delete))
         .route("/api/salas/{id}/token", post(token))
         .route("/api/salas/{id}/cs2/token", post(team_token))
+        .route(
+            "/api/servidores/{servidor_id}/salas",
+            get(list_scoped).post(create_scoped),
+        )
+        .route(
+            "/api/servidores/{servidor_id}/salas/{id}",
+            patch(update).delete(delete),
+        )
+        .route(
+            "/api/servidores/{servidor_id}/salas/{id}/token",
+            post(token),
+        )
+        .route(
+            "/api/servidores/{servidor_id}/salas/{id}/cs2/token",
+            post(team_token),
+        )
         .route("/internal/livekit-join", get(authorize_signal))
 }
 
@@ -72,8 +88,8 @@ async fn authorize_signal(
     let screen = identity != user_id;
     let user_id = user_id.to_owned();
     db::run(config, move |conn| {
-        let server = communities::default_id(conn)?;
-        let member = communities::membership(conn, &server, &user_id).map_err(|status| {
+        let (server, logical) = split_media_room(&room).ok_or(StatusCode::UNAUTHORIZED)?;
+        let member = communities::membership(conn, server, &user_id).map_err(|status| {
             if status == StatusCode::NOT_FOUND {
                 StatusCode::UNAUTHORIZED
             } else {
@@ -83,7 +99,7 @@ async fn authorize_signal(
         if (member.silenced && microphone) || (screen && member.guest_deadline.is_some()) {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        ensure_exists(conn, &room).map_err(|status| {
+        ensure_exists_in(conn, logical, Some(server)).map_err(|status| {
             if status == StatusCode::NOT_FOUND {
                 StatusCode::UNAUTHORIZED
             } else {
@@ -95,8 +111,15 @@ async fn authorize_signal(
     .await
 }
 
-pub fn ensure_exists(conn: &rusqlite::Connection, id: &str) -> Result<(), StatusCode> {
-    ensure_exists_in(conn, id, None)
+pub(crate) fn media_room(server: &str, id: &str) -> String {
+    format!("sc:{server}:{id}")
+}
+
+pub(crate) fn split_media_room(room: &str) -> Option<(&str, &str)> {
+    let (server, logical) = room.strip_prefix("sc:")?.split_once(':')?;
+    let parent = parent_id(logical);
+    (auth::is_hex(server, 32) && !parent.is_empty() && !parent.contains(':'))
+        .then_some((server, logical))
 }
 
 pub fn ensure_exists_in(
@@ -189,33 +212,65 @@ fn room_name(name: String) -> Result<String, StatusCode> {
     Ok(name.to_owned())
 }
 
+#[derive(Deserialize)]
+struct RoomPath {
+    servidor_id: Option<String>,
+    id: Option<String>,
+}
+
+fn membership_for(
+    conn: &rusqlite::Connection,
+    user: &User,
+    requested: Option<&str>,
+) -> Result<(String, communities::Membership), StatusCode> {
+    user.ensure_active(conn)?;
+    let server = communities::scope_id(conn, requested)?;
+    let membership = communities::membership(conn, &server, &user.id)?;
+    Ok((server, membership))
+}
+
 async fn list(
     State(config): State<Arc<Config>>,
     user: User,
 ) -> Result<Json<Vec<Room>>, StatusCode> {
-    let rooms = db::run(config.clone(), move |conn| {
-        user.current_role(conn)?;
+    list_in(config, user, None).await
+}
+
+async fn list_scoped(
+    State(config): State<Arc<Config>>,
+    user: User,
+    Path(server): Path<String>,
+) -> Result<Json<Vec<Room>>, StatusCode> {
+    list_in(config, user, Some(server)).await
+}
+
+async fn list_in(
+    config: Arc<Config>,
+    user: User,
+    requested: Option<String>,
+) -> Result<Json<Vec<Room>>, StatusCode> {
+    let (server, rooms) = db::run(config.clone(), move |conn| {
+        let (server, _) = membership_for(conn, &user, requested.as_deref())?;
         let mut query = conn
-            .prepare("SELECT id, nome, ordem FROM salas
-                WHERE servidor_id = (SELECT id FROM servidores WHERE padrao = 1) ORDER BY ordem, id")
+            .prepare("SELECT id, nome, ordem FROM salas WHERE servidor_id = ?1 ORDER BY ordem, id")
             .map_err(db::internal)?;
         let rooms = query
-            .query_map([], Room::from_row)
+            .query_map([&server], Room::from_row)
             .map_err(db::internal)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(db::internal)?;
-        Ok(rooms)
+        Ok((server, rooms))
     })
     .await?;
     let online = sleep::presence(&config).await;
     let mut visible = Vec::new();
     for mut room in rooms {
-        (room.pessoas, room.no_ar) = online.room_status(&room.id);
+        (room.pessoas, room.no_ar) = online.room_status(&media_room(&server, &room.id));
         let children = [Team::Ct, Team::Tr]
             .into_iter()
             .filter_map(|team| {
                 let id = team.room_id(&room.id);
-                let (pessoas, no_ar) = online.room_status(&id);
+                let (pessoas, no_ar) = online.room_status(&media_room(&server, &id));
                 (pessoas > 0).then(|| Room {
                     id,
                     nome: format!("{} · {}", room.nome, team.name()),
@@ -236,18 +291,47 @@ async fn list(
 async fn create(
     State(config): State<Arc<Config>>,
     user: User,
+    headers: HeaderMap,
     Json(input): Json<RoomInput>,
 ) -> Result<(StatusCode, Json<Room>), StatusCode> {
-    user.manager()?;
+    user.protect_write(&config, &headers)?;
+    create_in(config, user, None, input).await
+}
+
+async fn create_scoped(
+    State(config): State<Arc<Config>>,
+    user: User,
+    Path(server): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<RoomInput>,
+) -> Result<(StatusCode, Json<Room>), StatusCode> {
+    user.protect_write(&config, &headers)?;
+    create_in(config, user, Some(server), input).await
+}
+
+async fn create_in(
+    config: Arc<Config>,
+    user: User,
+    requested: Option<String>,
+    input: RoomInput,
+) -> Result<(StatusCode, Json<Room>), StatusCode> {
     let name = room_name(input.nome.ok_or(StatusCode::BAD_REQUEST)?)?;
     db::run(config, move |conn| {
-        user.ensure_manager(conn)?;
-        let room = conn.query_row(
-            "INSERT INTO salas (id, nome, ordem) VALUES (?1, ?2, COALESCE(?3,
-                 (SELECT MAX(ordem) FROM salas WHERE servidor_id = (SELECT id FROM servidores WHERE padrao = 1)) + 1, 0))
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(db::internal)?;
+        let (server, membership) = membership_for(&tx, &user, requested.as_deref())?;
+        communities::manager(&membership.role)?;
+        let room = tx
+            .query_row(
+                "INSERT INTO salas (id, nome, ordem, servidor_id) VALUES (?1, ?2,
+              COALESCE(?3, (SELECT MAX(ordem) FROM salas WHERE servidor_id = ?4) + 1, 0), ?4)
              RETURNING id, nome, ordem",
-            params![auth::id(), name, input.ordem], Room::from_row,
-        ).map_err(db::internal)?;
+                params![auth::id(), name, input.ordem, server],
+                Room::from_row,
+            )
+            .map_err(db::internal)?;
+        tx.commit().map_err(db::internal)?;
         Ok((StatusCode::CREATED, Json(room)))
     })
     .await
@@ -256,27 +340,34 @@ async fn create(
 async fn update(
     State(config): State<Arc<Config>>,
     user: User,
-    Path(id): Path<String>,
+    Path(path): Path<RoomPath>,
+    headers: HeaderMap,
     Json(input): Json<RoomInput>,
 ) -> Result<Json<Room>, StatusCode> {
-    user.manager()?;
+    user.protect_write(&config, &headers)?;
+    let id = path.id.ok_or(StatusCode::NOT_FOUND)?;
     let name = input.nome.map(room_name).transpose()?;
     if name.is_none() && input.ordem.is_none() {
         return Err(StatusCode::BAD_REQUEST);
     }
     db::run(config, move |conn| {
-        user.ensure_manager(conn)?;
-        conn.query_row(
-            "UPDATE salas SET nome = COALESCE(?1, nome), ordem = COALESCE(?2, ordem) WHERE id = ?3
-             AND servidor_id = (SELECT id FROM servidores WHERE padrao = 1)
-             RETURNING id, nome, ordem",
-            params![name, input.ordem, id],
-            Room::from_row,
-        )
-        .optional()
-        .map_err(db::internal)?
-        .map(Json)
-        .ok_or(StatusCode::NOT_FOUND)
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(db::internal)?;
+        let (server, membership) = membership_for(&tx, &user, path.servidor_id.as_deref())?;
+        communities::manager(&membership.role)?;
+        let room = tx
+            .query_row(
+                "UPDATE salas SET nome = COALESCE(?1, nome), ordem = COALESCE(?2, ordem)
+             WHERE id = ?3 AND servidor_id = ?4 RETURNING id, nome, ordem",
+                params![name, input.ordem, id, server],
+                Room::from_row,
+            )
+            .optional()
+            .map_err(db::internal)?
+            .ok_or(StatusCode::NOT_FOUND)?;
+        tx.commit().map_err(db::internal)?;
+        Ok(Json(room))
     })
     .await
 }
@@ -284,17 +375,21 @@ async fn update(
 async fn delete(
     State(config): State<Arc<Config>>,
     user: User,
-    Path(id): Path<String>,
+    Path(path): Path<RoomPath>,
+    headers: HeaderMap,
 ) -> Result<StatusCode, StatusCode> {
-    user.manager()?;
+    user.protect_write(&config, &headers)?;
+    let id = path.id.ok_or(StatusCode::NOT_FOUND)?;
     db::run(config, move |conn| {
-        let tx = conn.transaction().map_err(db::internal)?;
-        user.ensure_manager(&tx)?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(db::internal)?;
+        let (server, membership) = membership_for(&tx, &user, path.servidor_id.as_deref())?;
+        communities::manager(&membership.role)?;
         if tx
             .execute(
-                "DELETE FROM salas WHERE id = ?1
-                AND servidor_id = (SELECT id FROM servidores WHERE padrao = 1)",
-                [&id],
+                "DELETE FROM salas WHERE id = ?1 AND servidor_id = ?2",
+                params![id, server],
             )
             .map_err(db::internal)?
             == 0
@@ -303,8 +398,8 @@ async fn delete(
         }
         for room in [Team::Ct.room_id(&id), Team::Tr.room_id(&id), id] {
             tx.execute(
-                "INSERT INTO livekit_salas_exclusoes (sala_id) VALUES (?1)",
-                [room],
+                "INSERT INTO livekit_salas_exclusoes (sala_id, servidor_id) VALUES (?1, ?2)",
+                params![media_room(&server, &room), server],
             )
             .map_err(db::internal)?;
         }
@@ -317,9 +412,17 @@ async fn delete(
 async fn token(
     State(config): State<Arc<Config>>,
     user: User,
-    Path(id): Path<String>,
+    Path(path): Path<RoomPath>,
+    headers: HeaderMap,
 ) -> Result<Response, StatusCode> {
-    issue_token(config, user, id).await
+    user.protect_write(&config, &headers)?;
+    issue_token(
+        config,
+        user,
+        path.servidor_id,
+        path.id.ok_or(StatusCode::NOT_FOUND)?,
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -330,30 +433,28 @@ struct TeamInput {
 async fn team_token(
     State(config): State<Arc<Config>>,
     user: User,
-    Path(id): Path<String>,
+    Path(path): Path<RoomPath>,
+    headers: HeaderMap,
     Json(input): Json<TeamInput>,
 ) -> Result<Response, StatusCode> {
+    user.protect_write(&config, &headers)?;
+    let id = path.id.ok_or(StatusCode::NOT_FOUND)?;
     if id.contains(':') {
         return Err(StatusCode::NOT_FOUND);
     }
-    issue_token(config, user, input.time.room_id(&id)).await
+    issue_token(config, user, path.servidor_id, input.time.room_id(&id)).await
 }
 
-async fn issue_token(config: Arc<Config>, user: User, id: String) -> Result<Response, StatusCode> {
-    let (user, name, room) = db::run(config.clone(), move |conn| {
-        user.current_role(conn)?;
-        let name: String = conn
-            .query_row(
-                "SELECT u.nome FROM usuarios u WHERE u.id = ?1 AND u.removido_em IS NULL
-             AND EXISTS (SELECT 1 FROM salas WHERE id = ?2
-                AND servidor_id = (SELECT id FROM servidores WHERE padrao = 1))",
-                params![user.id, parent_id(&id)],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(db::internal)?
-            .ok_or(StatusCode::NOT_FOUND)?;
-        Ok((user, name, id))
+async fn issue_token(
+    config: Arc<Config>,
+    user: User,
+    requested: Option<String>,
+    room: String,
+) -> Result<Response, StatusCode> {
+    let (user, server, room) = db::run(config.clone(), move |conn| {
+        let (server, _) = membership_for(conn, &user, requested.as_deref())?;
+        ensure_exists_in(conn, &room, Some(&server))?;
+        Ok((user, server, room))
     })
     .await?;
     if !sleep::token_ready(&config).await {
@@ -365,23 +466,30 @@ async fn issue_token(config: Arc<Config>, user: User, id: String) -> Result<Resp
             .into_response());
     }
     let tokens = db::run(config.clone(), move |conn| {
-        user.current_role(conn)?;
-        ensure_exists(conn, &room)?;
-        let server = communities::default_id(conn)?;
+        user.ensure_active(conn)?;
         let member = communities::membership(conn, &server, &user.id)?;
-        // Waiting for LiveKit to wake does not spend the issuance quota.
+        ensure_exists_in(conn, &room, Some(&server))?;
+        let name: String = conn
+            .query_row(
+                "SELECT nome FROM usuarios WHERE id = ?1",
+                [&user.id],
+                |row| row.get(0),
+            )
+            .map_err(db::internal)?;
         crate::allow(
             &config.token_attempts,
             crate::RateKey::Account(user.id.clone()),
             12,
         )?;
-        config.livekit.tokens(
+        let mut tokens = config.livekit.tokens(
             &user.id,
             &name,
-            room,
+            media_room(&server, &room),
             member.guest_deadline,
             member.silenced,
-        )
+        )?;
+        tokens.sala_id = room;
+        Ok(tokens)
     })
     .await?;
     Ok(Json(tokens).into_response())

@@ -1,7 +1,7 @@
 use crate::{
     Config,
     auth::{self, User},
-    db, rooms, sleep, valid_name,
+    db, sleep, valid_name,
 };
 use axum::{
     Json, Router,
@@ -73,6 +73,13 @@ pub(crate) fn default_id(conn: &Connection) -> Result<String, StatusCode> {
     .map_err(db::internal)
 }
 
+pub(crate) fn scope_id(conn: &Connection, requested: Option<&str>) -> Result<String, StatusCode> {
+    match requested {
+        Some(id) => Ok(id.to_owned()),
+        None => default_id(conn),
+    }
+}
+
 pub(crate) fn membership(
     conn: &Connection,
     server: &str,
@@ -118,17 +125,6 @@ fn current_community(conn: &Connection, user: &User, id: &str) -> Result<Communi
     .ok_or(StatusCode::NOT_FOUND)
 }
 
-fn in_call(conn: &Connection, room: Option<&str>) -> Result<Option<String>, StatusCode> {
-    let Some(room) = room else { return Ok(None) };
-    conn.query_row(
-        "SELECT servidor_id FROM salas WHERE id = ?1",
-        [rooms::parent_id(room)],
-        |row| row.get(0),
-    )
-    .optional()
-    .map_err(db::internal)
-}
-
 async fn list(
     State(config): State<Arc<Config>>,
     user: User,
@@ -136,7 +132,6 @@ async fn list(
     let presence = sleep::presence(&config).await;
     db::run(config, move |conn| {
         user.ensure_active(conn)?;
-        let active = in_call(conn, presence.room_for(&user.id))?;
         let mut query = conn
             .prepare(&format!(
                 "{ACTIVE_MEMBERSHIP} ORDER BY s.padrao DESC, s.nome, s.id"
@@ -148,7 +143,7 @@ async fn list(
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(db::internal)?;
         for item in &mut items {
-            item.em_call = active.as_ref() == Some(&item.id);
+            item.em_call = presence.room_for(&user.id, &item.id).is_some();
         }
         Ok(Json(items))
     })
@@ -163,7 +158,7 @@ async fn detail(
     let presence = sleep::presence(&config).await;
     db::run(config, move |conn| {
         let mut item = current_community(conn, &user, &id)?;
-        item.em_call = in_call(conn, presence.room_for(&user.id))?.as_ref() == Some(&id);
+        item.em_call = presence.room_for(&user.id, &id).is_some();
         Ok(Json(item))
     })
     .await
@@ -269,7 +264,7 @@ async fn update(
             params![name,input.membros_convidam,id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         ).map_err(db::internal)?;
-        item.em_call = in_call(&tx, presence.room_for(&user.id))?.as_ref() == Some(&id);
+        item.em_call = presence.room_for(&user.id, &id).is_some();
         tx.commit().map_err(db::internal)?;
         Ok(Json(item))
     }).await

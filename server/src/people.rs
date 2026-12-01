@@ -1,7 +1,7 @@
 use crate::{
     Config,
     auth::{self, Profile, User},
-    db, moderation, pokes, sleep,
+    communities, db, moderation, pokes, sleep,
 };
 use axum::{
     Json, Router,
@@ -44,6 +44,7 @@ async fn list(
     let online = sleep::presence(&config).await;
     db::run(config, move |conn| {
         user.current_role(conn)?;
+        let server = communities::default_id(conn)?;
         let mut people = {
             let mut friends = conn
                 .prepare("SELECT amigo_id FROM amizades WHERE usuario_id = ?1")
@@ -66,7 +67,7 @@ async fn list(
                 .map_err(db::internal)?
                 .map(|row| {
                     row.map(|(profile, jogo)| {
-                        let sala = online.room_for(&profile.id);
+                        let sala = online.room_for(&profile.id, &server);
                         Person {
                             amigo: friends.contains(&profile.id),
                             online: sala.is_some(),
@@ -85,7 +86,7 @@ async fn list(
             .iter_mut()
             .find(|person| person.profile.id == user.id)
         {
-            own.mudanca_sala = moderation::pending_move(conn, &user.id)?;
+            own.mudanca_sala = moderation::pending_move(conn, &server, &user.id)?;
             own.cutucadas = Some(pokes::take(conn, &user.id)?);
         }
         Ok(Json(people))

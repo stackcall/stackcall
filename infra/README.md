@@ -129,6 +129,16 @@ O workflow do README usa `RELEASES_README_TOKEN`, com permissão `Contents: writ
 
 Em PR, Gitleaks bloqueia achados no range base..head. A varredura de histórico roda separadamente no agendamento. OSV lista advisories dos lockfiles e é informativo no PR. O job Linux também executa o teste WebSocket com a imagem Caddy fixada no selfhost.
 
+## Comunidades na mesma instância e teto de mídia
+
+Os nomes internos do LiveKit usam `sc:<servidor_id>:<sala_id>`. As salas de time acrescentam `:cs:ct` ou `:cs:tr`. Desktop e navegador mantêm os IDs lógicos retornados pela API. Na atualização, avise a janela de reconexão, pois a guarda passa a recusar os tokens dos nomes antigos. O porteiro enfileira o encerramento desses nomes e conserva as exclusões já pendentes. Deixe a guarda do Caddy na frente da sinalização e a entrada direta do WebSocket do LiveKit restrita à rede interna.
+
+O orçamento da VPS para os dois serviços é de **100 Mbit/s**. Reserve **50 Mbit/s para o Fivestack** e limite a saída agregada da mídia do Stackcall a **50 Mbit/s**. Use uma classe de saída para todo o tráfego do LiveKit e do TURN, compartilhada por todas as comunidades e espectadores. O tempo de upload de um apresentador ou o bitrate de um único stream não medem o repasse total.
+
+Na homologação, identifique o caminho da mídia na rede do contêiner e na interface pública, incluindo UDP, fallback TCP e retransmissão por TURN. Configure a classe de egress do host com identificação do serviço que permaneça válida após o NAT. Classificar só por porta de destino pode perder fluxos de retorno e relay. Confira os contadores da classe e da interface pública com duas comunidades transmitindo simultaneamente e vários espectadores. Repita com um espectador em TURN e verifique que a saída agregada fica sob o teto e que o Fivestack conserva sua reserva.
+
+Este repositório documenta o procedimento. A instalação no host e a aferição são feitas pelo operador.
+
 ## Backup diário do porteiro
 
 No host Linux com Python 3 e systemd, rode os comandos a partir da raiz do repositório. Use o mesmo projeto e os mesmos argumentos do Compose que já opera o porteiro.
