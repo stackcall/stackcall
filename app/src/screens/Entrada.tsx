@@ -18,8 +18,8 @@ type Props = {
   link: LinkConvite | null;
   servidorDe(url: string): Servidor;
   onLink(link: LinkConvite | null): void;
-  /** `eu.salaId`: the accepted invite's room, to go straight in. */
-  onEntrou(servidor: Servidor, nomeServidor: string, eu: Usuario & { salaId?: string | null }): void;
+  /** `eu.salaId`: the accepted invite's room, to go straight in. `eu.servidorId`: the community to open (phase 2). */
+  onEntrou(servidor: Servidor, nomeServidor: string, eu: Usuario & { salaId?: string | null; servidorId?: string | null }): void;
   onConfig(): void;
   /** Already logged in somewhere: lets the person go back. */
   onVoltar?(): void;
@@ -106,8 +106,11 @@ function ComLink({ link, servidor, onTrocar, onEntrou }: {
   // Fixed member only: optional login in the invite, then one step to create a passkey or password.
   const [login, setLogin] = useState('');
   const [erroLogin, setErroLogin] = useState<string>();
-  const [passo, setPasso] = useState<{ eu: Usuario & { salaId?: string | null }; nomeServidor: string } | null>(null);
+  const [passo, setPasso] = useState<{ eu: Usuario & { salaId?: string | null; servidorId?: string | null }; nomeServidor: string } | null>(null);
   const fixo = !link.aparelho && !!previa && previa.tipo !== 'convidado';
+  // Phase 2 instance: the invite joins a community; with a session here it uses my own account (/participar).
+  const [comunidades, setComunidades] = useState(false);
+  const [contaAqui, setContaAqui] = useState<Usuario | null>(null);
 
   useEffect(() => {
     if (link.aparelho) return;
@@ -117,11 +120,32 @@ function ComLink({ link, servidor, onTrocar, onEntrou }: {
     // a second account); with the server listed, the normal entry flow stays.
     // The demo has a single fake server for every link, so it would always look "already in".
     const listado = modoFalso() || lerServidores().some((s) => s.url === link.servidor);
-    (listado ? Promise.resolve(false) : servidor.temSessao())
-      .then((tem) => (tem ? servidor.eu() : null))
-      .then((eu) => vivo && setJaSou(eu), () => undefined);
+    void Promise.all([servidor.info().catch(() => null), servidor.temSessao()]).then(async ([info, tem]) => {
+      if (!vivo) return;
+      if (info?.comunidades) {
+        setComunidades(true);
+        const eu = tem ? await servidor.eu().catch(() => null) : null;
+        if (vivo) setContaAqui(eu);
+        return;
+      }
+      const eu = !listado && tem ? await servidor.eu().catch(() => null) : null;
+      if (vivo) setJaSou(eu);
+    }, () => undefined);
     return () => { vivo = false; };
   }, [servidor, link]);
+
+  async function participarComConta() {
+    setOcupado(true);
+    setErro(undefined);
+    try {
+      onEntrou(servidor, previa?.servidor || host, await servidor.participar(link.codigo));
+    } catch (e) {
+      setErro(e instanceof ApiError && e.status === 403
+        ? 'Este convite não deixa você entrar com a sua conta. Se você foi banido desta comunidade, peça para um admin desbanir.'
+        : e instanceof Error ? e.message : String(e));
+      setOcupado(false);
+    }
+  }
 
   async function continuarComo(eu: Usuario) {
     setOcupado(true);
@@ -146,6 +170,35 @@ function ComLink({ link, servidor, onTrocar, onEntrou }: {
     );
   }
 
+  if (contaAqui && previa) {
+    const visita = previa.tipo === 'convidado';
+    return (
+      <div className="janela flex flex-col" aria-label="Entrar com a sua conta">
+        <div className="barra barra-lima">Convite<span className="ml-auto truncate font-medium">{host}</span></div>
+        <div className="flex flex-col gap-4 p-5">
+          <div className="flex flex-col gap-1">
+            <span className="rotulo">{previa.convidadoPor ? `${previa.convidadoPor} chamou você para` : 'Você foi chamado para'}</span>
+            <b className="font-display text-[48px] max-md:text-[36px]">{previa.servidor || host}</b>
+          </div>
+          <p className="m-0">
+            {visita
+              ? <>Este é um convite de visita, e você já tem conta neste servidor como <b>{contaAqui.nome}</b>. Peça um convite de membro para entrar com a sua conta.</>
+              : <>Você já tem conta neste servidor como <b>{contaAqui.nome}</b>. Entre nesta comunidade com a mesma conta: sem cadastro novo, e as suas outras comunidades continuam.</>}
+          </p>
+          {erro && <p role="alert" className="m-0 text-perigo">{erro}</p>}
+          <div className="flex gap-2">
+            <button type="button" className="btn" onClick={onTrocar} disabled={ocupado}>Outro link</button>
+            {!visita && (
+              <button type="button" className="btn btn-prim btn-lg flex-1" disabled={ocupado} onClick={() => void participarComConta()}>
+                {ocupado ? 'Entrando…' : `Entrar como ${contaAqui.nome}`}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (passo) return <PassoConta servidor={servidor} login={passo.eu.login ?? null} onFim={() => onEntrou(servidor, passo.nomeServidor, passo.eu)} />;
 
   async function entrar(e: FormEvent) {
@@ -157,7 +210,10 @@ function ComLink({ link, servidor, onTrocar, onEntrou }: {
     setErro(undefined);
     setErroLogin(undefined);
     try {
-      const eu = link.aparelho ? await servidor.entrarAparelho(link.codigo) : await servidor.aceitar(link.codigo, nome.trim(), fixo && l ? l : undefined);
+      const login = fixo && l ? l : undefined;
+      // Phase 2: a new account joins the invite's community (/participar); an older instance keeps /aceitar.
+      const eu = link.aparelho ? await servidor.entrarAparelho(link.codigo)
+        : comunidades ? await servidor.participar(link.codigo, { nome: nome.trim(), login }) : await servidor.aceitar(link.codigo, nome.trim(), login);
       store.set('nome', eu.nome);
       // Best effort: the account exists already; a failed photo just leaves the initial.
       if (!link.aparelho && usarBase && base?.avatar) Object.assign(eu, await servidor.imagem('avatar', fotoBase(base.avatar)).catch(() => ({})));
