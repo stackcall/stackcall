@@ -459,7 +459,7 @@ export function App() {
           setSala(null);
           setAviso(null);
           if (!falso) escolherServidor(s.url);
-          void carregar(s, novo.salaId ?? (ehConvidado(novo) ? 'primeira' : undefined));
+          void carregar(s, novo.salaId ?? (ehConvidado(novo) ? 'primeira' : undefined), novo.servidorId);
         }}
       />
     );
