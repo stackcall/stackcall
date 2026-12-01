@@ -347,7 +347,7 @@ async fn data_export_contains_only_the_requesters_data() {
             .unwrap();
         for (account, text) in [(&owner, "Minha mensagem"), (&other, "Mensagem alheia")] {
             db.execute(
-                "INSERT INTO mensagens VALUES (?1, ?2, ?3, ?4, 123)",
+                "INSERT INTO mensagens (id, sala_id, usuario_id, texto, criado_em) VALUES (?1, ?2, ?3, ?4, 123)",
                 rusqlite::params![auth::id(), room, id(account), text],
             )
             .unwrap();
@@ -427,7 +427,7 @@ async fn password_deletion_removes_credentials_and_replays_over_a_pre_deletion_s
             .query_row("SELECT id FROM salas LIMIT 1", [], |row| row.get(0))
             .unwrap();
         db.execute(
-            "INSERT INTO mensagens VALUES ('m', ?1, ?2, 'mensagem', 0)",
+            "INSERT INTO mensagens (id, sala_id, usuario_id, texto, criado_em) VALUES ('m', ?1, ?2, 'mensagem', 0)",
             rusqlite::params![room, id(&account)],
         )
         .unwrap();
@@ -2344,7 +2344,7 @@ async fn livekit_sleeps_only_after_idle_and_starts_on_an_authenticated_token_req
         .db
         .lock()
         .unwrap()
-        .execute("INSERT INTO salas VALUES ('room-in-use', 'Em uso', 99)", [])
+        .execute("INSERT INTO salas (id, nome, ordem) VALUES ('room-in-use', 'Em uso', 99)", [])
         .unwrap();
     sleep.check_idle(livekit).await;
     tokio::time::sleep(Duration::from_millis(30)).await;
@@ -2414,7 +2414,7 @@ async fn cs2_rooms_have_stable_team_ids_and_are_listed_only_while_occupied() {
         .db
         .lock()
         .unwrap()
-        .execute("INSERT INTO salas VALUES ('cs', 'CS', 1)", [])
+        .execute("INSERT INTO salas (id, nome, ordem) VALUES ('cs', 'CS', 1)", [])
         .unwrap();
     let enter = |room: &'static str, team: &'static str| async move {
         send(
@@ -2857,7 +2857,7 @@ async fn room_moderation_checks_roles_and_keeps_the_target_in_the_group() {
         )
         .unwrap();
         db.execute(
-            "INSERT INTO salas VALUES ('room-in-use', 'Em uso', 99), ('dest', 'Destino', 100)",
+            "INSERT INTO salas (id, nome, ordem) VALUES ('room-in-use', 'Em uso', 99), ('dest', 'Destino', 100)",
             [],
         )
         .unwrap();
@@ -3662,7 +3662,7 @@ async fn friendship_is_personal_and_presence_comes_from_livekit() {
         .db
         .lock()
         .unwrap()
-        .execute("INSERT INTO salas VALUES ('room-in-use', 'Em uso', 99)", [])
+        .execute("INSERT INTO salas (id, nome, ordem) VALUES ('room-in-use', 'Em uso', 99)", [])
         .unwrap();
     let owner_token = session(&owner);
     let member_token = session(&member);

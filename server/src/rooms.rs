@@ -234,7 +234,7 @@ async fn create(
     db::run(config, move |conn| {
         user.ensure_manager(conn)?;
         let room = conn.query_row(
-            "INSERT INTO salas VALUES (?1, ?2, COALESCE(?3, (SELECT MAX(ordem) FROM salas) + 1, 0))
+            "INSERT INTO salas (id, nome, ordem) VALUES (?1, ?2, COALESCE(?3, (SELECT MAX(ordem) FROM salas) + 1, 0))
              RETURNING id, nome, ordem",
             params![auth::id(), name, input.ordem], Room::from_row,
         ).map_err(db::internal)?;
