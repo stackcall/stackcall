@@ -102,7 +102,7 @@ export function MenuPessoa({ ancora, person, perfil, eu, salas, salaAtual, esper
               </div>
             ) : item('sair', 'Tirar da sala…', () => setSub('tirar'), { perigo: true })}
             {a.onSilenciarMic && item(silenciado ? 'mic' : 'mic-off', silenciado ? 'Liberar o microfone' : 'Bloquear o microfone',
-              fazer(() => a.onSilenciarMic?.(!silenciado)), { dica: 'nesta comunidade' })}
+              fazer(() => a.onSilenciarMic?.(!silenciado)))}
             {a.onExpulsar && (sub === 'expulsar' ? (
               <div role="alertdialog" aria-label={`Expulsar ${person.name} da comunidade`} className="mx-2 my-1 flex flex-col gap-2 border border-perigo p-2.5">
                 <span className="text-[13px]">Expulsar <b>{person.name}</b>? Sai da voz e da comunidade. Volta só com um convite novo.</span>

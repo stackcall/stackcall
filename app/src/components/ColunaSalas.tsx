@@ -25,7 +25,8 @@ export function ColunaSalas({ nomeServidor, salas, sala, pessoas, eu, onSala, on
   return (
     <aside aria-label={`Servidor ${nomeServidor}`} className="janela flex min-h-0 flex-col">
       <div className="flex items-center gap-1 border-b border-borda py-1.5 pr-1.5 pl-3">
-        <h2 className="m-0 min-w-0 flex-1 truncate text-[24px] leading-none" title={nomeServidor}>{nomeServidor}</h2>
+        {/* Community names run longer than "Galera": a long one drops a size and takes two lines instead of an ellipsis. */}
+        <h2 className={`m-0 line-clamp-2 min-w-0 flex-1 break-words leading-none ${nomeServidor.length > 9 ? 'text-[18px]' : 'text-[24px]'}`} title={nomeServidor}>{nomeServidor}</h2>
         <button type="button" className="btn btn-fant btn-icone" aria-label={`Buscar sala, pessoa ou ajuste (${teclaPaleta()})`} title={`Buscar (${teclaPaleta()})`} onClick={onBusca}><Icone nome="busca" /></button>
         {onClipes && <button type="button" className="btn btn-fant btn-icone" aria-label="Clipes" title="Clipes" onClick={onClipes}><Icone nome="filme" /></button>}
         <button type="button" className="btn btn-fant btn-icone" aria-label="Configurações" title="Configurações" onClick={onConfig}><Icone nome="ajustes" /></button>
