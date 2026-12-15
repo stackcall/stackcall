@@ -27,3 +27,15 @@ test('phase 2: the community opened last is kept per origin, and a push link ope
   history.replaceState(null, '', '/app/#servidor=../x');
   expect(comunidadeDoEndereco()).toBeNull();
 });
+
+test('the dead Contabo server leaves the saved list when the app loads', async () => {
+  localStorage.setItem('stackcall.servidores', JSON.stringify([
+    { url: 'https://stackcall.80-190-79-129.sslip.io/', nome: 'Velho' },
+    { url: 'https://galera.exemplo', nome: 'Galera' },
+  ]));
+  localStorage.setItem('stackcall.servidorAtual', 'https://stackcall.80-190-79-129.sslip.io');
+  vi.resetModules();
+  const { lerServidores } = await import('./servidores');
+  expect(lerServidores().map((s) => s.nome)).toEqual(['Galera']);
+  expect(localStorage.getItem('stackcall.servidorAtual')).toBeNull();
+});
