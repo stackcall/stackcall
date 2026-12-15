@@ -4,7 +4,7 @@ import { lerConvite, type LinkConvite } from './convite';
 import { naWeb } from './ambiente';
 
 /** Our group's server. Others come in by invite link (one server = one group). */
-export const SERVIDOR_OFICIAL = 'https://stackcall.80-190-79-129.sslip.io';
+export const SERVIDOR_OFICIAL = 'https://stackcall.189-24-41-150.sslip.io';
 
 /** `comunidades`: last list seen on a phase 2 instance, so the bar shows one square per community. */
 export type ServidorSalvo = { url: string; nome: string; comunidades?: { id: string; nome: string; padrao: boolean }[] };
@@ -68,6 +68,12 @@ export function esquecerServidor(url: string) {
   if (localStorage.getItem(ATUAL) === url) localStorage.removeItem(ATUAL);
   return lista;
 }
+
+/** Former official server (Contabo), gone with its data on 2026-12-14. */
+export const SERVIDOR_ENCERRADO = 'https://stackcall.80-190-79-129.sslip.io';
+// Drop it once from the saved list so no dead square stays on the bar.
+for (const s of lerServidores()) if (mesmaOrigem(s.url, SERVIDOR_ENCERRADO)) esquecerServidor(s.url);
+if (mesmaOrigem(localStorage.getItem(ATUAL) ?? '', SERVIDOR_ENCERRADO)) localStorage.removeItem(ATUAL);
 
 // The web app belongs to the server that serves it.
 export const servidorAtual = () => (naWeb() ? location.origin : localStorage.getItem(ATUAL) ?? lerServidores()[0]?.url ?? null);
