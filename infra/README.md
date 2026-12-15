@@ -48,8 +48,8 @@ docker compose -p stackcall -f infra/docker-compose.yml --env-file ~/.config/sta
 docker compose -p stackcall -f infra/docker-compose.yml --env-file ~/.config/stackcall/.env ps
 
 curl --fail --silent --show-error http://127.0.0.1:7880/
-curl --fail --silent --show-error https://stackcall.80-190-79-129.sslip.io/api/health
-curl --fail --silent --show-error --output /dev/null --write-out '%{http_code}\n' https://stackcall.80-190-79-129.sslip.io/api/rtt
+curl --fail --silent --show-error https://stackcall.189-24-41-150.sslip.io/api/health
+curl --fail --silent --show-error --output /dev/null --write-out '%{http_code}\n' https://stackcall.189-24-41-150.sslip.io/api/rtt
 ```
 
 Espere `ok: true` na saúde do porteiro e HTTP 204 no RTT. Para P1, peça dois tokens em `POST /api/token` com o convite privado, nomes diferentes e a mesma sala. Use os tokens no LiveKit Meet e confirme voz nos dois sentidos. Para P5, execute `powershell -NoProfile -File scripts/medir-latencia.ps1 -Json` em duas ou três casas. A primeira amostra pode incluir DNS e TLS, e o cliente HTTP pode reutilizar a conexão nas amostras seguintes. Registre os resultados em `docs/fase0/resultados.md`.

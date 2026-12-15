@@ -4,7 +4,7 @@ Decidido em 24/11/2026 e simplificado no mesmo dia, a pedido do Filippe: o Stack
 
 ## Ideia central: um servidor = um grupo
 
-- Cada servidor Stackcall é **um grupo de amigos**. O nosso é o da VPS (`https://stackcall.80-190-79-129.sslip.io`): só entra quem o Filippe (ou quem ele autorizar) convidar.
+- Cada servidor Stackcall é **um grupo de amigos**. O nosso é o da VPS (`https://stackcall.189-24-41-150.sslip.io`): só entra quem o Filippe (ou quem ele autorizar) convidar.
 - Outra turma que quiser usar baixa o servidor e hospeda o dela (VPS, PC ou rede local), com um comando. Ela não entra no nosso, e nós não entramos no dela.
 - O app fala com vários servidores. Cada um aparece como um grupo na lateral, como "servidores" no Discord, só que cada um é de uma turma.
 - Os dados ficam num arquivo SQLite dentro do próprio servidor (é só um arquivo, sem serviço de banco). Backup = copiar o arquivo.
