@@ -8,7 +8,12 @@ import { PaginaAparelhos } from './config/Aparelhos';
 
 const linha = (nome: RegExp) => screen.getAllByRole('listitem').find((li) => nome.test(li.textContent ?? ''))!;
 
+afterEach(() => vi.useRealTimers());
+
 test('lists my devices, marks this one and gives it no Remover', async () => {
+  // Mid-afternoon, so "3 h ago" stays on the same day whatever time CI runs.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 11, 14, 15, 0));
   render(<PaginaAparelhos servidor={servidorFalso()} />);
   expect(await screen.findByText('PC do quarto')).toBeInTheDocument();
   expect(screen.getAllByRole('listitem')).toHaveLength(3);
