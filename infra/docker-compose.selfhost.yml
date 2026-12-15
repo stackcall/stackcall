@@ -88,6 +88,8 @@ networks:
     ipam:
       config:
         - subnet: 172.31.241.0/29
+          # Dynamic addresses start at .4, so Caddy always gets its fixed .2.
+          ip_range: 172.31.241.4/30
 
 volumes:
   porteiro-data:
