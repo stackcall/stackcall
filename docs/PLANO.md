@@ -10,8 +10,8 @@ Objetivo: um app instalado (.exe) para o Filippe e os amigos. Salas de voz, tran
 
 | # | Decisão | Recomendação |
 |---|---|---|
-| D1 | Onde hospedar o servidor | **VPS atual (Contabo)**, decidido em 24/11 por custo. Nome grátis pelo sslip.io (ver D2), sem ligação com o nome do Fivestack. Limites de memória nos containers. Bitrate total do app limitado a 100 Mbit/s para sobrar porta para o Fivestack. |
-| D2 | Nome do app | **Decidido em 24/11: Stackcall.** Sem domínio comprado no início: o servidor usa `stackcall.80-190-79-129.sslip.io` (grátis, sem conta, certificado Let's Encrypt pelo Caddy). Domínio próprio só quando o código ficar público, se valer a pena. |
+| D1 | Onde hospedar o servidor | **VPS atual (Contabo)**, decidido em 24/11 por custo. Em 14/12/2026 a Contabo foi cancelada e o servidor foi para a VPS Hostinger KVM 4 (Campinas), começando com banco vazio. Nome grátis pelo sslip.io (ver D2), sem ligação com o nome do Fivestack. Limites de memória nos containers. Bitrate total do app limitado a 100 Mbit/s para sobrar porta para o Fivestack. |
+| D2 | Nome do app | **Decidido em 24/11: Stackcall.** Sem domínio comprado no início: o servidor usa `stackcall.189-24-41-150.sslip.io` (até 14/12/2026, `stackcall.80-190-79-129.sslip.io`) (grátis, sem conta, certificado Let's Encrypt pelo Caddy). Domínio próprio só quando o código ficar público, se valer a pena. |
 | D3 | Licença | **Decidido em 24/11: código privado no início, público depois.** Copiar código só de projetos MIT/Apache. Projetos AGPL (Fluxer, Element Call) entram só como ideia. Assim a abertura futura fica livre. |
 | D4 | Assinatura do .exe | **Decidido em 24/11: sem certificado no início.** Os amigos passam pelo aviso do SmartScreen ("Executar assim mesmo"). Quem tem o Smart App Control ligado fica bloqueado. Quando o código ficar público: pedir a assinatura grátis da SignPath Foundation (exige licença aberta, repositório público e build no GitHub Actions). Plano B pago: Certum Open Source, a partir de cerca de €69. |
 | D5 | Quem programa | No T3 Code: núcleo de mídia em Rust e servidor com o Codex; interface com o Claude. |
