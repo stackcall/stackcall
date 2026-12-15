@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.12.1
+
+### Correções
+
+- O app passa a usar o servidor novo do grupo; o antigo sai da barra de servidores
+
 ## v0.12.0
 
 ### Novidades
