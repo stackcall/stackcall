@@ -679,9 +679,9 @@ export async function medirUpload(url: string, segundos = 5, ticket?: string | n
     const [a, b] = await Promise.all([conexao(), conexao()]);
     return a + b || null;
   } catch {
+    controller.abort(); // stop the other lane if one failed
     return null;
   } finally {
     clearTimeout(timer);
-    controller.abort();
   }
 }
