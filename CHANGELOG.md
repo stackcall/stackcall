@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.13.0
+
+### Melhorias
+
+- A transmissão com Intel Quick Sync usa a placa de vídeo para converter a imagem em mais computadores.
+- Ao assistir em grade, você recebe só o áudio do jogo selecionado. A voz da sala continua ativa.
+- O app avisa quando amplia uma imagem menor para a resolução escolhida.
+
+### Correções
+
+- Se o teste de upload falhar, você pode transmitir em 720p a 30 fps com uma placa compatível ou repetir só o teste de rede.
+- Uma tela que você acompanha na grade continua ativa mesmo quando outra tela está com o som ligado.
+- A transmissão recupera a qualidade escolhida quando a conexão volta a ficar estável.
+
+### Ajustes
+
+- A sala dá mais espaço ao vídeo. Você pode fechar a conversa sem perder a mensagem que estava escrevendo.
+- O convite mostra quem pode transmitir a tela. Para compartilhar, escolha Amigo fixo. O convidado de 24 horas pode falar e assistir.
+
 ## v0.12.1
 
 ### Correções
