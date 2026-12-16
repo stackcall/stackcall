@@ -20,7 +20,7 @@ import type { Servidor } from '../lib/servidor';
 import { resolutionOf, type Codec, type Preset } from '../lib/presets';
 import { setTransmissionPaused, stopTransmission, type StreamEvent } from '../lib/sidecar';
 import { AVISO_FORTE, aoMudarVoz, aplicarForte, capturaDe, lerVoz, salvarVoz } from '../lib/voz';
-import { horaDe, type ChatMessage, type Person, type RoomActions, type RoomModel, type Stream, type StreamStats } from './model';
+import { horaDe, type ChatMessage, type Person, type RoomActions, type RoomModel, type Stream } from './model';
 import {
   ScreenAudience, supportsWatching, WATCH_ATTRIBUTE, WATCH_GRACE_MS, WATCH_HEARTBEAT_MS, WATCH_RESOURCE, WATCH_TOPIC,
 } from './screenAudience';
@@ -73,7 +73,6 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const ativa = useInterfaceAtiva();
   const [ping, setPing] = useState<number | null>(null);
-  const [stageStats, setStageStats] = useState<StreamStats | null>(null);
   const [detalhesImagem, setDetalhesImagem] = useState<DetalhesImagem | null>(null);
   const [deafened, setDeafened] = useState(false);
   const [micVersao, setMicVersao] = useState(0);
@@ -83,7 +82,8 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
   const legacyWatchers = useRef(new Map<string, string>());
   const audience = useRef(new ScreenAudience());
   const watchingRef = useRef<string | null>(null);
-  const announcedScreen = useRef<string | null>(null);
+  const gridRef = useRef(false);
+  const announcedScreens = useRef(new Set<string>());
   const watchedVideoEnabled = useRef(true);
   const checkPauseRef = useRef<(() => void) | null>(null);
   const live = useRef<{ track: MediaStreamTrack; info: string } | null>(null);
@@ -107,16 +107,16 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     p.trackPublications.forEach((pub) => {
       if (pub.source !== Track.Source.ScreenShare) return;
       const sim = on && pub === quer;
-      pub.setSubscribed(sim);
+      if (pub.isDesired !== sim) pub.setSubscribed(sim);
       if (sim) {
         pub.setEnabled(videoPermitido());
         // Browser screens have no "screen-low": the SFU low layer is the light one there.
-        if (escolha && pub.trackName !== FAIXA_LEVE) pub.setVideoQuality(leve ? VideoQuality.LOW : VideoQuality.HIGH);
+        if (escolha && !screenParticipant(p.identity)) pub.setVideoQuality(leve ? VideoQuality.LOW : VideoQuality.HIGH);
       }
     });
   };
-  const assistindo = (owner: string) => !!roomRef.current?.remoteParticipants.get(owner + SCREEN_SUFFIX)?.getTrackPublication(Track.Source.ScreenShareAudio)?.isSubscribed
-    || [...(roomRef.current?.remoteParticipants.get(owner + SCREEN_SUFFIX)?.trackPublications.values() ?? [])].some((t) => t.source === Track.Source.ScreenShare && t.isSubscribed);
+  const assistindo = (owner: string) => gridRef.current || watchingRef.current === owner;
+  const screenAudio = (owner: string) => (gridRef.current ? somTelaRef.current : watchingRef.current) === owner;
   const pedirLeve = (owner: string, assistir: boolean) => {
     void roomRef.current?.localParticipant.publishData(encoder.encode(JSON.stringify({ tela: owner + SCREEN_SUFFIX, assistir })),
       { reliable: true, topic: TOPICO_TELA_LEVE }).catch(() => undefined);
@@ -132,7 +132,9 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
   const trocarQualidade = (ownerId: string, q: 'original' | 'leve') => {
     qualidadeRef.current = { ...qualidadeRef.current, [ownerId]: q };
     // Native screens: ask the sender's core for "screen-low", then switch when it appears (TrackPublished).
-    if (assistindo(ownerId) || q === 'original') pedirLeve(ownerId, q === 'leve');
+    if (roomRef.current?.remoteParticipants.has(ownerId + SCREEN_SUFFIX) && assistindo(ownerId)) {
+      pedirLeve(ownerId, q === 'leve');
+    }
     for (const identity of [ownerId, ownerId + SCREEN_SUFFIX]) {
       const p = roomRef.current?.remoteParticipants.get(identity);
       if (p && assistindo(ownerId)) escolherFaixa(p, true);
@@ -156,20 +158,30 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
 
   const announceWatch = (room: Room, repeat = false) => {
     if (roomRef.current !== room || room.state !== 'connected') return;
-    const owner = videoPermitido() ? watchingRef.current : null;
-    const screen = owner
-      ? [owner + SCREEN_SUFFIX, owner].find((id) =>
-        room.remoteParticipants.get(id)?.getTrackPublication(Track.Source.ScreenShare)) ?? null
-      : null;
-    const previous = announcedScreen.current;
+    const screens = new Set<string>();
+    if (videoPermitido()) {
+      const owner = watchingRef.current;
+      if (gridRef.current) {
+        for (const p of room.remoteParticipants.values()) {
+          if (screenOwner(p.identity) !== room.localParticipant.identity && p.getTrackPublication(Track.Source.ScreenShare)) {
+            screens.add(p.identity);
+          }
+        }
+      } else if (owner) {
+        const screen = [owner + SCREEN_SUFFIX, owner].find((id) =>
+          room.remoteParticipants.get(id)?.getTrackPublication(Track.Source.ScreenShare));
+        if (screen) screens.add(screen);
+      }
+    }
+    const previous = announcedScreens.current;
     const send = (screen: string, watching: boolean) => {
       void room.localParticipant.publishData(encoder.encode(JSON.stringify({ screen, watching })),
         { reliable: true, topic: WATCH_TOPIC }).catch(() => undefined);
     };
-    if (previous && previous !== screen) send(previous, false);
-    if (screen && (repeat || screen !== previous)) send(screen, true);
-    announcedScreen.current = screen;
-    if (previous !== screen) rerender();
+    for (const screen of previous) if (!screens.has(screen)) send(screen, false);
+    for (const screen of screens) if (repeat || !previous.has(screen)) send(screen, true);
+    announcedScreens.current = screens;
+    if (previous.size !== screens.size || [...screens].some((s) => !previous.has(s))) rerender();
   };
 
   useEffect(() => {
@@ -230,7 +242,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     const viewers = new ScreenAudience();
     audience.current = viewers;
     // watchingRef survives a retry (same room, new Room): the screen plays again once it is back.
-    announcedScreen.current = null;
+    announcedScreens.current.clear();
     watchedVideoEnabled.current = interfaceAtiva();
 
     let emptySince: number | null = null;
@@ -286,8 +298,8 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
       if (ownScreen) {
         if (pub.source === Track.Source.ScreenShare && pub.trackName !== FAIXA_LEVE) pub.setSubscribed(true);
       } else if (pub.source === Track.Source.ScreenShare) {
-        if (watchingRef.current === owner) escolherFaixa(p, true);
-      } else if (!SCREEN.includes(pub.source) || watchingRef.current === owner) {
+        if (gridRef.current || watchingRef.current === owner) escolherFaixa(p, true);
+      } else if (!SCREEN.includes(pub.source) || screenAudio(owner)) {
         pub.setSubscribed(true);
       }
     };
@@ -295,6 +307,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     const clearWatch = (owner: string) => {
       if (closed || watchingRef.current !== owner) return;
       watchingRef.current = null;
+      setDetalhesImagem(null);
       void sendWatch(room, null);
       announceWatch(room);
       rerender();
@@ -332,10 +345,11 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
       .on(RoomEvent.TrackUnpublished, (pub, p) => {
         // The light track went away (nobody asks for it any more): back to the main one.
         if (pub.trackName === FAIXA_LEVE) {
-          if (watchingRef.current === screenOwner(p.identity)) escolherFaixa(p, true);
+          if (gridRef.current || watchingRef.current === screenOwner(p.identity)) escolherFaixa(p, true);
         } else if (pub.source === Track.Source.ScreenShare) {
           // Still in the room: the sender stopped this screen. Leaving: ParticipantDisconnected decides.
           if (room.remoteParticipants.get(p.identity) === p) clearWatch(screenOwner(p.identity));
+          announceWatch(room);
           if (!closed) onPresenceChange?.();
         }
         rerender();
@@ -391,6 +405,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
         }
         legacyWatchers.current.delete(p.identity);
         viewers.leave(p.identity);
+        if (gridRef.current) announceWatch(room);
         if (screenParticipant(p.identity) || !room.remoteParticipants.has(p.identity + SCREEN_SUFFIX)) {
           telaSumiu(screenOwner(p.identity), reason);
         }
@@ -418,6 +433,9 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
             void invoke('mudar_faixa_leve', { id: n.id, participante: participant.identity, assistir: msg.assistir }).catch(() => undefined);
           }
         } else if (topic === WATCH_TOPIC && typeof msg.screen === 'string' && typeof msg.watching === 'boolean') {
+          // Only remember actual participants, including my sidecar before its publication arrives.
+          if (msg.watching && msg.screen !== room.localParticipant.identity + SCREEN_SUFFIX &&
+              msg.screen !== room.localParticipant.identity && !room.remoteParticipants.has(msg.screen)) return;
           if (viewers.announce(participant.identity, msg.screen, msg.watching, performance.now())) rerender();
           checkPause();
         } else if (topic === 'watch' && !supportsWatching(participant.attributes)) {
@@ -488,8 +506,8 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
           if (temTela(vendo)) telaVoltou(vendo);
           else telaSumiu(vendo);
           void sendWatch(room, vendo);
-          announceWatch(room);
         }
+        announceWatch(room);
         setState('connected');
         await room.startAudio().catch(() => undefined);
         try {
@@ -519,7 +537,10 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     const pararReplay = nucleoReplay.aoEvento((e) => e.event === 'state' && publicarReplay(e.ativo));
     // Light track asked every 20 s while I watch that screen in "Leve"; the core forgets after 45 s.
     const leveTimer = setInterval(() => {
-      for (const [owner, q] of Object.entries(qualidadeRef.current)) if (q === 'leve' && assistindo(owner)) pedirLeve(owner, true);
+      if (!videoPermitido()) return;
+      for (const [owner, q] of Object.entries(qualidadeRef.current)) {
+        if (q === 'leve' && assistindo(owner) && room.remoteParticipants.has(owner + SCREEN_SUFFIX)) pedirLeve(owner, true);
+      }
     }, 20_000);
 
     // Join and leave sound (Settings > Sons e avisos); not for the people already there when I arrive.
@@ -598,7 +619,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     });
 
     // Real ping and stage numbers from WebRTC stats every 2 s, only while someone can see them.
-    let lastVideo: { bytes: number; at: number } | null = null;
+    let lastTrack: Track | undefined;
     let lastDetalhes: DetalhesImagem | null = null;
     // One line a minute in logs/assistir.log with what this viewer really received.
     let minuto: { dono: string; amostra: Amostra } | null = null;
@@ -613,21 +634,25 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
       void invoke('registrar_assistir', { linha: linhaAssistir(quem, amostra, minuto.amostra) }).catch(() => undefined);
       minuto = { dono: owner, amostra };
     };
-    const stats = setInterval(async () => {
+    const sampleStats = async () => {
       if (!interfaceAtiva() || room.state !== 'connected') {
         minuto = null; // the paused minute would read as a drop
         if (esperaRef.current !== null) esperaRef.current = performance.now(); // hidden time is not a failure
         return;
       }
-      const tracks = [
-        room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track,
-        ...[...room.remoteParticipants.values()].flatMap((p) => [...p.audioTrackPublications.values()].map((pub) => pub.track)),
-      ].filter((t) => !!t);
-      const audio = await tracks[0]?.getRTCStatsReport().catch(() => undefined);
+      let track: Track | undefined = room.localParticipant.getTrackPublication(Track.Source.Microphone)?.track;
+      if (!track) {
+        for (const participant of room.remoteParticipants.values()) {
+          track = participant.getTrackPublication(Track.Source.Microphone)?.track;
+          if (track) break;
+        }
+      }
+      const audio = await track?.getRTCStatsReport().catch(() => undefined);
+      if (closed) return;
       const rtt = audio ? rttOf(audio) : null;
       setPing(rtt);
       publicarRede(rtt, audio ? perdaDe(audio) : null);
-      if (!watchingRef.current && !lastVideo) { // nothing watched: skip the stats object
+      if (!watchingRef.current && !lastTrack) { // nothing watched: skip the stats object
         minuto = null;
         return;
       }
@@ -637,11 +662,16 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
           .map((p) => p && telaQuer(p, qualidadeRef.current[owner] === 'leve')?.videoTrack).find((t) => !!t)
         : undefined;
       const report = await screen?.getRTCStatsReport().catch(() => undefined);
+      if (closed || owner !== watchingRef.current) return;
+      if (lastTrack !== screen) {
+        // Never compute a bitrate from two different publishers or layers.
+        lastTrack = screen;
+        lastDetalhes = null;
+        minuto = null;
+      }
       if (report && owner && isTauri()) await registrarMinuto(owner, report);
       else minuto = null;
-      const next = report ? videoOf(report, lastVideo) : null;
-      lastVideo = next ? { bytes: next.bytes, at: performance.now() } : null;
-      setStageStats(next && { height: next.height, fps: next.fps, codec: next.codec, mbps: next.mbps });
+      if (closed || owner !== watchingRef.current) return;
       lastDetalhes = report ? lerDetalhes(report, lastDetalhes, performance.now()) : null;
       setDetalhesImagem(lastDetalhes);
       if (!owner) return;
@@ -649,7 +679,7 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
         if (esperaRef.current !== null) esperaRef.current = performance.now();
         return;
       }
-      const passo = vigiar(esperaRef.current, !!next, performance.now(), qualidadeRef.current[owner] === 'leve');
+      const passo = vigiar(esperaRef.current, !!lastDetalhes?.altura, performance.now(), qualidadeRef.current[owner] === 'leve');
       if (passo === 'ok') esperaRef.current = null;
       else if (passo === 'leve') {
         trocarQualidade(owner, 'leve');
@@ -658,6 +688,12 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
         esperaRef.current = null;
         setImagemFalhou(true);
       }
+    };
+    let sampling = false;
+    const stats = setInterval(async () => {
+      if (sampling) return;
+      sampling = true;
+      try { await sampleStats(); } finally { sampling = false; }
     }, 2000);
     return () => {
       closed = true;
@@ -761,22 +797,37 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     return {
       owner,
       track: owner.isLocal || pub.isSubscribed ? pub.videoTrack : undefined,
-      watching: owner.isLocal || watchingRef.current === owner.id,
+      watching: owner.isLocal || assistindo(id),
       minimizada: !owner.isLocal && telaMinimizada(id),
-      watchers: audience.current.count(p.identity) + Number(announcedScreen.current === p.identity)
+      watchers: audience.current.count(p.identity) + Number(announcedScreens.current.has(p.identity))
         + [...legacyWatchers.current].filter(([viewer, target]) => target === owner.id && !audience.current.has(viewer)).length,
       info: (owner.isLocal ? native.current?.info ?? live.current?.info : undefined) ?? (dims ? `${dims.height}P` : ''),
     };
   });
 
+  const subscribeSound = (p: RemoteParticipant, on: boolean) => {
+    p.trackPublications.forEach((pub) => {
+      if (pub.source === Track.Source.ScreenShareAudio && pub.isDesired !== on) pub.setSubscribed(on);
+    });
+  };
   const setScreenSubscribed = (id: string, on: boolean) => {
     for (const identity of [id, id + SCREEN_SUFFIX]) {
       const p = room?.remoteParticipants.get(identity);
       if (!p) continue;
-      p.trackPublications.forEach((pub) => pub.source === Track.Source.ScreenShareAudio && pub.setSubscribed(on));
+      subscribeSound(p, on && screenAudio(id));
       escolherFaixa(p, on);
     }
-    if (qualidadeRef.current[id] === 'leve') pedirLeve(id, on);
+    if (qualidadeRef.current[id] === 'leve' && room?.remoteParticipants.has(id + SCREEN_SUFFIX)) pedirLeve(id, on);
+  };
+
+  // Changing the audible screen drops the other audio subscriptions, without touching voice.
+  const syncScreenAudio = () => {
+    room?.remoteParticipants.forEach((p) => {
+      const owner = screenOwner(p.identity);
+      if (owner === lp?.identity) return;
+      subscribeSound(p, screenAudio(owner));
+      applyVolume(p);
+    });
   };
 
   const actions: RoomActions = {
@@ -817,7 +868,8 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     },
     watch: (id) => {
       if (!room) return;
-      if (watchingRef.current && watchingRef.current !== id) setScreenSubscribed(watchingRef.current, false);
+      if (!gridRef.current && watchingRef.current && watchingRef.current !== id) setScreenSubscribed(watchingRef.current, false);
+      if (watchingRef.current !== id) setDetalhesImagem(null);
       watchingRef.current = id;
       // Phones get the light 720p H.264 screen by default: every phone decodes it and it costs
       // a third of the data. The person can switch to Original on Wi-Fi.
@@ -826,7 +878,6 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
       const virarLeve = qualidadeRef.current[id] !== 'leve' && (semOriginal || (ehCelular() && qualidadeRef.current[id] === undefined));
       if (virarLeve) qualidadeRef.current = { ...qualidadeRef.current, [id]: 'leve' };
       setScreenSubscribed(id, true);
-      if (virarLeve) pedirLeve(id, true);
       esperaRef.current = performance.now();
       setImagemFalhou(false);
       setAvisoImagem(semOriginal ? SEM_ORIGINAL : null);
@@ -836,9 +887,10 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     },
     unwatch: (id) => {
       if (!room) return;
-      setScreenSubscribed(id, false);
+      if (!gridRef.current) setScreenSubscribed(id, false);
       if (watchingRef.current !== id) return;
       watchingRef.current = null;
+      setDetalhesImagem(null);
       esperaRef.current = null;
       setImagemFalhou(false);
       setAvisoImagem(null);
@@ -942,12 +994,18 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     },
     fecharAvisoImagem: () => setAvisoImagem(null),
     assistirTodas: (on) => {
+      if (gridRef.current === on) return;
+      gridRef.current = on;
+      if (!on) somTelaRef.current = null;
       for (const s of streams) if (!s.owner.isLocal && s.owner.id !== watchingRef.current) setScreenSubscribed(s.owner.id, on);
+      syncScreenAudio();
+      if (room) announceWatch(room);
       rerender();
     },
     setSomTela: (ownerId) => {
+      if (somTelaRef.current === ownerId) return;
       somTelaRef.current = ownerId;
-      room?.remoteParticipants.forEach(applyVolume);
+      if (gridRef.current) syncScreenAudio();
       rerender();
     },
     stopLive: () => {
@@ -963,6 +1021,10 @@ export function useLiveRoom(session: Session, roomId: string, onPresenceChange?:
     },
   };
 
+  const stageStats = detalhesImagem?.altura ? {
+    height: detalhesImagem.altura, fps: detalhesImagem.fps, mbps: detalhesImagem.mbps,
+    codec: detalhesImagem.codec === 'H264' ? 'H.264' : detalhesImagem.codec,
+  } : null;
   return {
     room: roomId, state, error, autoRetry, people, streams, chat, deafened, micError, streamError, ping, stageStats, detalhesImagem,
     videoPaused: native.current?.paused,
@@ -994,19 +1056,4 @@ function perdaDe(report: RTCStatsReport) {
     if (s.type === 'remote-inbound-rtp' && s.kind === 'audio' && typeof s.fractionLost === 'number') perda = s.fractionLost;
   });
   return perda;
-}
-
-/** Resolution, frame rate, codec and bitrate of the watched screen. */
-function videoOf(report: RTCStatsReport, last: { bytes: number; at: number } | null): (StreamStats & { bytes: number }) | null {
-  let found: (StreamStats & { bytes: number }) | null = null;
-  report.forEach((s) => {
-    if (s.type !== 'inbound-rtp' || s.kind !== 'video' || !s.frameHeight) return;
-    const codec = report.get(s.codecId)?.mimeType?.split('/')[1]?.toUpperCase() ?? '';
-    const mbps = last ? ((s.bytesReceived - last.bytes) * 8) / ((performance.now() - last.at) / 1000) / 1e6 : null;
-    found = {
-      height: s.frameHeight, fps: Math.round(s.framesPerSecond ?? 0),
-      codec: codec === 'H264' ? 'H.264' : codec, mbps: mbps !== null && mbps >= 0 ? mbps : null, bytes: s.bytesReceived,
-    };
-  });
-  return found;
 }

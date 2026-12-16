@@ -9,13 +9,20 @@ export const supportsWatching = (attributes: Readonly<Record<string, string>>) =
   attributes[WATCH_ATTRIBUTE]?.split(',').includes(WATCH_RESOURCE) ?? false;
 
 export class ScreenAudience {
-  private viewers = new Map<string, { screen: string; until: number }>();
+  // A grid viewer has one independent heartbeat per visible screen.
+  private viewers = new Map<string, Map<string, number>>();
 
   announce(viewer: string, screen: string, watching: boolean, now: number): boolean {
-    const old = this.viewers.get(viewer);
-    if (!watching) return old?.screen === screen && this.leave(viewer);
-    this.viewers.set(viewer, { screen, until: now + WATCH_EXPIRY_MS });
-    return old?.screen !== screen;
+    const screens = this.viewers.get(viewer) ?? new Map<string, number>();
+    if (!watching) {
+      const changed = screens.delete(screen);
+      if (!screens.size) this.leave(viewer);
+      return changed;
+    }
+    const changed = !screens.has(screen);
+    screens.set(screen, now + WATCH_EXPIRY_MS);
+    this.viewers.set(viewer, screens);
+    return changed;
   }
 
   leave(viewer: string): boolean {
@@ -26,27 +33,36 @@ export class ScreenAudience {
     return this.viewers.has(viewer);
   }
 
-  /** `viewer` currently watches `screen`. */
   watching(viewer: string, screen: string): boolean {
-    return this.viewers.get(viewer)?.screen === screen;
+    return this.viewers.get(viewer)?.has(screen) ?? false;
   }
 
   expire(now: number): boolean {
     let changed = false;
-    for (const [viewer, { until }] of this.viewers) {
-      if (until <= now) changed = this.leave(viewer) || changed;
+    for (const [viewer, screens] of this.viewers) {
+      for (const [screen, until] of screens) {
+        if (until <= now) {
+          screens.delete(screen);
+          changed = true;
+        }
+      }
+      if (!screens.size) this.leave(viewer);
     }
     return changed;
   }
 
   nextExpiry(): number {
     let next = Infinity;
-    for (const { until } of this.viewers.values()) next = Math.min(next, until);
+    for (const screens of this.viewers.values()) {
+      for (const until of screens.values()) next = Math.min(next, until);
+    }
     return next;
   }
 
   count(screen: string): number {
-    return [...this.viewers.values()].filter((viewer) => viewer.screen === screen).length;
+    let total = 0;
+    for (const screens of this.viewers.values()) if (screens.has(screen)) total++;
+    return total;
   }
 
   canPause(screen: string, viewers: Iterable<{ attributes: Readonly<Record<string, string>> }>): boolean {
