@@ -9,8 +9,8 @@ import { Qr } from './Qr';
 export type CriarConvite = (opcoes: { tipo: TipoConvite; salaId: string | null }) => Promise<Convite>;
 
 const TIPOS: { id: TipoConvite; nome: string; texto: string }[] = [
-  { id: 'convidado', nome: 'Convidado (24 h)', texto: 'Assiste, ouve e fala. O acesso acaba 24 h depois de entrar.' },
-  { id: 'membro', nome: 'Amigo fixo', texto: 'Entra no grupo de vez, como você.' },
+  { id: 'convidado', nome: 'Convidado (24 h)', texto: 'Pode falar e assistir por 24 h. Não pode transmitir a tela.' },
+  { id: 'membro', nome: 'Amigo fixo', texto: 'Entra no grupo sem prazo e pode transmitir a tela.' },
 ];
 
 const validade = (c: Convite) => {
@@ -61,7 +61,7 @@ export function PainelConvidar({ ancora, sala, podeConvidado, criar, onFechar }:
     <Popover ancora={ancora} onFechar={onFechar} rotulo="Convidar" className="flex w-[400px] max-w-[calc(100vw-16px)] flex-col">
       <div className="barra">Convidar<span className="ml-auto truncate font-medium normal-case">{sala ? `cai em ${sala.nome}` : tipo === 'convidado' ? 'cai na primeira sala' : 'cai no saguão'}</span></div>
       <div className="flex max-h-[calc(100dvh-80px)] flex-col gap-3 overflow-y-auto p-4">
-        <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+        <fieldset disabled={estado === 'gerando'} className="m-0 flex flex-col gap-2 border-0 p-0">
           <legend className="mb-2 p-0 font-bold">Quem vai entrar</legend>
           {tipos.map((t) => (
             <label key={t.id} className={`flex min-h-11 cursor-pointer items-start gap-3 border px-3 py-2 ${tipo === t.id ? 'border-texto bg-superficie-alta' : 'border-borda'}`}>
@@ -91,7 +91,7 @@ export function PainelConvidar({ ancora, sala, podeConvidado, criar, onFechar }:
               <p className="m-0 text-[13px] text-texto-fraco">Quem está do seu lado aponta a câmera do celular para o código e entra pelo navegador.</p>
             </div>
             <div className="flex flex-col gap-2 border-t border-borda pt-3">
-              <p className="m-0 text-[13px]"><b>Vai usar no Windows?</b> Mande também o link do app. Pelo navegador dá para falar, assistir e transmitir, sem o som do jogo.</p>
+              <p className="m-0 text-[13px]"><b>Vai usar no Windows?</b> Mande também o link do app. {tipo === 'convidado' ? 'Para transmitir, a pessoa precisa de um convite de amigo fixo.' : 'O app permite transmitir com o som do jogo.'}</p>
               <CopiarLinkApp />
             </div>
             <details className="border border-borda px-3 py-2 text-[13px]">
