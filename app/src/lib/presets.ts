@@ -81,7 +81,9 @@ export function evaluatePresets({ codec: preferido, uploadMbps, sourceHeight, so
       if (!matching.length) lock(`A GPU não conseguiu codificar ${presetLabel(p)} em ${label}.`, `Placa não codifica em ${label}`);
       else if (!smooth.length) lock(`A GPU não sustentou ${p.fps} fps neste preset.`, `Placa não sustenta ${p.fps} fps`);
       else if (!trial) lock('O preset ultrapassa 80% de carga estimada do codificador.', 'Placa acima de 80% de carga');
-      if (!reason && uploadMbps === null) lock('Meça o upload para liberar este preset.', 'Falta medir o upload');
+      if (!reason && uploadMbps === null && p.id !== '720p30') {
+        lock('Meça o upload para liberar esta qualidade.', 'Aguarda teste de rede');
+      }
     } else if (enc && (!enc.supported || !enc.smooth)) {
       lock(`O WebView2 desta máquina não segura ${presetLabel(p)} em ${codec === 'av1' ? 'AV1' : 'H.264'}.`, 'WebView2 não segura');
     }

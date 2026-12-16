@@ -611,11 +611,27 @@ export function uploadMedido(servidor: string, refazer = false, autorizar?: () =
   const guardado = refazer ? null : uploadGuardado(servidor);
   if (guardado !== null) return Promise.resolve(guardado);
   if (medindo?.servidor === servidor) return medindo.promessa;
-  const promessa = (autorizar ? autorizar() : Promise.resolve(null))
-    .then((ticket) => medirUpload(servidor, 5, ticket), () => null).then((mbps) => {
-    if (mbps !== null) store.set('upload', JSON.stringify({ mbps, at: Date.now(), servidor }));
-    return mbps;
-  }).finally(() => {
+  const medir = async () => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // The desktop authorization runs over IPC and cannot take a fetch signal.
+      const ticket = autorizar ? await Promise.race([
+        autorizar(),
+        new Promise<never>((_, reject) => { timer = setTimeout(reject, 5000); }),
+      ]) : null;
+      clearTimeout(timer);
+      const mbps = await medirUpload(servidor, 5, ticket);
+      if (mbps !== null) {
+        try { store.set('upload', JSON.stringify({ mbps, at: Date.now(), servidor })); } catch { /* optional cache */ }
+      }
+      return mbps;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  const promessa = medir().finally(() => {
     if (medindo?.promessa === promessa) medindo = null;
   });
   medindo = { servidor, promessa };
@@ -638,27 +654,34 @@ export function taxaUpload(amostras: { bytes: number; ms: number }[]) {
 export async function medirUpload(url: string, segundos = 5, ticket?: string | null) {
   const alvo = url.replace(/\/+$/, '') + '/api/upload-test';
   const fim = performance.now() + segundos * 1000;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), segundos * 1000 + 2000);
   const conexao = async () => {
     const amostras: { bytes: number; ms: number }[] = [];
-    let size = 256 * 1024;
-    // At least one sample per connection: a busy machine can spend the whole window before the first request.
-    do {
+    // Two lanes of at most 8 MiB leave room for four tests in the server's 64 MiB/min window.
+    for (let size = MB / 4, sentBytes = 0; sentBytes + size <= 8 * MB;) {
       const sent = performance.now();
       const response = await fetch(alvo, {
-        method: 'POST', body: new Uint8Array(size), cache: 'no-store', headers: ticket ? { authorization: `Bearer ${ticket}` } : undefined,
+        method: 'POST', body: new Uint8Array(size), cache: 'no-store', signal: controller.signal,
+        headers: ticket ? { authorization: `Bearer ${ticket}` } : undefined,
       });
+      if (response.status === 429) break;
       if (!response.ok) throw new Error(String(response.status));
       const ms = performance.now() - sent;
       amostras.push({ bytes: size, ms });
-      // Grow until one request takes ~1 s, capped below the server limit (16 MB).
-      if (ms < 1000 && size < 8 * MB) size *= 2;
-    } while (performance.now() < fim);
+      sentBytes += size;
+      if (performance.now() >= fim) break;
+      if (ms < 1000) size *= 2;
+    }
     return taxaUpload(amostras);
   };
   try {
-    const taxas = await Promise.all([conexao(), conexao()]);
-    return taxas[0] + taxas[1];
+    const [a, b] = await Promise.all([conexao(), conexao()]);
+    return a + b || null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
   }
 }

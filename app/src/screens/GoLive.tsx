@@ -168,7 +168,7 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
   const sourceName = native ? source?.title : demo ? 'Counter-Strike 2' : track ? track.label || surface : null;
   // A window gives the sound of that game; a monitor gives the whole PC minus the Stackcall (core does both).
   const withAudio = native && !!source && audio;
-  const canStart = !busy && !!chosen && (native ? !!source && !testing : !!track || demo);
+  const canStart = !busy && !!chosen && (native ? !!source && !testing && upload !== 'testing' && !loadingSources : !!track || demo);
 
   function pick(next: CaptureSource) {
     setSource(next);
@@ -241,7 +241,7 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
   function redo() {
     setError(undefined);
     void runUpload(true);
-    if (native) void runProbe(true);
+    if (native && upload !== null) void runProbe(true);
   }
 
   const gpuLoad = chosen?.trial?.encoder_load_percent ?? null;
@@ -249,18 +249,15 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
   const encoderText = native && testing && !trials ? 'testando a placa…' : `${codecLabel}${codec.hardware ? ' por hardware' : ''}`;
   const testedAt = gpu ? new Date(gpu.at).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) : null;
   const preview = native ? source : null;
+  const scaled = chosen && preview?.width && preview.height &&
+    (preview.width < chosen.width || preview.height < chosen.height);
 
   return (
     <div ref={dialog} role="dialog" aria-modal="true" aria-label="Entrar no ar" tabIndex={-1} onKeyDown={onKey}
       className="absolute inset-0 z-20 grid grid-rows-[auto_minmax(0,1fr)_auto] gap-4 bg-fundo pt-5 outline-none max-md:grid-rows-none max-md:overflow-y-auto">
       <header className="flex min-w-0 flex-wrap items-end gap-x-6 gap-y-1 px-8 max-md:px-3">
-        <div className="flex flex-col gap-1">
-          <span className="rotulo">/ Sala {roomLabel} · {viewers === 0 ? 'ninguém na sala ainda' : `${viewers} ${viewers === 1 ? 'pessoa pode' : 'pessoas podem'} assistir`}</span>
-          <h1 className="text-[56px] leading-[0.9] max-md:text-[40px]">Entrar no ar</h1>
-        </div>
-        <p className="m-0 min-w-0 flex-1 truncate pb-1 text-[14px] text-texto-fraco max-md:hidden">
-          Escolha a fonte e a qualidade. Os números vêm do teste da sua placa e da sua internet.
-        </p>
+        <h1 className="text-[48px] leading-none max-md:text-[36px]">Entrar no ar</h1>
+        <span className="rotulo pb-1">Sala {roomLabel} · {viewers === 0 ? 'ninguém na sala ainda' : `${viewers} ${viewers === 1 ? 'pessoa pode' : 'pessoas podem'} assistir`}</span>
       </header>
 
       <div className="grid min-h-0 grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-6 px-8 max-md:grid-cols-[minmax(0,1fr)] max-md:px-3">
@@ -307,31 +304,22 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
               <span className="ml-auto truncate font-medium">upload {uploadText} · {encoderText}</span>
             </div>
             {chosen ? (
-              <div className="flex flex-1 items-center gap-5 px-4 py-3 max-md:flex-col max-md:items-stretch max-md:gap-3 [@media(max-height:760px)]:py-2">
-                <div className="relative shrink-0 pr-[4.5rem]">
-                  <b className="block font-display text-[76px] leading-[0.9] tabular-nums [@media(max-height:820px)]:text-[60px]">{fmtRes(chosen)}</b>
-                  <span className="absolute right-0 bottom-0 -rotate-6 font-pincel text-[24px] text-destaque">{chosen.fps} fps</span>
+              <div className="flex flex-1 flex-col justify-center gap-2 px-4 py-3">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <b className="font-display text-[36px] leading-none tabular-nums">{fmtRes(chosen)} · {chosen.fps} fps</b>
+                  <span className="text-[14px] text-texto-fraco">{chosen.note}</span>
                 </div>
-                <div className="flex min-w-0 flex-1 flex-col gap-2">
-                  <div className="grid grid-cols-3 border border-texto">
-                    <Stat label="upload" value={fmt(chosen.mbps[chosen.codec])} unit="Mb/s" />
-                    <Stat label="placa" value={gpuLoad !== null ? `${fmt(gpuLoad, 0)}%` : codecLabel} />
-                    <Stat label="por pessoa/h" value={fmt(gbPerHour(chosen.mbps[chosen.codec]))} unit="GB" />
-                  </div>
-                  {gpuLoad !== null && (
-                    <span className="flex h-2 gap-0.5" role="meter" aria-label="Carga da placa de vídeo" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(gpuLoad)}>
-                      {Array.from({ length: 20 }, (_, k) => (
-                        <i key={k} className={`flex-1 ${k < Math.round(gpuLoad / 5) ? (k >= 16 ? 'bg-destaque' : 'bg-texto') : 'bg-superficie-topo'}`} />
-                      ))}
-                    </span>
-                  )}
-                  <span className="truncate text-[13px] text-texto-fraco [@media(max-height:760px)]:hidden">{chosen.note}</span>
+                <div className="flex flex-wrap gap-x-4 text-[13px] tabular-nums">
+                  <span>Envio <b>{fmt(chosen.mbps[chosen.codec])} <Unit>Mb/s</Unit></b></span>
+                  {gpuLoad !== null && <span>Placa <b>{fmt(gpuLoad, 0)}%</b></span>}
+                  <span>Por pessoa <b>{fmt(gbPerHour(chosen.mbps[chosen.codec]))} GB/h</b></span>
                 </div>
+                {scaled && <span className="text-[13px] text-texto-fraco">Fonte de {preview.width}×{preview.height} ampliada. A ampliação não cria detalhes.</span>}
               </div>
             ) : (
               <div className="flex min-h-[96px] flex-1 items-center px-4 py-3">
                 {native && !trials ? <span className="skeleton h-16 w-full" aria-label="Testando a placa de vídeo" />
-                  : <span className="text-[14px] text-texto-fraco">Nenhum preset liberado para esta fonte. Escolha outra fonte ou refaça o teste.</span>}
+                  : <span className="text-[14px] text-texto-fraco">Nenhuma qualidade disponível. Veja os motivos abaixo ou refaça o teste.</span>}
               </div>
             )}
           </div>
@@ -342,21 +330,21 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
               {gpu?.gpu && <span className="min-w-0 truncate font-medium normal-case opacity-75">· {gpu.gpu.name}{testedAt ? `, teste de ${testedAt}` : ''}</span>}
               <button type="button" disabled={upload === 'testing' || testing || busy || loadingSources || demo} onClick={redo}
                 className="ml-auto shrink-0 border-0 bg-transparent font-mono text-[12px] font-bold text-superficie uppercase underline disabled:opacity-50">
-                {testing ? 'Testando…' : 'Refazer teste'}
+                {testing ? 'Testando…' : upload === null ? 'Medir upload de novo' : 'Refazer teste'}
               </button>
             </div>
             <div role="radiogroup" aria-label="Presets de qualidade" className="min-h-0 overflow-y-auto">
               {native && !trials && [0, 1, 2].map((n) => <span key={n} className="skeleton m-2 block h-7" />)}
               {cards.map((p) => {
                 const selected = p.id === chosen?.id;
-                const tag = p.locked ? 'travado' : selected ? 'escolhido' : p.recommended ? 'recomendado' : '';
+                const tag = p.locked ? '' : selected ? 'escolhido' : p.recommended ? 'recomendado' : '';
                 return (
                   <button key={p.id} type="button" role="radio" aria-checked={selected} disabled={p.locked || busy} title={p.reason}
                     onClick={() => { setPicked(p.id); store.set('preset', p.id); }}
                     className={`grid h-11 w-full [@media(max-height:760px)]:h-10 grid-cols-[60px_56px_minmax(0,1fr)_auto] items-center gap-3 border-0 border-t border-texto px-3.5 text-left first:border-t-0 ${selected ? 'bg-texto text-superficie' : 'bg-superficie hover:bg-superficie-alta disabled:hover:bg-superficie'} ${p.locked ? 'text-texto-fraco' : ''}`}>
                     <b className={`font-display text-[22px] tabular-nums ${p.locked ? 'line-through' : ''}`}>{fmtRes(p)}</b>
                     <span className={`rotulo ${selected ? 'text-superficie opacity-75' : ''}`}>{p.fps} fps</span>
-                    <span className="truncate text-[13px]">{p.locked ? p.short ?? p.reason : `${nomeCodec(p.codec)} · ${fmt(p.mbps[p.codec])} Mb/s · ${fmt(gbPerHour(p.mbps[p.codec]))} GB/h por pessoa${p.trial ? ` · placa ${fmt(p.trial.encoder_load_percent ?? 0, 0)}%` : ''}`}</span>
+                    <span className="truncate text-[13px]">{p.locked ? p.short ?? p.reason : p.note}</span>
                     <span className={`rotulo text-[12px] ${selected ? 'text-superficie opacity-75' : ''}`}>{tag}</span>
                   </button>
                 );
@@ -367,6 +355,11 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
       </div>
 
       <footer className="flex flex-col">
+        {native && upload === null && chosen && (
+          <div role="status" className="border-t border-borda bg-superficie-alta px-8 py-1.5 text-[14px] max-md:px-3">
+            Não foi possível medir o upload. Você pode tentar em 720p a 30 fps ou medir de novo para liberar outras qualidades.
+          </div>
+        )}
         {reserva !== null && (
           <div role="status" className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 border-t border-texto bg-superficie-alta px-8 py-1.5 text-[13px] max-md:px-3">
             <b className="shrink-0">Modo de reserva (WebView2)</b>
@@ -406,15 +399,6 @@ export function GoLive({ demo, server, roomLabel, viewers, onCancel, onStart, on
         </div>
       </footer>
     </div>
-  );
-}
-
-function Stat({ label, value, unit }: { label: string; value: string; unit?: string }) {
-  return (
-    <span className="flex min-w-0 flex-col px-3 py-1.5 [&+&]:border-l [&+&]:border-texto">
-      <span className="rotulo truncate text-[12px]">{label}</span>
-      <b className="font-display text-[26px] leading-none tabular-nums">{value}{unit && <Unit className="ml-1 text-[12px] text-texto-fraco">{unit}</Unit>}</b>
-    </span>
   );
 }
 

@@ -1,4 +1,4 @@
-import { medirUpload, taxaUpload } from './servidor';
+import { medirUpload, taxaUpload, uploadMedido } from './servidor';
 
 test('upload rate ignores the requests under 1 MB', () => {
   const mb = 1024 * 1024;
@@ -63,4 +63,43 @@ test('a window that ends before the first request still takes one sample per con
   onTestFinished(() => { vi.unstubAllGlobals(); });
   expect(await medirUpload('https://srv.test', 0, null)).toBeGreaterThan(0);
   expect(pedidos).toBe(2);
+});
+
+test('a fast connection fits the ticket budget even when several friends measure together', async () => {
+  let bytes = 0;
+  let now = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    bytes += (init.body as Uint8Array).byteLength;
+    now += 50;
+    return new Response(null, { status: bytes > 64 * 1024 * 1024 ? 429 : 200 });
+  });
+  onTestFinished(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+  expect(await medirUpload('https://srv.test', 5, 'ticket')).toBeGreaterThan(0);
+  expect(bytes).toBeLessThanOrEqual(16 * 1024 * 1024);
+});
+
+test('a busy server keeps completed samples, but never invents an upload', async () => {
+  let available = 6;
+  vi.stubGlobal('fetch', async () => new Response(null, { status: available-- > 0 ? 200 : 429 }));
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  expect(await medirUpload('https://srv.test', 5, 'ticket')).toBeGreaterThan(0);
+  expect(await medirUpload('https://srv.test', 5, 'ticket')).toBeNull();
+});
+
+test('an unresponsive server releases both requests and a stuck ticket allows retry', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+  const aborted = vi.fn();
+  vi.stubGlobal('fetch', (_url: string, { signal }: RequestInit) => new Promise((_, reject) => {
+    signal!.addEventListener('abort', () => { aborted(); reject(); });
+  }));
+  const url = 'https://stuck.test';
+  const waiting = uploadMedido(url, true, () => new Promise(() => {}));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(await waiting).toBeNull();
+  const retry = uploadMedido(url, true, async () => 'ticket');
+  await vi.advanceTimersByTimeAsync(7000);
+  expect(await retry).toBeNull();
+  expect(aborted).toHaveBeenCalledTimes(2);
 });
