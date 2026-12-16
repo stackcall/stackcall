@@ -1,5 +1,6 @@
 import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { PainelConvidar } from './components/Convidar';
 import { App } from './App';
 import type { LinkConvite } from './lib/convite';
 import { servidorFalso } from './lib/falso';
@@ -109,4 +110,15 @@ test('the invite says what works in the beta, for who receives it and for who se
   const beta = await screen.findByRole('region', { name: 'Beta · o que esperar' });
   expect(beta).toHaveTextContent('Som do jogo na transmissão: só pelo app do Windows. O celular só assiste');
   expect(beta).toHaveTextContent('Achou um problema? Fale com quem te convidou.');
+});
+
+test('cannot switch invitation permissions while the link is being issued', async () => {
+  const criar = vi.fn(() => new Promise<never>(() => {}));
+  render(<PainelConvidar ancora={{ x: 0, y: 0 }} sala={null} podeConvidado criar={criar} onFechar={vi.fn()} />);
+  const guest = screen.getByRole('radio', { name: /Não pode transmitir/ });
+  const member = screen.getByRole('radio', { name: /e pode transmitir/ });
+  await userEvent.click(screen.getByRole('button', { name: 'Gerar link' }));
+  expect(criar).toHaveBeenCalledWith({ tipo: 'convidado', salaId: null });
+  expect(member).toBeDisabled();
+  expect(guest).toBeChecked();
 });

@@ -79,7 +79,7 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
   const antesDoMudo = useRef(new Map<string, number>());
   const me = model.people.find((p) => p.isLocal);
   const imLive = !!me?.live;
-  const emGrade = grade && model.streams.length >= 2;
+  const emGrade = !compacto && grade && model.streams.length >= 2;
   const stage = model.streams.find((s) => s.owner.id === stageId) ?? model.streams[0];
   const others = model.people.filter((p) => !p.isLocal);
   const porId = new Map(pessoas.map((p) => [p.id, p] as const));
@@ -178,7 +178,7 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
       if (voz.executar(id, estado) || estado !== 'pressionado') return;
       const a = atual.current;
       const tela = a.stage && !a.stage.owner.isLocal ? a.stage : undefined;
-      if (id === 'arEntrar' && a.conectada && !a.imLive) {
+      if (id === 'arEntrar' && podeTransmitir && a.conectada && !a.imLive) {
         // First press opens with the last choice; a second press while open confirms it.
         if (a.goLive) setConfirmarAr((n) => n + 1);
         else setGoLive(true);
@@ -200,7 +200,7 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
       window.removeEventListener('keydown', tecla);
       parar();
     };
-  }, [voz]);
+  }, [voz, podeTransmitir]);
 
   // The palette (above every screen) lists the room's live actions.
   useEffect(() => registrarItensSala((): ItemPaleta[] => {
@@ -220,7 +220,7 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
         onde: 'na sala', icone: 'cutuca', executar: () => abrirCutucar(p.id),
       }]),
     ];
-  }), []);
+  }), [convidado, podeTransmitir]);
 
   function abrirCutucar(id: string, ancora?: Ancora) {
     const el = document.querySelector(`[data-canal="${CSS.escape(id)}"]`);
@@ -262,14 +262,19 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
   };
 
   const abrirGoLive = () => setGoLive(true);
+  function assistir(id: string) {
+    setStageId(id);
+    setGrade(false);
+    model.watch(id);
+  }
   const vivo = model.state === 'connected' || model.state === 'reconnecting';
   const linha = `${model.people.length} na sala · ${stage ? `${stage.owner.isLocal ? 'você' : stage.owner.name} no ar` : 'ninguém no ar'}`;
   const alvoMenu = painel?.tipo === 'menu' || painel?.tipo === 'cutucar' ? model.people.find((p) => p.id === painel.id) : undefined;
 
-  // Desktop shell: "Você" goes to the foot of the rooms column; the conversation is a fixed column when wide.
+  // Follow the available width until the user toggles the chat.
   const largo = useLargo();
-  const [conversaAberta, setConversaAberta] = useState(false);
-  const comConversa = largo || conversaAberta;
+  const [conversaAberta, setConversaAberta] = useState<boolean>();
+  const comConversa = !emGrade && (conversaAberta ?? largo);
   const novasConversa = useNovas(model.chat.length, comConversa);
   const [slotVoce, setSlotVoce] = useState<HTMLElement | null>(null);
   useEffect(() => setSlotVoce(compacto ? null : document.getElementById(SLOT_VOCE)), [compacto]);
@@ -291,26 +296,26 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
           onCartao={onCartao} onAmigo={props.onAmigo} onMenuSala={abrirMenuSala} voce={voce}
           onMenuPessoa={(id, ancora) => setPainel({ tipo: 'menu', id, ancora })} />
       ) : (
-      <div className={`grid min-h-0 gap-2.5 ${slotVoce ? 'grid-rows-[36px_minmax(0,1fr)_132px]' : 'grid-rows-[36px_minmax(0,1fr)_164px]'}`}>
+      <div className={`grid min-h-0 gap-2.5 ${slotVoce ? stage || emGrade ? 'grid-rows-[36px_minmax(0,1fr)_100px]' : 'grid-rows-[36px_minmax(0,1fr)_132px]' : 'grid-rows-[36px_minmax(0,1fr)_164px]'}`}>
         <div className="flex min-w-0 items-center gap-3.5">
-          <h1 className="text-[32px] leading-none">{sala.nome}</h1>
-          <span className="rotulo truncate">{linha}</span>
+          <h1 title={sala.nome} className="min-w-12 truncate text-[32px] leading-tight">{sala.nome}</h1>
+          <span className="rotulo truncate">{model.people.length} na sala</span>
           {gravando.length > 0 && (
-            <span className="inline-flex h-[30px] shrink-0 items-center gap-2 border border-texto bg-superficie px-2.5 text-[13px]" role="status"
+            <span className="inline-flex min-w-32 items-center gap-1.5 text-[13px]" role="status"
               title="Quem está com o replay ligado grava os últimos segundos da sala">
               <span className="text-destaque"><Icone nome="replay" tamanho={16} /></span>
-              <span><b>Replay ligado:</b> {nomesReplay(gravando.map((p) => (p.isLocal ? 'você' : p.name)))}</span>
+              <span className="truncate"><b>Replay ligado:</b> {nomesReplay(gravando.map((p) => (p.isLocal ? 'você' : p.name)))}</span>
             </span>
           )}
           {model.streams.length >= 2 && (
-            <div className="abas shrink-0 [&>button]:min-h-[30px]" role="group" aria-label="Arranjo das telas">
+            <div className="abas shrink-0 [&>button]:inline-flex [&>button]:items-center [&>button]:gap-1.5 [&>button]:min-h-[32px]" role="group" aria-label="Arranjo das telas">
               <button type="button" aria-pressed={!grade} onClick={() => setGrade(false)}><Icone nome="uma" tamanho={14} /> Uma</button>
               <button type="button" aria-pressed={grade} onClick={() => setGrade(true)}><Icone nome="grade" tamanho={14} /> Grade</button>
             </div>
           )}
           <span className="ml-auto flex shrink-0 items-center gap-2">
-            {!largo && !emGrade && (
-              <button type="button" className="btn btn-sm" aria-expanded={conversaAberta} onClick={() => setConversaAberta((v) => !v)}>
+            {!emGrade && (
+              <button type="button" className="btn btn-sm" aria-expanded={comConversa} onClick={() => setConversaAberta(!comConversa)}>
                 <Icone nome="chat" tamanho={16} />Conversa<SeloNovas n={novasConversa} />
               </button>
             )}
@@ -342,19 +347,20 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
                 onCartao={onCartao} onMenu={(id, ancora) => setPainel({ tipo: 'menu', id, ancora })} />
             )}
           </section>
-          {emGrade
-            ? <ConversaFina chat={model.chat} onAbrir={() => setGrade(false)} />
-            // Conversation first; Pessoas keeps friends and the guest badge (the rooms column only lists names).
-            : comConversa && <Lateral sala={sala.nome} model={model} pessoas={pessoas} salas={salas} eu={eu} onCartao={onCartao} onAmigo={props.onAmigo} />}
+          {emGrade && <ConversaFina chat={model.chat} onAbrir={() => { setGrade(false); setConversaAberta(true); }} />}
+          {/* Preserve the draft and scroll position while making room for the video. */}
+          <div className={comConversa ? 'contents' : 'hidden'} hidden={!comConversa}>
+            <Lateral sala={sala.nome} model={model} pessoas={pessoas} salas={salas} eu={eu} onCartao={onCartao} onAmigo={props.onAmigo} />
+          </div>
         </main>
 
         <footer className={`grid min-h-0 min-w-0 gap-3 ${slotVoce ? 'grid-cols-[minmax(0,1fr)]' : 'grid-cols-[372px_minmax(0,1fr)]'}`}>
           {slotVoce ? createPortal(cloneElement(voce, { coluna: true }), slotVoce) : voce}
           {stage || emGrade ? (
-            <ul aria-label="Pessoas na sala" className="m-0 grid min-w-0 list-none auto-cols-[minmax(200px,1fr)] grid-flow-col gap-3 overflow-x-auto p-0">
+            <ul aria-label="Pessoas na sala" className="m-0 grid min-w-0 list-none auto-cols-[minmax(158px,1fr)] grid-flow-col gap-2 overflow-x-auto overflow-y-hidden p-0">
               {others.map((p) => (
                 <Canal key={p.id} person={p} perfil={porId.get(p.id)} onVolume={(v) => model.setVolume(p.id, v)} onCartao={() => onCartao(p.id)}
-                  onMenu={(ancora) => setPainel({ tipo: 'menu', id: p.id, ancora })} onAssistir={() => p.live && model.watch(p.id)} />
+                  onMenu={(ancora) => setPainel({ tipo: 'menu', id: p.id, ancora })} onAssistir={() => p.live && assistir(p.id)} />
               ))}
               {others.length === 0 && <li className="flex items-center px-2 text-[14px] text-texto-fraco">Só você na sala.</li>}
             </ul>
@@ -370,7 +376,7 @@ export function RoomView(props: ComSala & { model: RoomModel & RoomActions; reco
           esperaCutucar={esperaCutucar(alvoMenu.id)} silenciadoParaMim={alvoMenu.volume === 0} onFechar={() => setPainel(null)}
           onVolume={(v) => model.setVolume(alvoMenu.id, v)}
           onPerfil={() => onCartao(alvoMenu.id)}
-          onAssistir={() => model.watch(alvoMenu.id)}
+          onAssistir={() => assistir(alvoMenu.id)}
           onCutucar={() => abrirCutucar(alvoMenu.id, painel.ancora)}
           onSilenciarParaMim={() => silenciarParaMim(alvoMenu)}
           onMover={(destinoId) => void moderar({ acao: 'mover', usuarioId: alvoMenu.id, destinoId }, alvoMenu.name)}
@@ -530,7 +536,7 @@ function SalaLivre({ model, others, porId, pessoas, salas, sala, podeConvidar, o
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <div className="janela flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5 pr-3 pl-4">
         <b className="font-display text-[28px]">Palco livre</b>
-        <span className="text-texto-fraco">Ninguém transmitindo. Use Transmitir na janela Você para mostrar seu jogo.</span>
+        <span className="text-texto-fraco">Clique em Transmitir para mostrar sua tela.</span>
       </div>
       <section className="janela flex min-h-0 flex-1 flex-col" aria-label="Pessoas na sala">
         <div className="barra">Na sala<span className="ml-auto font-medium">{plural(model.people.length, 'pessoa', 'pessoas')}</span></div>
@@ -753,9 +759,9 @@ export function Palco({ model, stage, reconexao, jogo, onPick, onRetry, compacto
   }
   const nome = stage.owner.isLocal ? 'Você' : stage.owner.name;
   const s = model.stageStats;
-  const numeros = stage.owner.isLocal || !s
+  const numeros = stage.owner.isLocal || !stage.watching || !s
     ? stage.info
-    : [`${s.height}p${s.fps}`, s.codec, s.mbps !== null && `${fmt(s.mbps)} Mb/s`].filter(Boolean).join(' · ');
+    : `${s.height}p · ${s.fps} fps`;
   const roda = (e: React.WheelEvent) => {
     if (!stage.track) return;
     const i = ZOOMS.indexOf(zoom) + (e.deltaY < 0 ? 1 : -1);
@@ -894,10 +900,11 @@ function PainelDetalhes({ model, nome, onFechar }: { model: RoomModel; nome: str
 
 /** Two or more screens side by side; the sound comes from the marked one (red outline). Click a screen to move the sound. */
 function Grade({ model, streams }: { model: RoomModel & RoomActions; streams: Stream[] }) {
-  const som = model.somTela ?? streams.find((s) => !s.owner.isLocal)?.owner.id ?? null;
+  const som = streams.find((s) => !s.owner.isLocal && s.owner.id === model.somTela)?.owner.id
+    ?? streams.find((s) => !s.owner.isLocal)?.owner.id ?? null;
   useEffect(() => {
-    if (model.somTela === undefined || model.somTela === null) model.setSomTela?.(som);
-  }, [som]);
+    if (model.somTela !== som) model.setSomTela?.(som);
+  }, [som, model.somTela]);
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
       <span className="rotulo">{streams.length} telas · o som vem da tela marcada · clique numa tela para ouvir ela</span>
@@ -1069,8 +1076,7 @@ function Voce({ model, nome, sala, imLive, replay, podeTransmitir, temClipe, onG
 }
 
 /**
- * Voice meter outside React state: while the person speaks and the window is visible, a
- * requestAnimationFrame loop reads the level and flips the lit cells in the DOM. Silence = no loop.
+ * Sample speech at 20 Hz even on high-refresh gaming monitors. No timer while silent or hidden.
  */
 export function Medidor({ person, ativo, className = 'h-14 w-2.5' }: { person: Pick<Person, 'level' | 'nivel' | 'speaking'>; ativo: boolean; className?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -1088,11 +1094,9 @@ export function Medidor({ person, ativo, className = 'h-14 w-2.5' }: { person: P
     if (!ativo) return pintar(0);
     if (!nivel) return pintar(level); // demo room: fixed level
     if (!speaking) return pintar(0);
-    let id = requestAnimationFrame(function quadro() {
-      pintar(nivel());
-      id = requestAnimationFrame(quadro);
-    });
-    return () => cancelAnimationFrame(id);
+    pintar(nivel());
+    const id = setInterval(() => pintar(nivel()), 50);
+    return () => clearInterval(id);
   }, [ativo, speaking, nivel, level]);
   return (
     <span ref={ref} aria-hidden="true" className={`medidor flex flex-col-reverse gap-0.5 ${className}`}>
@@ -1119,9 +1123,6 @@ function CanalView({ person, perfil, onVolume, onCartao, onMenu, onAssistir }: C
   const pct = Math.round(person.volume * 100);
   const status = person.speaking ? 'falando' : person.muted ? 'mic desligado' : 'ouvindo';
   const ruim = person.rede ? textoRede(person.rede) : null;
-  const linha2 = ruim ?? (person.live ? `no ar${perfil?.jogo ? ` · ${perfil.jogo}` : ''}` : perfil?.jogo ? `jogando ${perfil.jogo}` : null);
-  const fala = person.speaking && !person.live;
-  const fundo = person.live ? 'bg-palco text-sobre-palco' : fala ? 'bg-lima text-[#111]' : 'bg-superficie';
   const abrirMenu = (e: React.MouseEvent | React.KeyboardEvent) => {
     e.preventDefault();
     const el = e.currentTarget.getBoundingClientRect();
@@ -1131,30 +1132,34 @@ function CanalView({ person, perfil, onVolume, onCartao, onMenu, onAssistir }: C
     <li data-canal={person.id} tabIndex={0} aria-label={`${person.name}, ${status}${ruim ? `, ${ruim}` : ''}. Menu com botão direito ou Shift+F10`}
       onContextMenu={abrirMenu} onDoubleClick={() => person.live && onAssistir()}
       onKeyDown={(e) => { if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) abrirMenu(e); }}
-      className={`entra-sobe flex min-w-0 flex-col border border-texto ${fundo}`}>
-      {/* Going live cuts the red bar in (key remounts it); speaking is not animated, it changes too often. */}
-      <div key={person.live ? 'ar' : 'voz'} className={`barra ${person.live ? 'barra-ar entra-corte' : fala ? 'barra-lima' : ''}`}>
-        <span className="truncate">{person.name}</span>
-        <span className="ml-auto inline-flex items-center gap-2">
-          {person.replay && <span className={person.live ? '' : 'text-destaque'} aria-label="Replay ligado" role="img"><Icone nome="replay" tamanho={14} /></span>}
-          <BarrasRede rede={person.rede} />
-          <button type="button" className="-mr-1.5 inline-flex h-6 w-6 items-center justify-center border-0 bg-transparent p-0 text-current opacity-80 hover:opacity-100"
-            aria-label={`Menu de ${person.name}`} aria-haspopup="menu" onClick={(e) => { e.stopPropagation(); onMenu({ x: e.currentTarget.getBoundingClientRect().left - 230, y: e.currentTarget.getBoundingClientRect().bottom }); }}>
-            <Icone nome="pontos" tamanho={14} />
-          </button>
-        </span>
-      </div>
-      <div className="flex min-h-0 flex-1 gap-2.5 px-2.5 pt-2.5 pb-1">
-        <button type="button" className="h-11 border-0 bg-transparent p-0" aria-label={`Ver perfil de ${person.name}`} onClick={onCartao}>
-          <Avatar pessoa={{ nome: person.name, avatar: perfil?.avatar ?? null }} tamanho={44} />
+      className="entra-sobe @container flex min-w-0 flex-col justify-center border border-texto bg-superficie px-2">
+      <div className="flex items-center gap-1.5 pt-1.5">
+        <button type="button" className="flex min-w-0 flex-1 items-center gap-2 border-0 bg-transparent p-0 text-left text-texto"
+          aria-label={`Ver perfil de ${person.name}`} onClick={onCartao}>
+          <span className="hidden shrink-0 @min-[190px]:block">
+            <Avatar pessoa={{ nome: person.name, avatar: perfil?.avatar ?? null }} tamanho={36} />
+          </span>
+          <span className="min-w-0 flex-1 leading-tight">
+            <span className="flex items-center gap-1.5">
+              <b className="truncate text-[15px]" title={person.name}>{person.name}</b>
+              {person.live && <span className="shrink-0 bg-destaque px-1 font-mono text-[12px] font-bold text-sobre-destaque">NO AR</span>}
+            </span>
+            <span className="flex items-center gap-1.5 whitespace-nowrap text-[12px]">
+              <span className={person.speaking ? 'bg-lima px-1 font-bold text-sobre-lima' : person.muted ? 'text-perigo' : 'text-texto-fraco'}>
+                {person.muted && !person.speaking ? 'mudo' : status}
+              </span>
+              {person.replay && <span className="text-destaque" aria-label="Replay ligado" role="img"><Icone nome="replay" tamanho={14} /></span>}
+              <BarrasRede rede={person.rede} naBarra={false} />
+            </span>
+          </span>
         </button>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <b className={`text-[14px] ${person.muted && !person.speaking ? (person.live ? 'text-[#ff7a6b]' : 'text-perigo') : ''}`}>{status}</b>
-          {linha2 && <span className={`font-mono text-[12px] leading-[1.3] ${ruim ? `font-bold ${person.live ? 'text-[#ff7a6b]' : 'text-perigo'}` : 'opacity-75'}`}>{linha2}</span>}
-        </span>
-        <Medidor person={person} ativo={ativa} className="h-11 w-2" />
+        <Medidor person={person} ativo={ativa} className="h-9 w-1.5" />
+        <button type="button" className="-mr-1.5 inline-flex size-7 shrink-0 items-center justify-center border-0 bg-transparent p-0 text-current hover:bg-superficie-alta"
+          aria-label={`Menu de ${person.name}`} aria-haspopup="menu" onClick={(e) => { e.stopPropagation(); onMenu({ x: e.currentTarget.getBoundingClientRect().left - 230, y: e.currentTarget.getBoundingClientRect().bottom }); }}>
+          <Icone nome="pontos" tamanho={16} />
+        </button>
       </div>
-      <div className="flex items-center gap-2 px-3 pb-2">
+      <div className="flex items-center gap-2">
         <Slider.Root className="relative flex h-8 flex-1 touch-none items-center select-none" min={0} max={200} step={5}
           value={[pct]} onValueChange={([v]) => onVolume(v / 100)}>
           <Slider.Track className="relative h-1 grow bg-current/25">

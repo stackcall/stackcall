@@ -145,6 +145,87 @@ describe('LiveKit screen watching in the room', () => {
     expect(watchPackets()).toEqual([watching, watching, { ...watching, watching: false }]);
     unmount();
   });
+  it('resets received bitrate when switching screens and ignores a late report', async () => {
+    const { result, unmount } = renderHook(() => useLiveRoom(session, 'room'));
+    await tick(0);
+    const watch = (id: string, bytes: number) => {
+      const p = participant(id + ':tela', true, true);
+      const report = new Map([['v', { type: 'inbound-rtp', kind: 'video', frameHeight: 1080, framesPerSecond: 60, bytesReceived: bytes }]]);
+      const getRTCStatsReport = vi.fn(async () => report);
+      Object.assign(p.trackPublications.get('screen')!, { videoTrack: { getRTCStatsReport } });
+      mock.room!.remoteParticipants.set(p.identity, p);
+      act(() => result.current.watch(id));
+      return getRTCStatsReport;
+    };
+    const first = watch('first', 10);
+    await tick(2000);
+    expect(result.current.stageStats).toMatchObject({ height: 1080, fps: 60, mbps: null });
+    first.mockImplementationOnce(async () => {
+      await new Promise(r => setTimeout(r, 3000));
+      return new Map();
+    });
+    await tick(2000);
+    watch('second', 500000);
+    expect(result.current.stageStats).toBeNull();
+    await tick(4000);
+    expect(result.current.stageStats).toMatchObject({ height: 1080, mbps: null });
+    unmount();
+  });
+
+  it('keeps every remote grid screen active, including new shares, then releases them', async () => {
+    const { result, unmount } = renderHook(() => useLiveRoom(session, 'room'));
+    await tick(0);
+    const room = mock.room!;
+    const share = (id: string) => {
+      const p = participant(id, true, true);
+      act(() => {
+        room.remoteParticipants.set(id, p);
+        room.emit(RoomEvent.TrackPublished, p.trackPublications.get('screen'), p);
+      });
+      return p.trackPublications.get('screen')!;
+    };
+    share('host:tela');
+    share('one:tela');
+    share('two:tela');
+    act(() => result.current.assistirTodas!(true));
+    expect(watchPackets().map(p => p.screen)).toEqual(['one:tela', 'two:tela']);
+    expect(share('three:tela').setSubscribed).toHaveBeenCalledWith(true);
+    await tick(WATCH_HEARTBEAT_MS);
+    expect(watchPackets().slice(-3).map(p => p.screen)).toEqual(['one:tela', 'two:tela', 'three:tela']);
+    act(() => result.current.assistirTodas!(false));
+    expect(watchPackets().slice(-3).map(p => p.watching)).toEqual([false, false, false]);
+    unmount();
+  });
+
+  it('downloads only the selected game audio in the grid and restores the original on exit', async () => {
+    const { result, unmount } = renderHook(() => useLiveRoom(session, 'room'));
+    await tick(0);
+    const room = mock.room!;
+    const share = (identity: string) => {
+      const p = participant(identity, true, true);
+      const audio = { source: Track.Source.ScreenShareAudio, setSubscribed: vi.fn(), setEnabled: vi.fn() };
+      p.trackPublications.set('sound', audio);
+      act(() => {
+        room.remoteParticipants.set(identity, p);
+        room.emit(RoomEvent.TrackPublished, p.trackPublications.get('screen'), p);
+        room.emit(RoomEvent.TrackPublished, audio, p);
+      });
+      return audio.setSubscribed;
+    };
+    const first = share('one:tela');
+    const second = share('two:tela');
+    act(() => result.current.watch('one'));
+    act(() => result.current.assistirTodas!(true));
+    act(() => result.current.setSomTela!('two'));
+    expect(first).toHaveBeenLastCalledWith(false);
+    expect(second).toHaveBeenLastCalledWith(true);
+    expect(share('three:tela')).not.toHaveBeenCalledWith(true);
+    act(() => result.current.assistirTodas!(false));
+    expect(first).toHaveBeenLastCalledWith(true);
+    expect(second).toHaveBeenLastCalledWith(false);
+    unmount();
+  });
+
   describe('watched screen that drops', () => {
     const montar = async () => {
       const hook = renderHook(() => useLiveRoom(session, 'room'));

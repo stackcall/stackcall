@@ -168,7 +168,9 @@ impl Converter {
             if qsv {
                 (*config).width = width.next_multiple_of(32) as i32;
                 (*config).height = height.next_multiple_of(32) as i32;
-                (*config).initial_pool_size = 16;
+                // D3D11 render targets cannot use a 16-slice NV12 array on Intel.
+                // Let FFmpeg pool individual textures and map each one to QSV.
+                (*config).initial_pool_size = 0;
             }
             let d3d_frames = (*config).hwctx.cast::<AVD3D11VAFramesContext>();
             (*d3d_frames).BindFlags = D3D11_BIND_RENDER_TARGET.0 as u32;
@@ -228,18 +230,10 @@ impl Converter {
                 },
                 Some(&mut input_view),
             )?;
-            let mut view = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
+            let view = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
                 ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
                 ..Default::default()
             };
-            if self.qsv_pool.is_some() {
-                view.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2DARRAY;
-                view.Anonymous.Texture2DArray = D3D11_TEX2D_ARRAY_VPOV {
-                    FirstArraySlice: raw.data[1] as u32,
-                    ArraySize: 1,
-                    MipSlice: 0,
-                };
-            }
             self.device.CreateVideoProcessorOutputView(
                 texture,
                 &self.enumerator,

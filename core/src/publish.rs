@@ -1353,6 +1353,7 @@ impl GraphicsCaptureApiHandler for Capture {
                 adaptive_target(
                     &mut self.pending_kbps,
                     self.kbps,
+                    self.limit_kbps,
                     requested,
                     self.last_bitrate_change,
                     Instant::now(),
@@ -1470,11 +1471,17 @@ impl GraphicsCaptureApiHandler for Capture {
 fn adaptive_target(
     pending: &mut Option<(u32, Instant)>,
     current: u32,
+    limit: u32,
     requested: Option<u32>,
     last_change: Instant,
     now: Instant,
 ) -> Option<u32> {
-    let is_recovery = |kbps: u32| kbps.saturating_sub(current) * 5 >= current;
+    // Keep the 20% dead band for fluctuations. A stable return to the preset
+    // can be smaller, e.g. 7 -> 8 Mbps. Ignore tiny steps that would reopen the encoder.
+    let is_recovery = |kbps: u32| {
+        let gain = kbps.saturating_sub(current);
+        gain * 5 >= current || (kbps == limit && gain * 20 >= current)
+    };
     if let Some(target) = requested {
         let since = pending
             .filter(|(previous, _)| is_recovery(*previous) && is_recovery(target))
@@ -1502,6 +1509,7 @@ fn bitrate_drops_quickly_and_raises_after_sustained_recovery() {
         adaptive_target(
             &mut pending,
             5000,
+            8000,
             target,
             start,
             start + Duration::from_millis(when),
@@ -1516,6 +1524,27 @@ fn bitrate_drops_quickly_and_raises_after_sustained_recovery() {
     assert_eq!(step(3100, Some(6000)), None);
     assert_eq!(step(6000, Some(6500)), None);
     assert_eq!(step(6100, None), Some(6500));
+}
+
+#[cfg(test)]
+#[test]
+fn recovers_the_preset_after_a_small_final_step() {
+    let start = Instant::now();
+    let mut pending = None;
+    let mut step = |ms, target| {
+        adaptive_target(
+            &mut pending,
+            7000,
+            8000,
+            target,
+            start,
+            start + Duration::from_millis(ms),
+        )
+    };
+    assert_eq!(step(0, Some(7900)), None);
+    assert_eq!(step(3000, Some(8000)), None);
+    assert_eq!(step(5999, None), None);
+    assert_eq!(step(6000, Some(8000)), Some(8000));
 }
 
 impl Capture {

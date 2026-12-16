@@ -84,17 +84,13 @@ export function Saguao(props: Props) {
         )}
         <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
           <div className="flex flex-col gap-1">
-            <span className="rotulo">/ {props.nomeServidor} · fora da voz</span>
-            <h1 className="text-[56px] max-md:text-[36px]">Escolha uma sala</h1>
+            <h1 className="text-[48px] max-md:text-[36px]">Escolha uma sala</h1>
             <p className="m-0 text-texto-fraco">
-              {emVoz ? `${plural(emVoz, 'pessoa', 'pessoas')} em voz agora. Entre numa sala para falar, assistir e conversar.` : 'Ninguém em voz agora. Entre numa sala e chame a galera.'}
+              {emVoz ? `${plural(emVoz, 'pessoa', 'pessoas')} em voz agora.` : 'Ninguém em voz agora. Entre numa sala e chame a galera.'}
             </p>
           </div>
           {props.convidar && <Convidar criar={props.convidar} podeConvidado={!!props.podeConvidado} />}
         </header>
-
-        {props.onPasso && <PrimeirosPassos onAbrir={props.onPasso} />}
-        <BaixarApp />
 
         {salas.length === 0 ? (
           <div className="janela flex flex-col items-start gap-3 p-5">
@@ -131,11 +127,11 @@ export function Saguao(props: Props) {
                         {nela.length > 8 && <li className="self-center text-[13px] text-texto-fraco">+{nela.length - 8}</li>}
                       </ul>
                       <p className="m-0 px-3 pt-2 pb-3 text-[13px] text-texto-fraco">
-                        {jogo ? <b className="text-texto">{jogo}</b> : 'só conversa'}{s.noAr && ' · tem tela no ar'}
+                        {jogo ? <b className="text-texto">{jogo}</b> : 'só conversa'}
                       </p>
                     </>
                   ) : (
-                    <p className="m-0 min-h-[76px] p-3 text-[13px] text-texto-fraco">Ninguém aqui. Quem entra primeiro abre a conversa.</p>
+                    <p className="m-0 min-h-[76px] p-3 text-[13px] text-texto-fraco">Entre para abrir a conversa.</p>
                   )}
                   <div className="mt-auto px-3 pb-3">
                     <button type="button" className={`btn w-full ${s.id === sugerida ? 'btn-prim' : ''}`} onClick={() => onSala(s.id)}>Entrar na sala {s.nome}</button>
@@ -145,6 +141,9 @@ export function Saguao(props: Props) {
             })}
           </section>
         )}
+
+        <BaixarApp />
+        {props.onPasso && <PrimeirosPassos recolhido={salas.length > 0} onAbrir={props.onPasso} />}
 
         {/* Desktop: the rooms column already lists who is in each room and who is outside (cleanup L6). */}
         {compacto && (

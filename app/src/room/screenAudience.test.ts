@@ -18,6 +18,19 @@ describe('screen audience', () => {
     expect(audience.canPause(screen, [upgraded])).toBe(true);
   });
 
+  it('expires each screen independently when one friend watches the grid', () => {
+    const audience = new ScreenAudience();
+    audience.announce('viewer', screen, true, 0);
+    audience.announce('viewer', 'other:tela', true, 500);
+    expect(audience.canPause(screen, [upgraded])).toBe(false);
+    expect(audience.nextExpiry()).toBe(WATCH_EXPIRY_MS);
+    audience.expire(WATCH_EXPIRY_MS);
+    expect(audience.watching('viewer', screen)).toBe(false);
+    expect(audience.watching('viewer', 'other:tela')).toBe(true);
+    audience.leave('viewer');
+    expect(audience.has('viewer')).toBe(false);
+  });
+
   it('expires exactly 45 seconds after the last heartbeat', () => {
     const audience = new ScreenAudience();
     audience.announce('viewer', screen, true, 0);
