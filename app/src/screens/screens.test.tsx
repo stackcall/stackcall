@@ -91,14 +91,21 @@ test('room: tabs with live dot, stage numbers, watch, chat, mic and volume', asy
   const cs = await screen.findByRole('button', { name: /Sala CS, 4 pessoas, alguém no ar, você está aqui/ });
   expect(cs).toHaveAttribute('aria-current', 'true');
   expect(screen.getByRole('status', { name: /Ping 142 milissegundos, bom/ })).toBeInTheDocument();
-  expect(screen.getByText(/1080p60 · AV1 · 4,2 Mb\/s · 3 assistindo/)).toBeInTheDocument();
+  expect(screen.getByText(/1080p · 60 fps · 3 assistindo/)).toBeInTheDocument();
   expect(screen.getByText('na voz · CS')).toBeInTheDocument();
 
   await userEvent.click(screen.getByRole('button', { name: 'Parar de assistir' }));
   expect(screen.getByText(/2 assistindo/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Assistir' }));
 
-  await userEvent.type(screen.getByLabelText('Mensagem'), 'boa!{Enter}');
+  await userEvent.type(screen.getByLabelText('Mensagem'), 'boa!');
+  const chatToggle = screen.getByRole('button', { name: 'Conversa' });
+  await userEvent.click(chatToggle);
+  expect(chatToggle).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('tablist', { name: 'Painel lateral' })).toBeNull();
+  await userEvent.click(chatToggle);
+  expect(screen.getByLabelText('Mensagem')).toHaveValue('boa!');
+  await userEvent.type(screen.getByLabelText('Mensagem'), '{Enter}');
   expect(within(screen.getByRole('log', { name: 'Mensagens' })).getByText('boa!')).toBeInTheDocument();
 
   await userEvent.click(screen.getByRole('button', { name: 'Desligar microfone' }));
@@ -425,4 +432,31 @@ test('a long go live error shows whole, not cut with a tooltip', async () => {
   const alerta = await screen.findByRole('alert');
   expect(alerta).toHaveTextContent(longo.trim());
   expect(alerta.querySelector('.truncate, [title]')).toBeNull();
+});
+
+test('a failed upload check still lets a proven GPU start a low-bandwidth stream', async () => {
+  nativeSetup();
+  vi.mocked(uploadMedido).mockResolvedValue(null);
+  const start = vi.fn(async () => undefined);
+  renderNative(start);
+  const safe = await screen.findByRole('radio', { name: /^720p/ });
+  await vi.waitFor(() => expect(safe).toBeEnabled());
+  expect(screen.getByRole('status')).toHaveTextContent('Não foi possível medir o upload');
+  expect(screen.getByRole('radio', { name: /^1080p.*60 fps/ })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: 'Entrar no ar' }));
+  expect(start).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ id: '720p30' }), 'av1', true);
+});
+
+test('retrying a missing upload preserves the GPU result and the selected window', async () => {
+  const calls = nativeSetup((cmd) => cmd === 'listar_fontes'
+    ? [{ ...nativeSources[1], minimized: false, width: 1280, height: 960 }] : undefined);
+  vi.mocked(uploadMedido).mockResolvedValueOnce(null).mockResolvedValue(30);
+  renderNative();
+  const retry = await screen.findByRole('button', { name: 'Medir upload de novo' });
+  await vi.waitFor(() => expect(retry).toBeEnabled());
+  await userEvent.click(retry);
+  expect(calls.filter(c => c === 'testar_maquina')).toHaveLength(1);
+  expect(screen.getByRole('radio', { name: /Counter-Strike/ })).toHaveAttribute('aria-checked', 'true');
+  expect(screen.getByRole('radio', { name: /^1080p.*60 fps/ })).toBeEnabled();
+  expect(screen.getByText(/Fonte de 1280×960 ampliada/)).toBeInTheDocument();
 });

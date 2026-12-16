@@ -4,7 +4,8 @@ import type { PaginaId } from '../lib/buscaConfig';
 import { esconderPassos, lerPassos, passosOcultos } from '../lib/passos';
 
 /** Lobby checklist before the first night (lib/passos.ts). Leaves when everything is done or on "Esconder". */
-export function PrimeirosPassos({ onAbrir }: { onAbrir(pagina: PaginaId): void }) {
+export function PrimeirosPassos({ onAbrir, recolhido = false }: { recolhido?: boolean; onAbrir(pagina: PaginaId): void }) {
+  const [aberto, setAberto] = useState(!recolhido);
   const [oculto, setOculto] = useState(passosOcultos);
   const passos = lerPassos(naWeb());
   const feitos = passos.filter((p) => p.feito).length;
@@ -14,8 +15,13 @@ export function PrimeirosPassos({ onAbrir }: { onAbrir(pagina: PaginaId): void }
   }
   return (
     <section className="janela" aria-labelledby="passos-titulo">
-      <div className="barra"><span id="passos-titulo">Primeiros passos</span><span className="ml-auto font-medium">{feitos} de {passos.length}</span></div>
-      <ol className="m-0 list-none p-0">
+      <button type="button" className="flex min-h-11 w-full items-center gap-3 border-0 bg-transparent px-4 text-texto hover:bg-superficie-alta"
+        aria-expanded={aberto} onClick={() => setAberto(!aberto)}>
+        <b id="passos-titulo" className="rotulo">Primeiros passos</b>
+        <span className="text-[13px]">{feitos} de {passos.length}</span>
+        <span aria-hidden="true" className="ml-auto text-xl">{aberto ? '−' : '+'}</span>
+      </button>
+      <ol hidden={!aberto} className="m-0 list-none border-t border-borda p-0">
         {passos.map((p, i) => (
           <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-borda px-4 py-3 first:border-t-0">
             <span aria-hidden="true" className={`grid size-7 shrink-0 place-items-center border border-texto font-mono text-[13px] font-bold ${p.feito ? 'bg-texto text-superficie' : ''}`}>
@@ -29,7 +35,7 @@ export function PrimeirosPassos({ onAbrir }: { onAbrir(pagina: PaginaId): void }
           </li>
         ))}
       </ol>
-      <div className="flex justify-between border-t border-borda px-2 py-1">
+      <div className={aberto ? "flex justify-between border-t border-borda px-2 py-1" : "hidden"} hidden={!aberto}>
         <button type="button" className="btn btn-fant btn-sm max-md:min-h-11" onClick={() => onAbrir('ajuda')}>Como usar o Stackcall</button>
         <button type="button" className="btn btn-fant btn-sm max-md:min-h-11" onClick={() => { esconderPassos(); setOculto(true); }}>Esconder</button>
       </div>

@@ -19,7 +19,7 @@ export type Person = {
   muted: boolean;
   /** 0..1, at the last render. */
   level: number;
-  /** 0..1, read live by the meter (requestAnimationFrame), outside React state. */
+  /** 0..1, read live by the meter, outside React state. */
   nivel?: () => number;
   /** 0..2 */
   volume: number;
